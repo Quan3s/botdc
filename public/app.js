@@ -65,9 +65,10 @@ function setText(sel, value, root = document) {
 }
 
 function toast(message, type = 'ok') {
+  const kind = type === 'error' || type === 'notice' ? type : 'ok';
   const el = document.createElement('div');
-  el.className = `toast${type === 'error' ? ' error' : ''}`;
-  el.innerHTML = icon(type === 'error' ? 'warning' : 'checkCircle', 15) + '<span></span>';
+  el.className = `toast${kind === 'ok' ? '' : ' ' + kind}`;
+  el.innerHTML = icon(kind === 'error' ? 'warning' : kind === 'notice' ? 'bell' : 'checkCircle', 15) + '<span></span>';
   const label = el.querySelector('span');
   if (label) setText(label, message);
   else setText(el, message);
@@ -78,7 +79,7 @@ function toast(message, type = 'ok') {
     el.style.transform = 'translateX(30px)';
     el.style.transition = 'all .3s ease';
     setTimeout(() => el.remove(), 320);
-  }, 3200);
+  }, kind === 'notice' ? 6000 : 3200);
 }
 
 function getDeviceId() {
@@ -3761,6 +3762,87 @@ async function sendChatMessage() {
   finally { btn.disabled = false; input.focus(); }
 }
 
+// ==================== SERVER NOTIFICATION (ADMIN -> TOÀN SERVER) ====================
+const NOTIFICATION_SEEN_KEY = 'asynctas_notification_seen';
+let notificationSyncing = false;
+
+function getSeenNotificationId() {
+  try { return localStorage.getItem(NOTIFICATION_SEEN_KEY) || ''; } catch (e) { return ''; }
+}
+
+function markNotificationSeen(id) {
+  if (!id) return;
+  try { localStorage.setItem(NOTIFICATION_SEEN_KEY, String(id)); } catch (e) { /* ignore */ }
+}
+
+/** Admin bấm nút chuông: soạn nội dung rồi gửi cả web + Discord. */
+function openAdminNotificationModal() {
+  const body = document.createElement('div');
+  const label = document.createElement('label');
+  label.className = 'field-label';
+  setText(label, t('admin.notifyLabel'));
+  const input = document.createElement('textarea');
+  input.setAttribute('data-notify-message', '');
+  input.rows = 5;
+  input.maxLength = 500;
+  input.placeholder = t('admin.notifyPlaceholder');
+  input.style.cssText = 'width:100%;min-height:110px;resize:vertical;';
+  label.appendChild(input);
+  body.appendChild(label);
+  openModal({
+    title: t('admin.notifyTitle'),
+    body,
+    actions: [
+      { label: t('admin.notifyCancel'), className: 'btn-ghost', onClick: closeModal },
+      {
+        label: t('admin.notifySend'),
+        className: 'btn-primary',
+        onClick: async btn => {
+          const message = String(input.value || '').trim();
+          if (!message) { toast(t('admin.notifyEmpty'), 'error'); return; }
+          btn.disabled = true;
+          try {
+            const data = await api('/api/admin/notification', {
+              method: 'POST',
+              body: JSON.stringify({ message }),
+            });
+            markNotificationSeen(data && data.notification && data.notification.id);
+            closeModal();
+            const discord = data && data.discord;
+            if (discord && discord.ok) toast(t('admin.notifySent'), 'notice');
+            else toast(t('admin.notifySentNoDiscord', { error: (discord && discord.error) || t('common.error') }), 'error');
+          } catch (err) {
+            toast(err.message, 'error');
+          } finally {
+            btn.disabled = false;
+          }
+        },
+      },
+    ],
+  });
+  input.focus();
+}
+
+/** User polling mỗi 5s: thông báo mới -> toast tạm thời, chỉ hiện 1 lần trên mỗi thiết bị. */
+async function checkServerNotification() {
+  if (!state.user || notificationSyncing || document.hidden) return;
+  notificationSyncing = true;
+  try {
+    const data = await api('/api/notification');
+    const notice = data && data.notification;
+    if (!notice || !notice.id || !notice.message) return;
+    if (getSeenNotificationId() === String(notice.id)) return;
+    if (notice.expiresAt && Date.parse(notice.expiresAt) <= Date.now()) return;
+    markNotificationSeen(notice.id);
+    toast(notice.message, 'notice');
+  } catch (e) { /* âm thầm, không làm phiền user */ }
+  finally { notificationSyncing = false; }
+}
+
+$('#admin-notify-btn')?.addEventListener('click', openAdminNotificationModal);
+setInterval(checkServerNotification, 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkServerNotification(); });
+
 // ==================== VERSION TAG (SYNC COIN KHÔNG RELOAD) ====================
 let appVersionTag = null;
 let versionSyncing = false;
@@ -3813,6 +3895,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) chec
     if (user) {
       await enterApp(user);
       checkAppVersion();
+      checkServerNotification();
       const hash = location.hash.replace('#', '');
       if (VIEW_TITLE_KEYS[hash]) switchView(hash);
     } else showAuth();

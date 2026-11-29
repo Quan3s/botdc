@@ -20,6 +20,7 @@ const economy = require('./economy');
 const card2k = require('./card2k');
 const marketplace = require('./marketplace');
 const gmailTasks = require('./gmail-tasks');
+const notifications = require('./notifications');
 const { getTodayString, generateUniqueLinkToken, sha256, randomId, hashPassword, verifyPassword } = require('./utils');
 
 const router = express.Router();
@@ -1498,6 +1499,34 @@ router.delete('/api/admin/social-links', requireAdmin, ah(async (req, res) => {
     await db.setKv('youtube_url', '');
     await db.setKv('discord_url', '');
     res.json({ ok: true, youtubeUrl: DEFAULT_YOUTUBE_URL, discordUrl: DEFAULT_DISCORD_URL });
+}));
+
+// ==================== NOTIFICATION (admin -> toàn server) ====================
+/** Mọi user đã đăng nhập polling lấy thông báo đang hoạt động để hiện toast. */
+router.get('/api/notification', requireAuth, ah(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ notification: await notifications.current() });
+}));
+
+router.post('/api/admin/notification', requireAdmin, ah(async (req, res) => {
+    let result;
+    try {
+        result = await notifications.publish({
+            message: req.body && req.body.message,
+            by: req.webUser && req.webUser.id,
+        });
+    } catch (e) {
+        if (e.status) return res.status(e.status).json({ error: e.message });
+        throw e;
+    }
+    hook('web:admin:notification', { id: result.notification.id, by: req.webUser.id, discord: result.discord.ok });
+    res.json({ ok: true, ...result });
+}));
+
+router.delete('/api/admin/notification', requireAdmin, ah(async (req, res) => {
+    await notifications.clear();
+    hook('web:admin:notification-clear', { by: req.webUser.id });
+    res.json({ ok: true });
 }));
 
 // ==================== ADMIN: MEOWS COOKIE ====================

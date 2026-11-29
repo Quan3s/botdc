@@ -518,6 +518,8 @@ textarea { resize: vertical; }
   box-shadow: var(--shadow); animation: toastIn 0.3s ease; max-width: 340px;
 }
 .toast.error { border-left-color: var(--danger); }
+.toast.notice { border-left-color: var(--accent); border-color: var(--accent); }
+.field-label { display: block; margin-bottom: 8px; font-size: 12.5px; font-weight: 700; color: var(--muted); }
 @keyframes toastIn { from { opacity: 0; transform: translateX(30px); } to { opacity: 1; transform: none; } }
 .modal-root {
   position: fixed; inset: 0; z-index: 90;

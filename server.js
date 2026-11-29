@@ -12,6 +12,7 @@ const shop = require('./shop');
 const linkProviders = require('./link-providers');
 const economy = require('./economy');
 const pluginEngine = require('./plugin-engine');
+const notifications = require('./notifications');
 const { generateUniqueLinkToken, randomId, hashPassword } = require('./utils');
 
 // Marketplace có thể được thêm bởi module khác: require an toàn, gọi phòng thủ.
@@ -175,7 +176,7 @@ async function todayFreeLinkCount(userId, today) {
 // ==========================================
 // PHẦN 1: WEB SERVER (NHẬN XU)
 // ==========================================
-const REDEEM_ASSET_VERSION = '20261127b';
+const REDEEM_ASSET_VERSION = '20261129a';
 const BROWSER_COOKIE = 'asynctas_browser';
 
 function escapeHtml(value) {
@@ -647,6 +648,14 @@ client.on('messageCreate', (message) => {
 client.once('ready', async () => {
     resetHeartbeat(); // bắt đầu watchdog ngay khi bot sẵn sàng
     hook('bot:ready', { botId: client.user.id, username: client.user.username, at: new Date().toISOString() });
+    // Nếu cấu hình channel thì admin gửi thông báo từ web sẽ đăng qua bot; thiếu -> webhook.
+    if (process.env.ANNOUNCEMENT_CHANNEL_ID) {
+        notifications.setDiscordSender(async (message) => {
+            const channel = await client.channels.fetch(process.env.ANNOUNCEMENT_CHANNEL_ID);
+            if (!channel || !channel.isTextBased()) throw new Error('Kênh thông báo không hợp lệ.');
+            await channel.send({ content: message, allowedMentions: { parse: [] } });
+        });
+    }
     const commands = [
         new SlashCommandBuilder().setName('getlink').setDescription('Lấy link nhận xu (Link4M 409 xu, LayMa 450 xu, bbmkts 259 xu)')
             .addStringOption(opt => opt.setName('provider').setDescription('Chọn dịch vụ rút gọn link').addChoices(

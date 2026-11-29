@@ -513,6 +513,15 @@
     'admin.pluginEmpty': 'Chưa có plugin nào.',
     'admin.pluginOffLabel': 'đang tắt',
     'admin.pluginLastLoaded': 'Load lần cuối',
+    'admin.notifyButton': 'Gửi thông báo',
+    'admin.notifyTitle': 'Thông báo toàn server',
+    'admin.notifyLabel': 'Nội dung thông báo',
+    'admin.notifyPlaceholder': 'Nhập nội dung hiển thị cho tất cả người dùng...',
+    'admin.notifySend': 'Gửi',
+    'admin.notifyCancel': 'Hủy',
+    'admin.notifyEmpty': 'Nhập nội dung thông báo.',
+    'admin.notifySent': 'Đã gửi thông báo lên web và Discord.',
+    'admin.notifySentNoDiscord': 'Đã gửi lên web. Discord chưa nhận: {error}',
 
     // orders
     'orders.title': 'Lịch sử đơn hàng',
@@ -1297,6 +1306,15 @@
     'admin.pluginEmpty': 'No plugins installed.',
     'admin.pluginOffLabel': 'disabled',
     'admin.pluginLastLoaded': 'Last loaded',
+    'admin.notifyButton': 'Send announcement',
+    'admin.notifyTitle': 'Announce to whole server',
+    'admin.notifyLabel': 'Message',
+    'admin.notifyPlaceholder': 'Type a message shown to every user...',
+    'admin.notifySend': 'Send',
+    'admin.notifyCancel': 'Cancel',
+    'admin.notifyEmpty': 'Enter a message.',
+    'admin.notifySent': 'Announcement sent to web and Discord.',
+    'admin.notifySentNoDiscord': 'Sent to web. Discord did not receive it: {error}',
 
     // orders
     'orders.title': 'Order history',
