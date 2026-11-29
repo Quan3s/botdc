@@ -1175,11 +1175,12 @@ function vmosTrialToState(trial) {
 
 function vmosErrorState(error, saved = null) {
     const base = vmosStateFromGist(saved, { stale: true });
+    const stockLabel = base.stockType === 'cloud' ? 'cloud' : 'trial';
     return {
         ...base,
         source: VMOS_CLOUD_SOURCE,
         status: base.hasMachine ? 'online' : 'offline',
-        message: `Lỗi VMOS Cloud API (trial): ${String(error && error.message || error).slice(0, 160)} — sẽ thử lại sau 5 giây.`,
+        message: `Lỗi VMOS Cloud API (${stockLabel}): ${String(error && error.message || error).slice(0, 160)} — sẽ thử lại sau 5 giây.`,
         hasMachine: base.hasMachine,
         retryable: true,
         outOfStock: false,
@@ -1190,8 +1191,9 @@ function vmosErrorState(error, saved = null) {
 
 /**
  * Trạng thái VMOS lấy từ API trial chính chủ, cache 5s (single-flight).
- * Nếu trial báo hết toàn bộ nhưng API cloud vẫn còn máy, dùng tồn cloud để tránh
- * hiển thị "hết máy" sai. Không đụng vào Hanami.
+ * Nếu trial báo hết toàn bộ nhưng cloud API vẫn còn, dùng tồn cloud làm fallback
+ * để tránh báo "hết máy" sai khi web Hanami vẫn cho mua trial. stockType phân biệt
+ * rõ trial/cloud; không gọi endpoint nội bộ của Hanami (cần cookie đăng nhập web).
  */
 async function getVmosCloudOfficialState({
     force = false,
@@ -1614,25 +1616,34 @@ function vmosStateFromGist(saved, { stale = false, refreshing = false } = {}) {
         };
     }
     const checkedAt = saved.checkedAt || saved.savedAt || null;
-    // Gist cũ lưu tồn paid (không có stockType) -> không được báo "có máy" cho quà trial.
-    const hasMachine = saved.stockType === 'trial' ? !!saved.hasMachine : false;
+    // Gist cũ lưu tồn paid (không có stockType) -> không báo "có máy". State fallback
+    // cloud có stockType: 'cloud' -> giữ nguyên khi API lỗi thay vì ép thành trial/offline.
+    const knownStockType = saved.stockType === 'trial' || saved.stockType === 'cloud'
+        ? saved.stockType
+        : null;
+    const hasMachine = knownStockType ? !!saved.hasMachine : false;
     return {
         source: saved.source || VMOS_CLOUD_SOURCE,
         status: hasMachine ? 'online' : 'offline',
         message: String(saved.message || ''),
         hasMachine,
         retryable: !!saved.retryable,
-        outOfStock: saved.stockType === 'trial' ? !!saved.outOfStock : false,
+        outOfStock: knownStockType ? !!saved.outOfStock : false,
         lastBuyAt: Number(saved.lastBuyAt) || null,
         account: String(saved.account || ''),
         accountIndex: Number(saved.accountIndex) || 0,
         nextAccountIndex: Number.isInteger(saved.nextAccountIndex) ? saved.nextAccountIndex : 0,
         accountCount: Number(saved.accountCount) || 0,
         accountMode: saved.accountMode || 'api',
-        stockType: 'trial',
+        stockType: knownStockType || 'trial',
         totalModels: Number(saved.totalModels) || 0,
         availableModels: Number(saved.availableModels) || 0,
         soldOutModels: Number(saved.soldOutModels) || 0,
+        totalConfigs: Number(saved.totalConfigs) || 0,
+        availableConfigs: Number(saved.availableConfigs) || 0,
+        soldOutConfigs: Number(saved.soldOutConfigs) || 0,
+        trialTotalModels: Number(saved.trialTotalModels) || 0,
+        trialAvailableModels: Number(saved.trialAvailableModels) || 0,
         checkedAt,
         stale,
         refreshing,
@@ -1640,9 +1651,9 @@ function vmosStateFromGist(saved, { stale = false, refreshing = false } = {}) {
 }
 
 /**
- * Trạng thái cloudphone public: VMOS lấy tồn trial từ API chính chủ; VSPhone + UGPhone lấy từ Meows.
- * Cache 5s: user gọi lại sau 5s tự fetch; force=1 fetch ngay. Không dùng Hanami hay tồn paid.
- * Gist chỉ là fallback khi API VMOS lỗi.
+ * Trạng thái cloudphone public: VMOS ưu tiên tồn trial API chính chủ, fallback sang tồn cloud
+ * khi trial báo hết; VSPhone + UGPhone lấy từ Meows. Cache 5s: user gọi lại sau 5s tự fetch,
+ * force=1 fetch ngay. Gist chỉ fallback khi API VMOS lỗi và giữ stockType trial/cloud.
  */
 async function getCloudStatus({
     force = false,
