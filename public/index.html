@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 <link rel="icon" type="image/png" href="https://i.postimg.cc/gkbfN52c/Logo-asynctas-1x.png" />
-<link rel="stylesheet" href="/styles.css?v=20261129h" />
+<link rel="stylesheet" href="/styles.css?v=20261129i" />
 <script>
   // Áp theme và ngôn ngữ ngay để không bị flash classic / sai ngôn ngữ.
   try { document.documentElement.dataset.theme = localStorage.getItem('asynctas_theme') || 'bubble'; }
@@ -187,7 +187,6 @@
         </div>
         <div class="card exchange-card">
           <div class="card-head"><h3><span class="ico" data-icon="exchange"></span><span data-i18n="dashboard.exchangeTitle">Đổi coin / ACOIN</span></h3><span id="exchange-rate" class="pill" data-i18n="dashboard.exchangeRate" data-vars='{"rate":"1"}'>Tỷ lệ: 1 ACOIN = 1 coin</span></div>
-          <p class="muted" data-i18n="dashboard.exchangeDesc">Đổi coin sang ACOIN hoặc ngược lại theo tỷ lệ hiện tại.</p>
           <div class="exchange-row">
             <label><span data-i18n="dashboard.exchangeFrom">Đổi từ</span><select id="exchange-from"><option value="coin" data-i18n="dashboard.exchangeCoin">Coin sang ACOIN</option><option value="acoin" data-i18n="dashboard.exchangeAcoin">ACOIN sang coin</option></select></label>
             <label><span data-i18n="dashboard.exchangeAmount">Số lượng</span><input id="exchange-amount" type="number" min="1" value="100" /></label>
@@ -196,7 +195,6 @@
         </div>
         <div class="card daily-card">
           <div class="card-head"><h3><span class="ico" data-icon="gift"></span><span data-i18n="dashboard.dailyTitle">Điểm danh & quà mỗi ngày</span></h3><span id="daily-date" class="pill">—</span></div>
-          <p class="muted" data-i18n="dashboard.dailyDesc">Claim mỗi ngày để nhận ngẫu nhiên 10–100 xu. Vượt ít nhất 1 link hôm nay để lấy 1 tài khoản VMOS hoặc VSPhone thường miễn phí — chỉ 1 trong 2, không trừ xu.</p>
           <div class="daily-actions">
             <button id="daily-claim-btn" class="btn btn-primary"><span class="ico" data-icon="gift"></span><span data-i18n="dashboard.claim">Claim 10–100 xu</span></button>
             <button id="daily-vmos-btn" class="btn btn-soft"><span class="ico" data-icon="device"></span><span data-i18n="dashboard.getVmos">Lấy VMOS free</span></button>
@@ -517,7 +515,7 @@
       <!-- CLOUD STATUS -->
       <section id="view-cloudstatus" class="view">
         <div class="section-head">
-          <div><h3><span class="ico" data-icon="status"></span><span data-i18n="status.title">Cloudphone Status</span></h3><p class="muted" data-i18n="status.desc">Trạng thái máy mua nhanh theo thời gian thực. Dữ liệu chỉ mang tính tương đối.</p></div>
+          <div><h3><span class="ico" data-icon="status"></span><span data-i18n="status.title">Cloudphone Status</span></h3></div>
           <button id="cloud-status-refresh" class="btn btn-soft"><span class="ico" data-icon="refresh"></span><span data-i18n="status.refresh">Làm mới</span></button>
         </div>
         <div class="card">
@@ -526,17 +524,14 @@
             <div class="status-row">
               <span data-provider-logo="vmos">VMOS Cloud</span>
               <span id="status-meows-vmos" class="status-badge">—</span>
-              <small id="status-meows-vmos-msg" class="status-msg"></small>
             </div>
             <div class="status-row">
               <span data-provider-logo="vsphone">VSPhone</span>
               <span id="status-meows-vsphone" class="status-badge">—</span>
-              <small id="status-meows-vsphone-msg" class="status-msg"></small>
             </div>
             <div class="status-row">
               <span data-provider-logo="ugphone">UGPhone</span>
               <span id="status-meows-ugphone" class="status-badge">—</span>
-              <small id="status-meows-ugphone-msg" class="status-msg"></small>
             </div>
           </div>
         </div>
@@ -1076,8 +1071,8 @@
 <div id="modal-root" class="modal-root hidden"></div>
 <span id="app-version" class="hidden" data-version="0" aria-hidden="true"></span>
 
-<script src="/icons.js?v=20261129h"></script>
-<script src="/i18n.js?v=20261129h"></script>
-<script src="/app.js?v=20261129h"></script>
+<script src="/icons.js?v=20261129i"></script>
+<script src="/i18n.js?v=20261129i"></script>
+<script src="/app.js?v=20261129i"></script>
 </body>
 </html>

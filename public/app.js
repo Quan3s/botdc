@@ -2494,33 +2494,23 @@ function stopCloudStatusPolling() {
   cloudStatusTimer = null;
 }
 
-function setDeviceStatus(sel, msgSel, device) {
+function setDeviceStatus(sel, device) {
   const retrying = !!(device && device.retryable);
   const online = device && device.status === 'online' && !retrying;
   const el = $(sel);
   el.className = `status-badge ${online ? 'online' : 'offline'}`;
   if (retrying) el.className = 'status-badge retrying';
   el.innerHTML = icon(online ? 'dot-online' : 'dot-offline', 12) + `<span>${esc(t(online ? 'status.hasMachine' : retrying ? 'status.retrying' : 'status.noMachine'))}</span>`;
-  const parts = [];
-  if (device && device.message) parts.push(device.message);
-  if (device && device.lastBuyAt) parts.push(t('status.lastBuy', { time: new Date(device.lastBuyAt).toLocaleString(getLanguage() === 'en' ? 'en-US' : 'vi-VN') }));
-  setText(msgSel, parts.join(' · '));
 }
 
 async function loadCloudStatus(force = false) {
   try {
     const data = await api(`/api/status/cloud${force ? '?force=1' : ''}`);
     const locale = getLanguage() === 'en' ? 'en-US' : 'vi-VN';
-    const sourceLabel = { direct: '', www: 'www', proxy: 'proxy' }[data.source] || '';
-    const vmosTime = data.vmos && data.vmos.checkedAt
-      ? ` · VMOS ${new Date(data.vmos.checkedAt).toLocaleTimeString(locale)}` : '';
-    setText('#cloud-status-time', t('status.updated', { time: new Date(data.checkedAt).toLocaleTimeString(locale) }) + (sourceLabel ? ` · ${sourceLabel}` : '') + vmosTime);
-    setDeviceStatus('#status-meows-vmos', '#status-meows-vmos-msg', data.vmos);
-    setDeviceStatus('#status-meows-vsphone', '#status-meows-vsphone-msg', data.vsphone);
-    setDeviceStatus('#status-meows-ugphone', '#status-meows-ugphone-msg', data.ugphone);
-    const errorBox = $('#cloud-status-errors');
-    if (data.errors && data.errors.length) { setText(errorBox, data.errors.join(' · ')); errorBox.classList.remove('hidden'); }
-    else errorBox.classList.add('hidden');
+    setText('#cloud-status-time', t('status.updated', { time: new Date(data.checkedAt).toLocaleTimeString(locale) }));
+    setDeviceStatus('#status-meows-vmos', data.vmos);
+    setDeviceStatus('#status-meows-vsphone', data.vsphone);
+    setDeviceStatus('#status-meows-ugphone', data.ugphone);
   } catch (err) { toast(err.message, 'error'); }
 }
 

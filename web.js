@@ -953,11 +953,28 @@ router.get('/api/debug/meows', ah(async (req, res) => {
 }));
 
 // ==================== CLOUDPHONE STATUS (public) ====================
+/** Chỉ trả field công khai: không lộ nguồn/API, cấu hình hay chi tiết nội bộ. */
+function publicCloudDevice(device) {
+    if (!device) return device;
+    return {
+        status: device.status,
+        hasMachine: !!device.hasMachine,
+        retryable: !!device.retryable,
+        checkedAt: device.checkedAt || null,
+    };
+}
+
 router.get('/api/status/cloud', ah(async (req, res) => {
     const ip = req.ip || 'unknown';
     if (!rateLimit(`cloud:${ip}`, 30, 60 * 1000)) return res.status(429).json({ error: 'Quá nhiều lần kiểm tra, vui lòng đợi.' });
     const data = await services.getCloudStatus({ force: req.query.force === '1' });
-    res.json(data);
+    res.json({
+        checkedAt: data.checkedAt,
+        vmos: publicCloudDevice(data.vmos),
+        vsphone: publicCloudDevice(data.vsphone),
+        ugphone: publicCloudDevice(data.ugphone),
+        errors: [],
+    });
 }));
 
 // ==================== DEVICE ====================
