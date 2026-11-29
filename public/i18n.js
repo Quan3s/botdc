@@ -62,6 +62,10 @@
     'topbar.balance': 'Số dư coin',
     'topbar.acoin': 'Số dư ACOIN',
     'topbar.messages': 'Tin nhắn',
+    'topbar.notifications': 'Thông báo',
+    'notification.title': 'Thông báo',
+    'notification.close': 'Đóng',
+    'notification.empty': 'Chưa có thông báo.',
     'topbar.language': 'Đổi ngôn ngữ',
     'topbar.account': 'Menu tài khoản',
     'topbar.profile': 'Hồ sơ',
@@ -554,7 +558,7 @@
     'admin.notifySend': 'Gửi',
     'admin.notifyCancel': 'Hủy',
     'admin.notifyEmpty': 'Nhập nội dung thông báo.',
-    'admin.notifySent': 'Đã gửi thông báo lên web và Discord.',
+    'admin.notifySent': 'Đã gửi thông báo lên web và {sent} kênh Discord.',
     'admin.notifySentNoDiscord': 'Đã gửi lên web. Discord chưa nhận: {error}',
     'admin.denied': 'Bạn không có quyền truy cập khu vực quản trị.',
 
@@ -818,6 +822,9 @@
     'chat.emptyMessage': 'Nhập nội dung tin nhắn.',
     'chat.sendFailed': 'Không gửi được tin nhắn.',
     'chat.today': 'Hôm nay',
+    'chat.you': 'Bạn',
+    'chat.unknown': 'Người dùng',
+    'chat.newMessage': 'Bạn có tin nhắn mới.',
 
     // generic
     'common.loading': 'Đang tải...',
@@ -890,6 +897,10 @@
     'topbar.balance': 'Coin balance',
     'topbar.acoin': 'ACOIN balance',
     'topbar.messages': 'Messages',
+    'topbar.notifications': 'Notifications',
+    'notification.title': 'Notifications',
+    'notification.close': 'Close',
+    'notification.empty': 'No announcements.',
     'topbar.language': 'Change language',
     'topbar.account': 'Account menu',
     'topbar.profile': 'Profile',
@@ -1382,7 +1393,7 @@
     'admin.notifySend': 'Send',
     'admin.notifyCancel': 'Cancel',
     'admin.notifyEmpty': 'Enter a message.',
-    'admin.notifySent': 'Announcement sent to web and Discord.',
+    'admin.notifySent': 'Announcement sent to web and {sent} Discord channels.',
     'admin.notifySentNoDiscord': 'Sent to web. Discord did not receive it: {error}',
     'admin.denied': 'You do not have access to the admin area.',
 
@@ -1646,6 +1657,9 @@
     'chat.emptyMessage': 'Enter a message.',
     'chat.sendFailed': 'Could not send the message.',
     'chat.today': 'Today',
+    'chat.you': 'You',
+    'chat.unknown': 'User',
+    'chat.newMessage': 'You have a new message.',
 
     // generic
     'common.loading': 'Loading...',

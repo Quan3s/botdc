@@ -132,6 +132,20 @@
         <div class="balance-chip acoin-chip" data-i18n-title="topbar.acoin" title="Số dư ACOIN">
           <span class="ico" data-icon="acoin" data-size="16"></span><span id="top-acoin">0</span><span class="unit">ACOIN</span>
         </div>
+        <div class="notification-wrap">
+          <button id="notification-toggle" class="icon-btn" type="button" aria-haspopup="true" aria-expanded="false" data-i18n-aria-label="topbar.notifications" data-i18n-title="topbar.notifications" title="Thông báo">
+            <span class="ico" data-icon="bell" data-size="19"></span>
+            <span id="notification-dot" class="notification-dot hidden" aria-hidden="true"></span>
+          </button>
+          <div id="notification-menu" class="notification-menu hidden" role="menu">
+            <div class="notification-menu-head">
+              <b data-i18n="notification.title">Thông báo</b>
+              <button id="notification-close" class="notification-close" type="button" data-i18n-aria-label="notification.close" data-i18n-title="notification.close" title="Đóng"><span class="ico" data-icon="close" data-size="15"></span></button>
+            </div>
+            <div id="notification-list" class="notification-list"></div>
+            <button id="notification-compose" class="dropdown-item admin-only hidden" type="button" role="menuitem"><span class="ico" data-icon="bell" data-size="17"></span><span data-i18n="admin.notifyButton">Gửi thông báo</span></button>
+          </div>
+        </div>
         <button id="chat-toggle" class="icon-btn" type="button" data-i18n-aria-label="topbar.messages" data-i18n-title="topbar.messages" title="Tin nhắn">
           <span class="ico" data-icon="chat" data-size="19"></span>
           <span id="chat-unread-badge" class="unread-badge hidden" aria-live="polite">0</span>

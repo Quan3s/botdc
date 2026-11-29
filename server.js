@@ -2,7 +2,7 @@ require('dotenv').config();
 const express = require('express');
 const crypto = require('crypto');
 const path = require('path');
-const { Client, GatewayIntentBits, REST, Routes, SlashCommandBuilder, EmbedBuilder, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+const { Client, GatewayIntentBits, ChannelType, PermissionsBitField, REST, Routes, SlashCommandBuilder, EmbedBuilder, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const db = require('./database');
 const services = require('./services');
 const web = require('./web');
@@ -669,14 +669,41 @@ client.once('ready', async () => {
     } catch (e) {
         console.error('[gmail] reconcile lúc khởi động:', e.message);
     }
-    // Nếu cấu hình channel thì admin gửi thông báo từ web sẽ đăng qua bot; thiếu -> webhook.
-    if (process.env.ANNOUNCEMENT_CHANNEL_ID) {
-        notifications.setDiscordSender(async (message) => {
-            const channel = await client.channels.fetch(process.env.ANNOUNCEMENT_CHANNEL_ID);
-            if (!channel || !channel.isTextBased()) throw new Error('Kênh thông báo không hợp lệ.');
-            await channel.send({ content: message, allowedMentions: { parse: [] } });
-        });
-    }
+    // Admin gửi thông báo từ web -> bot đăng lên mọi kênh text có quyền (không cần webhook).
+    notifications.setDiscordSender(async (message) => {
+        const channels = new Map();
+        const collect = ch => {
+            if (!ch || !ch.isTextBased()) return;
+            if ([ChannelType.DM, ChannelType.GroupDM, ChannelType.GuildForum].includes(ch.type)) return;
+            channels.set(ch.id, ch);
+        };
+        for (const ch of client.channels.cache.values()) collect(ch);
+        for (const guild of client.guilds.cache.values()) {
+            try {
+                const fetched = await guild.channels.fetch();
+                for (const ch of fetched.values()) collect(ch);
+            } catch (e) { /* bỏ qua guild không fetch được */ }
+        }
+        const canSend = ch => {
+            const perms = ch.permissionsFor(client.user);
+            return perms && perms.has([PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages]);
+        };
+        const targets = [...channels.values()].filter(canSend);
+        if (!targets.length) throw new Error('Bot không tìm thấy kênh nào có quyền gửi tin nhắn.');
+
+        let sent = 0;
+        const errors = [];
+        // Gửi theo lô nhỏ để tránh rate limit khi bot ở nhiều server.
+        for (let i = 0; i < targets.length; i += 5) {
+            const batch = targets.slice(i, i + 5);
+            const results = await Promise.allSettled(batch.map(ch => ch.send({ content: message, allowedMentions: { parse: [] } })));
+            results.forEach((res, idx) => {
+                if (res.status === 'fulfilled') sent++;
+                else errors.push(`${batch[idx].name || batch[idx].id}: ${String(res.reason && res.reason.message || res.reason).slice(0, 80)}`);
+            });
+        }
+        return { sent, total: targets.length, failed: errors.length, ...(errors.length ? { errors: errors.slice(0, 5) } : {}) };
+    });
     // Mô tả lệnh đọc cùng cấu hình kinh tế/provider với web (Admin Hub → Kinh tế).
     await economy.load().catch(e => console.error('[economy] không load được khi đăng ký lệnh:', e.message));
     const econNow = economy.snapshot();

@@ -84,6 +84,47 @@ function toast(message, type = 'ok') {
   }, kind === 'notice' ? 6000 : 3200);
 }
 
+// ==================== ÂM THANH THÔNG BÁO ====================
+let notifyAudioCtx = null;
+function getNotifyAudioCtx() {
+  try {
+    if (!notifyAudioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      notifyAudioCtx = new AC();
+    }
+    if (notifyAudioCtx.state === 'suspended') notifyAudioCtx.resume().catch(() => {});
+    return notifyAudioCtx;
+  } catch (e) { return null; }
+}
+
+/** Tiếng "ting" ngắn, phát được sau lần user tương tác đầu tiên (autoplay policy). */
+function playNotificationSound() {
+  try {
+    const ctx = getNotifyAudioCtx();
+    if (!ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    [880, 1174].forEach((freq, i) => {
+      const at = now + i * 0.13;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, at);
+      gain.gain.exponentialRampToValueAtTime(0.14, at + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.13);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(at);
+      osc.stop(at + 0.15);
+    });
+  } catch (e) { /* trình duyệt có thể chặn audio: bỏ qua */ }
+}
+
+function unlockNotifyAudio() { getNotifyAudioCtx(); }
+document.addEventListener('pointerdown', unlockNotifyAudio, { once: true });
+document.addEventListener('keydown', unlockNotifyAudio, { once: true });
+
 function getDeviceId() {
   if (deviceIdCache) return deviceIdCache;
   try { deviceIdCache = localStorage.getItem('asynctas_device_id') || ''; } catch (e) { deviceIdCache = ''; }
@@ -3887,12 +3928,21 @@ function stopChatPolling() {
   state.chat.poll = null;
 }
 
+let lastChatUnread = 0;
+let chatUnreadSeeded = false;
+
 async function loadChatContacts(silent = false) {
   try {
     const data = await api('/api/messages/contacts');
     state.chat.contacts = data.contacts || [];
     const sum = state.chat.contacts.reduce((n, c) => n + Number(c.unread || 0), 0);
     const count = state.chat.contacts.length ? sum : (state.user && state.user.unreadMessages) || 0;
+    if (chatUnreadSeeded && count > lastChatUnread) {
+      playNotificationSound();
+      if (!state.chat.open) toast(t('chat.newMessage'), 'notice');
+    }
+    chatUnreadSeeded = true;
+    lastChatUnread = count;
     setUnreadCount(count);
     renderChatContacts();
   } catch (err) { if (!silent) toast(err.message, 'error'); }
@@ -3936,9 +3986,12 @@ function openChatWith(userId, display) {
 async function loadChatMessages(silent = false) {
   if (!state.chat.with) return;
   const root = $('#chat-messages');
-  root.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
+  if (!silent || !state.chat.messages.length) root.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
   try {
     const data = await api(`/api/messages?with=${encodeURIComponent(state.chat.with)}`);
+    const incoming = (data.messages || []).filter(m =>
+      !isOwnMessage(m) && !state.chat.messages.some(old => String(old.id) === String(m.id)));
+    if (silent && incoming.length) playNotificationSound();
     state.chat.messages = data.messages || [];
     renderChatMessages();
     root.scrollTop = root.scrollHeight;
@@ -3954,11 +4007,17 @@ function renderChatMessages() {
   const root = $('#chat-messages');
   if (!root) return;
   if (!state.chat.messages.length) { root.innerHTML = `<div class="empty">${esc(t('chat.empty'))}</div>`; return; }
-  root.innerHTML = state.chat.messages.map(m => `
-    <div class="chat-bubble${isOwnMessage(m) ? ' own' : ''}">
+  root.innerHTML = state.chat.messages.map(m => {
+    const own = isOwnMessage(m);
+    const name = m.fromName || (own ? (state.user && state.user.username) || t('chat.you') : state.chat.display || t('chat.unknown'));
+    const time = m.createdAt ? new Date(m.createdAt).toLocaleTimeString(getLanguage() === 'en' ? 'en-US' : 'vi-VN', { hour: '2-digit', minute: '2-digit' }) : '';
+    return `
+    <div class="chat-bubble${own ? ' own' : ''}">
+      <div class="chat-sender">${esc(name)}</div>
       <div>${esc(m.content)}</div>
-      <small>${m.createdAt ? new Date(m.createdAt).toLocaleTimeString(getLanguage() === 'en' ? 'en-US' : 'vi-VN', { hour: '2-digit', minute: '2-digit' }) : ''}</small>
-    </div>`).join('');
+      <small>${time}</small>
+    </div>`;
+  }).join('');
   root.scrollTop = root.scrollHeight;
 }
 
@@ -4035,7 +4094,7 @@ function openAdminNotificationModal() {
             markNotificationSeen(data && data.notification && data.notification.id);
             closeModal();
             const discord = data && data.discord;
-            if (discord && discord.ok) toast(t('admin.notifySent'), 'notice');
+            if (discord && discord.ok) toast(t('admin.notifySent', { sent: num(discord.sent || 0) }), 'notice');
             else toast(t('admin.notifySentNoDiscord', { error: (discord && discord.error) || t('common.error') }), 'error');
           } catch (err) {
             toast(err.message, 'error');
@@ -4049,24 +4108,70 @@ function openAdminNotificationModal() {
   input.focus();
 }
 
-/** User polling mỗi 5s: thông báo mới -> toast tạm thời, chỉ hiện 1 lần trên mỗi thiết bị. */
+/** Nút chuông trên topbar: mở menu thông báo, có chấm đỏ khi có thông báo chưa đọc. */
+let currentNotification = null;
+
+function renderNotificationMenu() {
+  const list = $('#notification-list');
+  if (!list) return;
+  const notice = currentNotification;
+  if (!notice || !notice.message) { list.innerHTML = `<div class="empty">${esc(t('notification.empty'))}</div>`; return; }
+  const when = notice.createdAt
+    ? new Date(notice.createdAt).toLocaleString(getLanguage() === 'en' ? 'en-US' : 'vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })
+    : '';
+  list.innerHTML = `<div class="notification-item">${esc(notice.message)}${when ? `<small>${esc(when)}</small>` : ''}</div>`;
+}
+
+function toggleNotificationMenu() {
+  const menu = $('#notification-menu');
+  if (!menu) return;
+  const hidden = menu.classList.toggle('hidden');
+  $('#notification-toggle').setAttribute('aria-expanded', String(!hidden));
+  if (!hidden) {
+    closeAvatarMenu();
+    renderNotificationMenu();
+    const dot = $('#notification-dot');
+    if (dot) dot.classList.add('hidden');
+  }
+}
+
+function closeNotificationMenu() {
+  const menu = $('#notification-menu');
+  if (!menu) return;
+  menu.classList.add('hidden');
+  $('#notification-toggle').setAttribute('aria-expanded', 'false');
+}
+
+$('#notification-toggle')?.addEventListener('click', e => { e.stopPropagation(); toggleNotificationMenu(); });
+$('#notification-close')?.addEventListener('click', closeNotificationMenu);
+$('#notification-compose')?.addEventListener('click', () => { closeNotificationMenu(); openAdminNotificationModal(); });
+document.addEventListener('click', e => { if (!e.target.closest('.notification-wrap')) closeNotificationMenu(); });
+
+/** User polling mỗi 5s: thông báo mới -> menu + toast + tiếng báo, chỉ 1 lần trên mỗi thiết bị. */
 async function checkServerNotification() {
   if (!state.user || notificationSyncing || document.hidden) return;
   notificationSyncing = true;
   try {
     const data = await api('/api/notification');
     const notice = data && data.notification;
-    if (!notice || !notice.id || !notice.message) return;
-    if (getSeenNotificationId() === String(notice.id)) return;
-    if (notice.expiresAt && Date.parse(notice.expiresAt) <= Date.now()) return;
-    markNotificationSeen(notice.id);
-    toast(notice.message, 'notice');
+    const valid = notice && notice.id && notice.message &&
+      !(notice.expiresAt && Date.parse(notice.expiresAt) <= Date.now()) ? notice : null;
+    currentNotification = valid;
+    renderNotificationMenu();
+    const unseen = !!(valid && getSeenNotificationId() !== String(valid.id));
+    const dot = $('#notification-dot');
+    if (dot) dot.classList.toggle('hidden', !unseen);
+    if (!unseen) return;
+    markNotificationSeen(valid.id);
+    toast(valid.message, 'notice');
+    playNotificationSound();
   } catch (e) { /* âm thầm, không làm phiền user */ }
   finally { notificationSyncing = false; }
 }
 
 $('#admin-notify-btn')?.addEventListener('click', openAdminNotificationModal);
 setInterval(checkServerNotification, 5000);
+setInterval(() => { if (state.user && !state.chat.open) loadChatContacts(true); }, 5000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkServerNotification(); });
 
 // ==================== VERSION TAG (SYNC COIN KHÔNG RELOAD) ====================
