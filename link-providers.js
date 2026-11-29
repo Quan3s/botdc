@@ -3,6 +3,23 @@
  * Mỗi provider có reward + số lượt/ngày riêng. /redeem đọc reward từ đây
  * nên web và bot luồng đồng nhất.
  */
+const db = require('./database');
+
+const KTRAFFIC_KEY_KV = '2ktraffic_api_key';
+let adminKeyCache = '';
+
+async function loadAdminKeys() {
+    try {
+        adminKeyCache = String((await db.getKv(KTRAFFIC_KEY_KV)) || '');
+    } catch (e) {
+        adminKeyCache = '';
+    }
+    return adminKeyCache;
+}
+function setAdminKey(key) {
+    adminKeyCache = String(key || '');
+}
+
 const PROVIDERS = {
     link4m: {
         id: 'link4m',
@@ -36,6 +53,14 @@ const PROVIDERS = {
         color: 0xf59e0b,
         logo: 'https://ouo.io/favicon.ico',
     },
+    '2ktraffic': {
+        id: '2ktraffic',
+        name: '2ktraffic',
+        reward: 250,
+        dailyMax: 4,
+        color: 0x38bdf8,
+        logo: 'https://www.google.com/s2/favicons?domain=2ktraffic.com&sz=128',
+    },
 };
 
 function get(id) {
@@ -62,6 +87,13 @@ function tokenFor(id) {
             return process.env.LAYMA_TOKEN || '';
         case 'ouo':
             return process.env.OUO_API_KEY || '';
+        case '2ktraffic':
+            return adminKeyCache
+                || process.env['2K_KEY']
+                || process.env.KTRAFFIC_API_KEY
+                || process.env.TWOKTRAFFIC_API_KEY
+                || process.env['2KTRAFFIC_API_KEY']
+                || '';
         default:
             return '';
     }
@@ -158,6 +190,33 @@ async function shorten(id, longUrl) {
         throw new Error(`Lỗi từ ouo: ${reasonOf(raw)}`);
     }
 
+    // 2ktraffic: GET /api/quicklink/api?api=KEY&url=... -> JSON hoặc text URL.
+    if (provider.id === '2ktraffic') {
+        await loadAdminKeys();
+        const token = tokenFor('2ktraffic');
+        if (!token) throw new Error('2ktraffic chưa được cấu hình (KTRAFFIC_API_KEY).');
+        const apiUrl = `https://2ktraffic.com/api/quicklink/api?api=${encodeURIComponent(token)}&url=${encodeURIComponent(target)}`;
+        const res = await fetch(apiUrl, {
+            headers: { 'User-Agent': 'ASYNCTAS-link', Accept: 'application/json, text/plain' },
+            signal: AbortSignal.timeout(15000),
+        });
+        const raw = (await res.text()).trim();
+        if (!res.ok || !raw) throw new Error(`Lỗi từ 2ktraffic (${res.status}): ${reasonOf(raw) || 'API trả về rỗng'}`);
+
+        let data = null;
+        try { data = JSON.parse(raw); } catch (e) { /* response dạng text */ }
+        if (data && typeof data === 'object') {
+            const shortUrl = data.shortenedUrl || data.short_url || data.shortLink || data.url || data.link;
+            if (data.status === 'success' && typeof shortUrl === 'string' && /^https?:\/\//i.test(shortUrl)) {
+                return shortUrl;
+            }
+            throw new Error(`Lỗi từ 2ktraffic: ${reasonOf(raw, data)}`);
+        }
+        const text = typeof data === 'string' ? data : raw;
+        if (/^https?:\/\//i.test(text)) return text;
+        throw new Error(`Lỗi từ 2ktraffic: ${reasonOf(raw)}`);
+    }
+
     // LayMa: GET quicklink?tokenUser=...&format=json -> { success, html }
     const token = tokenFor('layma');
     if (!token) throw new Error('LayMa chưa được cấu hình (LAYMA_TOKEN).');
@@ -179,4 +238,7 @@ module.exports = {
     tokenFor,
     ready,
     shorten,
+    loadAdminKeys,
+    setAdminKey,
+    KTRAFFIC_KEY_KV,
 };

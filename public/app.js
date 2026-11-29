@@ -44,6 +44,7 @@ const LINK_PROVIDER_LOGOS = {
   layma: 'https://layma.net/assets/favicon.ico',
   bbmkts: 'https://bbmkts.com/images/iconbb.png',
   ouo: 'https://ouo.io/favicon.ico',
+  '2ktraffic': 'https://www.google.com/s2/favicons?domain=2ktraffic.com&sz=128',
 };
 
 // ==================== HELPERS ====================
@@ -611,6 +612,7 @@ function loadAdminPanel(name) {
   else if (name === 'plugins') loadAdminPlugins().catch(() => {});
   else if (name === 'services') {
     loadMeowsCookie().catch(() => {});
+    load2KKey().catch(() => {});
   } else if (name === 'google') loadAdminGmail().catch(err => toast(err.message, 'error'));
   else if (name === 'market') loadAdminMarket().catch(() => {});
   else if (name === 'appearance') {
@@ -3183,6 +3185,7 @@ async function loadAdminEconomy() {
     $('#admin-reward-layma').value = c.linkRewards.layma;
     $('#admin-reward-bbmkts').value = c.linkRewards.bbmkts;
     $('#admin-reward-ouo').value = c.linkRewards.ouo;
+    $('#admin-reward-2ktraffic').value = c.linkRewards['2ktraffic'];
     $('#admin-cost-vm').value = c.deviceCosts.VM;
     $('#admin-cost-vs').value = c.deviceCosts.VS;
     $('#admin-cost-vsvip').value = c.deviceCosts.VSVIP;
@@ -3208,6 +3211,7 @@ function readEconomyForm() {
       layma: Math.max(1, Number($('#admin-reward-layma').value) || 450),
       bbmkts: Math.max(1, Number($('#admin-reward-bbmkts').value) || 259),
       ouo: Math.max(1, Number($('#admin-reward-ouo').value) || 250),
+      '2ktraffic': Math.max(1, Number($('#admin-reward-2ktraffic').value) || 250),
     },
     deviceCosts: {
       VM: Math.max(1, Number($('#admin-cost-vm').value) || 60),
@@ -3424,6 +3428,15 @@ async function loadMeowsCookie() {
   await loadStatusProxy();
 }
 
+async function load2KKey() {
+  const data = await api('/api/admin/2ktraffic/key');
+  $('#admin-2k-key').value = data.key || '';
+  const status = $('#twok-key-status');
+  setText(status, !data.configured ? t('admin.twokKeyMissing')
+    : data.source === 'env' ? t('admin.twokKeySourceEnv') : t('admin.twokKeySourceAdmin'));
+  status.title = data.updatedAt ? `${t('status.updated')} ${data.updatedAt}` : '';
+}
+
 async function loadStatusProxy() {
   const data = await api('/api/admin/status-proxy');
   $('#admin-status-proxy').value = data.proxy || '';
@@ -3451,6 +3464,29 @@ $('#admin-meows-clear-btn').addEventListener('click', async e => {
   const btn = e.currentTarget;
   btn.disabled = true;
   try { await api('/api/admin/meows/cookie', { method: 'DELETE' }); toast(t('admin.cookieCleared')); await loadMeowsCookie(); }
+  catch (err) { toast(err.message, 'error'); }
+  finally { btn.disabled = false; }
+});
+
+$('#admin-2k-save-btn').addEventListener('click', async e => {
+  const btn = e.currentTarget;
+  const box = $('#admin-2k-result');
+  btn.disabled = true;
+  try {
+    await api('/api/admin/2ktraffic/key', { method: 'POST', body: JSON.stringify({ key: $('#admin-2k-key').value }) });
+    box.className = 'result-box';
+    setText(box, t('admin.twokKeySaved'));
+    box.classList.remove('hidden');
+    await load2KKey();
+  } catch (err) { box.className = 'result-box error'; setText(box, err.message); box.classList.remove('hidden'); }
+  finally { btn.disabled = false; }
+});
+
+$('#admin-2k-clear-btn').addEventListener('click', async e => {
+  if (!window.confirm(t('admin.twokKeyConfirm'))) return;
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try { await api('/api/admin/2ktraffic/key', { method: 'DELETE' }); toast(t('admin.twokKeyCleared')); await load2KKey(); }
   catch (err) { toast(err.message, 'error'); }
   finally { btn.disabled = false; }
 });

@@ -9,7 +9,7 @@ const CONFIG_KEY = 'economy_config';
 const RATE_KEY = 'exchange_coin_per_acoin';
 
 const DEFAULTS = Object.freeze({
-    linkRewards: Object.freeze({ link4m: 409, layma: 450, bbmkts: 259, ouo: 250 }),
+    linkRewards: Object.freeze({ link4m: 409, layma: 450, bbmkts: 259, ouo: 250, '2ktraffic': 250 }),
     deviceCosts: Object.freeze({ VM: 60, VS: 100, VSVIP: 150, UG: 490 }),
     topupCoins: Object.freeze({
         '10000': 8000,

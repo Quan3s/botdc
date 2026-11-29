@@ -1175,6 +1175,7 @@ router.get('/api/tasks', requireAuth, ah(async (req, res) => {
     ]);
     const daily = Object.fromEntries(providerIds.map((id, i) => [id, Number(counts[i]) || 0]));
     const linkCountToday = Object.values(daily).reduce((sum, count) => sum + count, 0);
+    await linkProviders.loadAdminKeys();
     const providers = Object.values(linkProviders.PROVIDERS).map(p => {
         const used = daily[p.id] || 0;
         return {
@@ -1200,6 +1201,7 @@ router.get('/api/tasks', requireAuth, ah(async (req, res) => {
         laymaReady: linkProviders.ready('layma'),
         bbmktsReady: linkProviders.ready('bbmkts'),
         ouoReady: linkProviders.ready('ouo'),
+        twoktrafficReady: linkProviders.ready('2ktraffic'),
         date: today,
         dailyClaimed: dailyClaimed > 0,
         freeVmosClaimed: freeVmosClaimed > 0,
@@ -1712,6 +1714,41 @@ router.delete('/api/admin/meows/cookie', requireAdmin, ah(async (req, res) => {
     await db.setKv('meows_cookie_updated_at', new Date().toISOString());
     hook('web:admin:cookie', { by: req.webUser.id, configured: false });
     res.json({ ok: true, configured: false });
+}));
+
+// ==================== ADMIN: API KEY 2KTRAFFIC ====================
+// Key ưu tiên: lưu trong Admin → Dịch vụ nhanh → Cookies, fallback env 2K_KEY.
+router.get('/api/admin/2ktraffic/key', requireAdmin, ah(async (req, res) => {
+    await linkProviders.loadAdminKeys();
+    const stored = String((await db.getKv(linkProviders.KTRAFFIC_KEY_KV)) || '');
+    const envKey = String(process.env['2K_KEY'] || '');
+    const key = stored || envKey;
+    res.json({
+        key,
+        configured: !!key,
+        source: stored ? 'admin' : (envKey ? 'env' : ''),
+        updatedAt: (await db.getKv('2ktraffic_api_key_updated_at')) || null,
+    });
+}));
+
+router.post('/api/admin/2ktraffic/key', requireAdmin, ah(async (req, res) => {
+    const key = String(req.body.key || '').trim();
+    if (!key) return res.status(400).json({ error: 'Nhập API key 2ktraffic.' });
+    await db.setKv(linkProviders.KTRAFFIC_KEY_KV, key);
+    linkProviders.setAdminKey(key);
+    const updatedAt = new Date().toISOString();
+    await db.setKv('2ktraffic_api_key_updated_at', updatedAt);
+    hook('web:admin:twoktraffic:key', { by: req.webUser.id, configured: true, updatedAt });
+    res.json({ ok: true, key, configured: true, source: 'admin', updatedAt });
+}));
+
+router.delete('/api/admin/2ktraffic/key', requireAdmin, ah(async (req, res) => {
+    await db.setKv(linkProviders.KTRAFFIC_KEY_KV, '');
+    await db.setKv('2ktraffic_api_key_updated_at', new Date().toISOString());
+    await linkProviders.loadAdminKeys();
+    const configured = linkProviders.ready('2ktraffic');
+    hook('web:admin:twoktraffic:key', { by: req.webUser.id, configured });
+    res.json({ ok: true, configured });
 }));
 
 // Proxy SOCKS5 cho Cloud Status (WARP). Env MEOWS_STATUS_PROXY có ưu tiên cao hơn.
