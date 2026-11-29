@@ -213,17 +213,38 @@ async function submit(user, raw) {
  * rồi user mới /connect Discord; khi đó phải cộng vào Discord ID hiện tại.
  */
 async function resolveUserKey(task) {
-    const legacy = String(task.userKey || (task.userId ? `web_${task.userId}` : ''));
-    if (!task.userId) return { key: legacy, staleWebKey: null };
+    const fallback = String(task.userKey || (task.userId ? `web_${task.userId}` : ''));
+    if (!task.userId) return fallback;
     let user = null;
     try {
         user = await db.getWebUserById(task.userId);
     } catch (e) {
         console.error('[gmail] không resolve được user key:', e.message);
     }
-    if (!user) return { key: legacy, staleWebKey: null };
-    const key = user.discord_id ? String(user.discord_id) : `web_${user.id}`;
-    return { key, staleWebKey: user.discord_id ? `web_${user.id}` : null };
+    if (!user) return fallback;
+    return user.discord_id ? String(user.discord_id) : `web_${user.id}`;
+}
+
+/** Tự dọn xu bị kẹt ở `web_<id>` sau khi user đã /connect Discord. */
+async function sweepStrandedCoins(userId, rows = null, force = false) {
+    if (!userId) return 0;
+    const tasks = rows || await listForUser(userId);
+    if (!force && !tasks.some(t => t.status === 'approved')) return 0;
+    let user = null;
+    try {
+        user = await db.getWebUserById(userId);
+    } catch (e) {
+        console.error('[gmail] không dọn được xu cũ:', e.message);
+        return 0;
+    }
+    if (!user || !user.discord_id) return 0;
+    const legacyKey = `web_${user.id}`;
+    const currentKey = String(user.discord_id);
+    const stranded = await db.getCoins(legacyKey);
+    if (stranded <= 0) return 0;
+    await db.updateCoins(currentKey, stranded);
+    await db.updateCoins(legacyKey, -stranded);
+    return stranded;
 }
 
 async function approve(id, adminKey) {
@@ -233,15 +254,8 @@ async function approve(id, adminKey) {
         const task = await readOne(id);
         if (!task) throw new Error('Không tìm thấy Gmail.');
         if (task.status !== 'pending') throw new Error('Gmail này đã được xử lý.');
-        const { key, staleWebKey } = await resolveUserKey(task);
-        // Trường hợp đã duyệt bằng code cũ: xu nằm lại ở web_<id> sau khi user connect.
-        if (staleWebKey) {
-            const stranded = await db.getCoins(staleWebKey);
-            if (stranded > 0) {
-                await db.updateCoins(key, stranded);
-                await db.updateCoins(staleWebKey, -stranded);
-            }
-        }
+        const key = await resolveUserKey(task);
+        await sweepStrandedCoins(task.userId, [task], true);
         task.userKey = key;
         task.coinAfter = await db.updateCoins(key, REWARD);
         task.status = 'approved';
@@ -307,7 +321,7 @@ async function leaderboard(limit = 10) {
         if (task.status !== 'approved') continue;
         let key = keyCache.get(task.userId);
         if (key === undefined) {
-            key = (await resolveUserKey(task)).key;
+            key = await resolveUserKey(task);
             keyCache.set(task.userId, key);
         }
         if (!key) continue;
@@ -321,6 +335,7 @@ async function leaderboard(limit = 10) {
 
 async function summary(userId) {
     const rows = await listForUser(userId);
+    await sweepStrandedCoins(userId, rows);
     const count = status => rows.filter(t => t.status === status).length;
     return {
         reward: REWARD,
