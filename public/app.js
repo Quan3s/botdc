@@ -43,6 +43,7 @@ const LINK_PROVIDER_LOGOS = {
   link4m: 'https://www.google.com/s2/favicons?domain=link4m.com&sz=128',
   layma: 'https://layma.net/assets/favicon.ico',
   bbmkts: 'https://bbmkts.com/images/iconbb.png',
+  ouo: 'https://ouo.io/favicon.ico',
 };
 
 // ==================== HELPERS ====================
@@ -3181,6 +3182,7 @@ async function loadAdminEconomy() {
     $('#admin-reward-link4m').value = c.linkRewards.link4m;
     $('#admin-reward-layma').value = c.linkRewards.layma;
     $('#admin-reward-bbmkts').value = c.linkRewards.bbmkts;
+    $('#admin-reward-ouo').value = c.linkRewards.ouo;
     $('#admin-cost-vm').value = c.deviceCosts.VM;
     $('#admin-cost-vs').value = c.deviceCosts.VS;
     $('#admin-cost-vsvip').value = c.deviceCosts.VSVIP;
@@ -3205,6 +3207,7 @@ function readEconomyForm() {
       link4m: Math.max(1, Number($('#admin-reward-link4m').value) || 409),
       layma: Math.max(1, Number($('#admin-reward-layma').value) || 450),
       bbmkts: Math.max(1, Number($('#admin-reward-bbmkts').value) || 259),
+      ouo: Math.max(1, Number($('#admin-reward-ouo').value) || 250),
     },
     deviceCosts: {
       VM: Math.max(1, Number($('#admin-cost-vm').value) || 60),

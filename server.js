@@ -187,7 +187,7 @@ async function todayFreeLinkCount(userId, today) {
 // ==========================================
 // PHẦN 1: WEB SERVER (NHẬN XU)
 // ==========================================
-const REDEEM_ASSET_VERSION = '20261129d';
+const REDEEM_ASSET_VERSION = '20261129e';
 const BROWSER_COOKIE = 'asynctas_browser';
 
 function escapeHtml(value) {
@@ -668,11 +668,12 @@ client.once('ready', async () => {
         });
     }
     const commands = [
-        new SlashCommandBuilder().setName('getlink').setDescription('Lấy link nhận xu (Link4M 409 xu, LayMa 450 xu, bbmkts 259 xu)')
+        new SlashCommandBuilder().setName('getlink').setDescription('Lấy link nhận xu (Link4M 409 xu, LayMa 450 xu, bbmkts 259 xu, ouo 250 xu)')
             .addStringOption(opt => opt.setName('provider').setDescription('Chọn dịch vụ rút gọn link').addChoices(
                 { name: 'Link4M — 409 xu', value: 'link4m' },
                 { name: 'LayMa — 450 xu', value: 'layma' },
-                { name: 'bbmkts — 259 xu', value: 'bbmkts' }
+                { name: 'bbmkts — 259 xu', value: 'bbmkts' },
+                { name: 'ouo — 250 xu', value: 'ouo' }
             ).setRequired(false)),
         new SlashCommandBuilder().setName('tasks').setDescription('Xem tiến độ nhiệm vụ vượt link hôm nay'),
         new SlashCommandBuilder().setName('vmosfree').setDescription('Lấy 1 VMOS free mỗi ngày (cần vượt 1 link hôm nay)'),
