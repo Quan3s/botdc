@@ -612,6 +612,7 @@ function loadAdminPanel(name) {
   else if (name === 'plugins') loadAdminPlugins().catch(() => {});
   else if (name === 'services') {
     loadMeowsCookie().catch(() => {});
+    loadHanamiWebCookie().catch(() => {});
     load2KKey().catch(() => {});
   } else if (name === 'google') loadAdminGmail().catch(err => toast(err.message, 'error'));
   else if (name === 'market') loadAdminMarket().catch(() => {});
@@ -3428,6 +3429,14 @@ async function loadMeowsCookie() {
   await loadStatusProxy();
 }
 
+async function loadHanamiWebCookie() {
+  const data = await api('/api/admin/hanami-web/cookie');
+  $('#admin-hanami-web-cookie').value = data.cookie || '';
+  const status = $('#hanami-web-status');
+  setText(status, data.configured ? t('admin.savedCookie') : t('admin.hanamiWebCookieMissing'));
+  status.title = data.updatedAt ? `${t('status.updated')} ${data.updatedAt}` : '';
+}
+
 async function load2KKey() {
   const data = await api('/api/admin/2ktraffic/key');
   $('#admin-2k-key').value = data.key || '';
@@ -3465,6 +3474,35 @@ $('#admin-meows-clear-btn').addEventListener('click', async e => {
   btn.disabled = true;
   try { await api('/api/admin/meows/cookie', { method: 'DELETE' }); toast(t('admin.cookieCleared')); await loadMeowsCookie(); }
   catch (err) { toast(err.message, 'error'); }
+  finally { btn.disabled = false; }
+});
+
+$('#admin-hanami-web-save-btn').addEventListener('click', async e => {
+  const btn = e.currentTarget;
+  const box = $('#admin-hanami-web-result');
+  btn.disabled = true;
+  try {
+    await api('/api/admin/hanami-web/cookie', {
+      method: 'POST',
+      body: JSON.stringify({ cookie: $('#admin-hanami-web-cookie').value }),
+    });
+    box.className = 'result-box';
+    setText(box, t('admin.hanamiWebCookieSaved'));
+    box.classList.remove('hidden');
+    await loadHanamiWebCookie();
+  } catch (err) { box.className = 'result-box error'; setText(box, err.message); box.classList.remove('hidden'); }
+  finally { btn.disabled = false; }
+});
+
+$('#admin-hanami-web-clear-btn').addEventListener('click', async e => {
+  if (!window.confirm(t('admin.hanamiWebCookieConfirm'))) return;
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    await api('/api/admin/hanami-web/cookie', { method: 'DELETE' });
+    toast(t('admin.hanamiWebCookieCleared'));
+    await loadHanamiWebCookie();
+  } catch (err) { toast(err.message, 'error'); }
   finally { btn.disabled = false; }
 });
 

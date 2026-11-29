@@ -36,8 +36,8 @@ const DEVICE_LOGOS = {
 };
 const MEOWS_UA = 'Mozilla/5.0 (Linux; Android 10; S28 Ultra Build/QP1A.190711.020) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.8103.52 Mobile Safari/537.36';
 
-// VMOS Cloud Status dùng API chính chủ, không probe Hanami.
-// Chỉ đọc tồn TRIAL: getCloudGoodList là SKU trả phí nên không dùng cho status nữa.
+// VMOS Cloud Status: API trial chính chủ là nguồn chính. Khi trial báo hết, dùng
+// Hanami Web (cần HANAMI_WEB_COOKIE) làm xác nhận trial; fallback cuối cùng là tồn cloud.
 // API rất nhẹ nên cache 5s; user gọi là tự làm mới khi quá hạn.
 const VMOS_API_BASE = 'https://api.vmoscloud.com';
 const VMOS_CLOUD_GOODS_PATH = '/vcpcloud/api/padApi/getCloudGoodList';
@@ -45,6 +45,12 @@ const VMOS_TRIAL_AVAILABILITY_PATH = '/vcpcloud/api/padApi/realMachineTrialAvail
 const VMOS_CLOUD_ANDROID_VERSION = '13';
 const VMOS_API_TIMEOUT_MS = 10000;
 const VMOS_CLOUD_SOURCE = 'vmoscloud';
+
+// Endpoint nội bộ mà trang /status_trial_vmos của Hanami dùng. Không có token riêng:
+// web gửi cookie phiên đăng nhập, nên bot chỉ dùng được khi set HANAMI_WEB_COOKIE.
+const HANAMI_WEB_STATUS_URL = 'https://www.hanaminikata.com/api/devices/check_status_cloud';
+const HANAMI_WEB_STATUS_SOURCE = 'hanami-web';
+const HANAMI_WEB_COOKIE_KEY = 'hanami_web_cookie';
 
 // VSPhone: API chính chủ bên dưới chỉ đọc tồn PAID nên KHÔNG dùng cho Cloud Status nữa.
 // Status VSPhone lấy Meows như cũ. VSPHONE_API_KEY chỉ dùng cho mua nhanh.
@@ -217,6 +223,25 @@ function normalizeMeowsCookie(value) {
 
 async function getMeowsCookie() {
     return String((await db.getKv(MEOWS_COOKIE_KEY)) || '').trim();
+}
+
+/**
+ * Chấp nhận cả header Cookie đầy đủ lẫn `session_token=<hex>`; tự tách đúng cookie
+ * mà trang status Hanami cần. Admin chỉ cần dán y hệt chuỗi copy từ trình duyệt.
+ */
+function normalizeHanamiWebCookie(value) {
+    let raw = String(value || '').trim().replace(/^Cookie\s*:\s*/i, '');
+    if (!raw) return '';
+    const match = /(?:^|;\s*)session_token\s*=\s*([^;\s]+)/i.exec(raw);
+    if (match && match[1]) return `session_token=${match[1].trim()}`;
+    const bare = /^session_token\s*=\s*([^;\s]+)/i.exec(raw);
+    return bare && bare[1] ? `session_token=${bare[1].trim()}` : '';
+}
+
+/** Cookie lưu trong Admin có ưu tiên hơn env HANAMI_WEB_COOKIE. */
+async function getHanamiWebCookie() {
+    const stored = String((await db.getKv(HANAMI_WEB_COOKIE_KEY)) || '').trim();
+    return normalizeHanamiWebCookie(stored || process.env.HANAMI_WEB_COOKIE);
 }
 
 function extractMeowsInfo(node, depth = 0) {
@@ -1143,6 +1168,106 @@ async function fetchVmosTrialAvailability({
     };
 }
 
+function hanamiWebFlag(value) {
+    if (value === true || value === 1 || value === '1') return true;
+    return String(value).trim().toLowerCase() === 'true';
+}
+
+/**
+ * Đọc đúng endpoint mà trang trạng thái Hanami dùng. Web không gửi token riêng mà dùng
+ * cookie phiên đăng nhập, nên bot chỉ gọi được khi có HANAMI_WEB_COOKIE.
+ * Response thật: { code: 0, success: true, data: { All: true } } hoặc nhiều region.
+ */
+async function fetchHanamiWebStatus({
+    service = 'vmoscloud',
+    cookie,
+    fetcher = (url, options) => fetch(url, options),
+    timeoutMs = VMOS_API_TIMEOUT_MS,
+} = {}) {
+    // Admin cookie (KV) có ưu tiên hơn env; cả hai đều tự tách session_token.
+    const token = normalizeHanamiWebCookie(
+        cookie === undefined ? await getHanamiWebCookie() : cookie
+    );
+    if (!token) return null; // chưa cấu hình cookie -> giữ luồng VMOS API/cloud cũ
+
+    const url = `${HANAMI_WEB_STATUS_URL}?service=${encodeURIComponent(service)}`;
+    const page = service === 'vmoscloud'
+        ? 'vmos'
+        : (service === 'ugphone' || service === 'vsphone' ? service : 'vmos');
+    let response;
+    let raw;
+    try {
+        response = await fetcher(url, {
+            method: 'GET',
+            headers: {
+                Accept: 'application/json',
+                Cookie: token,
+                Referer: `https://www.hanaminikata.com/status_trial_${page}`,
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36',
+            },
+            signal: AbortSignal.timeout(timeoutMs),
+            timeout: timeoutMs,
+        });
+        raw = await response.text();
+    } catch (e) {
+        throw new Error(`Không gọi được Hanami Web status: ${String(e.message || e).slice(0, 160)}`);
+    }
+
+    let payload;
+    try {
+        payload = raw ? JSON.parse(raw) : null;
+    } catch (e) {
+        throw new Error(`Hanami Web status trả dữ liệu không hợp lệ (HTTP ${response.status}).`);
+    }
+    if (!payload || Number(payload.code) !== 0 || payload.success !== true) {
+        const code = payload && payload.code !== undefined ? payload.code : response.status;
+        const detail = String((payload && (payload.message || payload.msg)) || '').slice(0, 160);
+        throw new Error(`Hanami Web status lỗi ${code}: ${detail} (kiểm tra HANAMI_WEB_COOKIE)`);
+    }
+
+    const data = payload.data && typeof payload.data === 'object' ? payload.data : {};
+    const hasMachine = Object.prototype.hasOwnProperty.call(data, 'All')
+        ? hanamiWebFlag(data.All)
+        : Object.values(data).some(hanamiWebFlag);
+    return {
+        source: HANAMI_WEB_STATUS_SOURCE,
+        service,
+        hasMachine,
+        data,
+        message: String(payload.message || ''),
+        checkedAt: new Date().toISOString(),
+    };
+}
+
+/** Đưa response Hanami Web về shape Cloud Status. Chỉ coi là trial, không gán tồn cloud. */
+function hanamiWebStatusToState(status, { trial = null } = {}) {
+    const hasMachine = !!status.hasMachine;
+    return {
+        source: HANAMI_WEB_STATUS_SOURCE,
+        status: hasMachine ? 'online' : 'offline',
+        message: hasMachine
+            ? 'Có máy — Hanami Web xác nhận VMOS trial còn sẵn.'
+            : 'Hanami Web: VMOS trial đang hết máy.',
+        hasMachine,
+        retryable: false,
+        outOfStock: !hasMachine,
+        checkedAt: status.checkedAt || new Date().toISOString(),
+        stockType: 'trial',
+        totalModels: Number(trial && trial.totalModels) || 0,
+        availableModels: Number(trial && trial.availableModels) || 0,
+        soldOutModels: Number(trial && trial.soldOutModels) || 0,
+        account: '',
+        accountIndex: 0,
+        nextAccountIndex: 0,
+        accountCount: 0,
+        accountMode: 'web',
+        lastBuyAt: null,
+        stale: false,
+        refreshing: false,
+        webRegions: status.data || null,
+    };
+}
+
 /** Chuyển tồn trial thành trạng thái hiển thị. Có ít nhất 1 model available mới coi là có máy. */
 function vmosTrialToState(trial) {
     const total = Number(trial.totalModels) || 0;
@@ -1190,10 +1315,10 @@ function vmosErrorState(error, saved = null) {
 }
 
 /**
- * Trạng thái VMOS lấy từ API trial chính chủ, cache 5s (single-flight).
- * Nếu trial báo hết toàn bộ nhưng cloud API vẫn còn, dùng tồn cloud làm fallback
- * để tránh báo "hết máy" sai khi web Hanami vẫn cho mua trial. stockType phân biệt
- * rõ trial/cloud; không gọi endpoint nội bộ của Hanami (cần cookie đăng nhập web).
+ * Trạng thái VMOS: API trial chính chủ là nguồn chính, cache 5s (single-flight).
+ * Khi trial báo hết, Hanami Web (nếu có HANAMI_WEB_COOKIE) là xác nhận trial cuối cùng.
+ * Chỉ khi không có cookie / web lỗi thì mới fallback sang tồn cloud; gist chỉ fallback
+ * khi API lỗi. stockType phân biệt rõ trial/cloud.
  */
 async function getVmosCloudOfficialState({
     force = false,
@@ -1201,6 +1326,8 @@ async function getVmosCloudOfficialState({
     toState = vmosTrialToState,
     fallbackStockFetcher = fetchVmosCloudStock,
     fallbackToState = vmosStockToState,
+    webStatusFetcher = fetchHanamiWebStatus,
+    toWebState = hanamiWebStatusToState,
     ttlMs = VMOS_STATUS_TTL_MS,
     store = gistStore,
 } = {}) {
@@ -1211,38 +1338,64 @@ async function getVmosCloudOfficialState({
     if (vmosOfficialPromise) return vmosOfficialPromise;
 
     vmosOfficialPromise = (async () => {
-        let value;
+        let value = null;
+        let trial = null;
+        let trialError = null;
+        let web = null;
+        let webAuthoritative = false;
+
         try {
-            const trial = await stockFetcher();
+            trial = await stockFetcher();
             value = toState(trial);
-            if (value && value.hasMachine === false) {
-                try {
-                    const cloud = await fallbackStockFetcher();
-                    const cloudState = fallbackToState(cloud);
-                    if (cloudState && cloudState.hasMachine === true) {
-                        value = {
-                            ...cloudState,
-                            message: `Có máy — VMOS Cloud API: ${Number(cloud.availableConfigs) || 0}/${Number(cloud.totalConfigs) || 0} cấu hình còn sẵn`
-                                + ` (trial ${Number(trial.availableModels) || 0}/${Number(trial.totalModels) || 0}).`,
-                            stockType: 'cloud',
-                            trialAvailableModels: Number(trial.availableModels) || 0,
-                            trialTotalModels: Number(trial.totalModels) || 0,
-                            retryable: false,
-                            stale: false,
-                            refreshing: false,
-                        };
-                    }
-                } catch (fallbackError) {
-                    // Giữ kết quả trial nếu API cloud fallback không sẵn sàng.
-                }
-            }
         } catch (e) {
+            trialError = e;
+        }
+
+        // API trial báo hết (hoặc lỗi) -> hỏi lại đúng nguồn web mà user đang thấy.
+        if (!value || value.hasMachine === false) {
+            try {
+                web = await webStatusFetcher({ service: 'vmoscloud' });
+            } catch (e) {
+                // Cookie hết hạn/web lỗi -> bỏ qua, dùng fallback cloud/gist.
+            }
+            if (web && typeof web.hasMachine === 'boolean') {
+                value = toWebState(web, { trial });
+                webAuthoritative = true;
+            }
+        }
+
+        // Chỉ dùng tồn cloud khi chưa có câu trả lời trial từ Hanami Web.
+        if (!webAuthoritative && value && value.hasMachine === false) {
+            try {
+                const cloud = await fallbackStockFetcher();
+                const cloudState = fallbackToState(cloud);
+                if (cloudState && cloudState.hasMachine === true) {
+                    value = {
+                        ...cloudState,
+                        message: `Có máy — VMOS Cloud API: ${Number(cloud.availableConfigs) || 0}/${Number(cloud.totalConfigs) || 0} cấu hình còn sẵn`
+                            + ` (trial ${Number(trial.availableModels) || 0}/${Number(trial.totalModels) || 0}).`,
+                        stockType: 'cloud',
+                        trialAvailableModels: Number(trial.availableModels) || 0,
+                        trialTotalModels: Number(trial.totalModels) || 0,
+                        retryable: false,
+                        stale: false,
+                        refreshing: false,
+                    };
+                }
+            } catch (fallbackError) {
+                // Giữ kết quả trial nếu API cloud fallback không sẵn sàng.
+            }
+        }
+
+        // Web trả lời rõ ràng thì tin web dù API trial đang lỗi; ngược lại dùng gist.
+        if (trialError && !webAuthoritative) {
             let saved = null;
             try {
                 saved = await withTimeout(store.readCloudStatus(), 3000, 'Đọc gist VMOS');
             } catch (readError) { /* không làm hỏng status vì lỗi gist */ }
-            value = vmosErrorState(e, saved);
+            value = vmosErrorState(trialError, saved);
         }
+
         vmosOfficialCache = { at: Date.now(), value };
         cloudStatusCache = null; // bắt buộc getCloudStatus trả kết quả mới sau khi API vừa đổi
         return value;
@@ -1651,9 +1804,9 @@ function vmosStateFromGist(saved, { stale = false, refreshing = false } = {}) {
 }
 
 /**
- * Trạng thái cloudphone public: VMOS ưu tiên tồn trial API chính chủ, fallback sang tồn cloud
- * khi trial báo hết; VSPhone + UGPhone lấy từ Meows. Cache 5s: user gọi lại sau 5s tự fetch,
- * force=1 fetch ngay. Gist chỉ fallback khi API VMOS lỗi và giữ stockType trial/cloud.
+ * Trạng thái cloudphone public: VMOS ưu tiên tồn trial API chính chủ, xác nhận bằng Hanami Web
+ * khi có cookie, rồi mới fallback tồn cloud; VSPhone + UGPhone lấy từ Meows. Cache 5s: user gọi
+ * lại sau 5s tự fetch, force=1 fetch ngay. Gist chỉ fallback khi API VMOS lỗi, giữ stockType.
  */
 async function getCloudStatus({
     force = false,
@@ -2021,6 +2174,9 @@ module.exports = {
     MEOWS_COOKIE_KEY,
     MEOWS_COSTS,
     MEOWS_NAMES,
+    HANAMI_WEB_STATUS_URL,
+    HANAMI_WEB_STATUS_SOURCE,
+    HANAMI_WEB_COOKIE_KEY,
     DEVICE_LOGOS,
     vsphoneReady,
     buyHanami,
@@ -2030,6 +2186,10 @@ module.exports = {
     regVsphoneAccount,
     normalizeMeowsCookie,
     getMeowsCookie,
+    normalizeHanamiWebCookie,
+    getHanamiWebCookie,
+    fetchHanamiWebStatus,
+    hanamiWebStatusToState,
     parseLooseJson,
     parseUgPhonePayload,
     ugPhoneInfo,

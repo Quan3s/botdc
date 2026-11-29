@@ -1716,6 +1716,36 @@ router.delete('/api/admin/meows/cookie', requireAdmin, ah(async (req, res) => {
     res.json({ ok: true, configured: false });
 }));
 
+// ==================== ADMIN: HANAMI WEB COOKIE (CLOUD STATUS) ====================
+// Dán cả header Cookie từ trình duyệt; backend tự tách session_token để gọi
+// /api/devices/check_status_cloud mà không cần deploy lại.
+router.get('/api/admin/hanami-web/cookie', requireAdmin, ah(async (req, res) => {
+    const cookie = await services.getHanamiWebCookie();
+    res.json({
+        cookie,
+        configured: Boolean(cookie),
+        updatedAt: (await db.getKv('hanami_web_cookie_updated_at')) || null,
+        format: 'session_token=<cookie>',
+    });
+}));
+
+router.post('/api/admin/hanami-web/cookie', requireAdmin, ah(async (req, res) => {
+    const cookie = services.normalizeHanamiWebCookie(req.body.cookie);
+    if (!cookie) return res.status(400).json({ error: 'Nhập cookie Hanami Web (dán cả chuỗi cookie cũng được, hệ thống tự lấy session_token).' });
+    await db.setKv(services.HANAMI_WEB_COOKIE_KEY, cookie);
+    const updatedAt = new Date().toISOString();
+    await db.setKv('hanami_web_cookie_updated_at', updatedAt);
+    hook('web:admin:hanami-web:cookie', { by: req.webUser.id, configured: true, updatedAt });
+    res.json({ ok: true, cookie, configured: true, updatedAt });
+}));
+
+router.delete('/api/admin/hanami-web/cookie', requireAdmin, ah(async (req, res) => {
+    await db.setKv(services.HANAMI_WEB_COOKIE_KEY, '');
+    await db.setKv('hanami_web_cookie_updated_at', new Date().toISOString());
+    hook('web:admin:hanami-web:cookie', { by: req.webUser.id, configured: false });
+    res.json({ ok: true, configured: false });
+}));
+
 // ==================== ADMIN: API KEY 2KTRAFFIC ====================
 // Key ưu tiên: lưu trong Admin → Dịch vụ nhanh → Cookies, fallback env 2K_KEY.
 router.get('/api/admin/2ktraffic/key', requireAdmin, ah(async (req, res) => {
