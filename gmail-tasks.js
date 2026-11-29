@@ -208,6 +208,24 @@ async function submit(user, raw) {
     return publicTask(await insert(task));
 }
 
+/**
+ * Key thanh toán hiện tại của task. `userKey` lúc submit có thể là `web_<id>`
+ * rồi user mới /connect Discord; khi đó phải cộng vào Discord ID hiện tại.
+ */
+async function resolveUserKey(task) {
+    const legacy = String(task.userKey || (task.userId ? `web_${task.userId}` : ''));
+    if (!task.userId) return { key: legacy, staleWebKey: null };
+    let user = null;
+    try {
+        user = await db.getWebUserById(task.userId);
+    } catch (e) {
+        console.error('[gmail] không resolve được user key:', e.message);
+    }
+    if (!user) return { key: legacy, staleWebKey: null };
+    const key = user.discord_id ? String(user.discord_id) : `web_${user.id}`;
+    return { key, staleWebKey: user.discord_id ? `web_${user.id}` : null };
+}
+
 async function approve(id, adminKey) {
     if (busy.has(id)) throw new Error('Gmail này đang được xử lý.');
     busy.add(id);
@@ -215,7 +233,17 @@ async function approve(id, adminKey) {
         const task = await readOne(id);
         if (!task) throw new Error('Không tìm thấy Gmail.');
         if (task.status !== 'pending') throw new Error('Gmail này đã được xử lý.');
-        task.coinAfter = await db.updateCoins(task.userKey, REWARD);
+        const { key, staleWebKey } = await resolveUserKey(task);
+        // Trường hợp đã duyệt bằng code cũ: xu nằm lại ở web_<id> sau khi user connect.
+        if (staleWebKey) {
+            const stranded = await db.getCoins(staleWebKey);
+            if (stranded > 0) {
+                await db.updateCoins(key, stranded);
+                await db.updateCoins(staleWebKey, -stranded);
+            }
+        }
+        task.userKey = key;
+        task.coinAfter = await db.updateCoins(key, REWARD);
         task.status = 'approved';
         task.reviewedAt = new Date().toISOString();
         task.reviewedBy = String(adminKey || '');
@@ -274,9 +302,14 @@ async function setPinned(id, pinned) {
 /** Số Gmail đã duyệt theo từng user — dùng cho bảng xếp hạng. */
 async function leaderboard(limit = 10) {
     const counts = new Map();
+    const keyCache = new Map();
     for (const task of await listAll()) {
         if (task.status !== 'approved') continue;
-        const key = String(task.userKey || '');
+        let key = keyCache.get(task.userId);
+        if (key === undefined) {
+            key = (await resolveUserKey(task)).key;
+            keyCache.set(task.userId, key);
+        }
         if (!key) continue;
         counts.set(key, (counts.get(key) || 0) + 1);
     }
