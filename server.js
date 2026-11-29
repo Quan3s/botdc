@@ -188,7 +188,7 @@ async function todayFreeLinkCount(userId, today) {
 // ==========================================
 // PHẦN 1: WEB SERVER (NHẬN XU)
 // ==========================================
-const REDEEM_ASSET_VERSION = '20261129j';
+const REDEEM_ASSET_VERSION = '20261129k';
 const BROWSER_COOKIE = 'asynctas_browser';
 
 function escapeHtml(value) {
@@ -738,10 +738,12 @@ client.once('ready', async () => {
         new SlashCommandBuilder().setName('buy').setDescription('Mua sản phẩm trong shop bằng xu')
             .addStringOption(o => o.setName('item_id').setDescription('ID sản phẩm (xem /shop)').setRequired(true))
             .addIntegerOption(o => o.setName('soluong').setDescription('Số lượng (1-10)').setRequired(false).setMinValue(1).setMaxValue(10)),
-        new SlashCommandBuilder().setName('leaderboard').setDescription('Xem bảng xếp hạng xu hoặc vượt link')
+        new SlashCommandBuilder().setName('leaderboard').setDescription('Xem bảng xếp hạng xu, nạp tiền hoặc vượt link')
             .addStringOption(o => o.setName('loai').setDescription('Loại bảng xếp hạng').setRequired(true)
                 .addChoices(
                     { name: 'Xu', value: 'coins' },
+                    { name: 'Nạp ngân hàng', value: 'topup_bank' },
+                    { name: 'Nạp thẻ', value: 'topup_card' },
                     { name: 'Vượt link 7 ngày', value: 'week' },
                     { name: 'Vượt link tổng', value: 'all' }
                 )),
@@ -2018,12 +2020,17 @@ client.on('interactionCreate', async interaction => {
         try {
             let rows = [];
             let title = '🏆 Bảng xếp hạng';
+            const isTopup = type === 'topup_bank' || type === 'topup_card';
             if (type === 'week' || type === 'all') {
                 const period = type === 'week' ? await weekly.getLinkPeriod() : null;
                 rows = type === 'week'
                     ? await db.getLinkLeaderboard(period, 10)
                     : await db.getAllTimeLinkLeaderboard(10);
                 title = type === 'week' ? `🔗 Vượt link 7 ngày — ${period}` : '🏅 Vượt link tổng';
+            } else if (isTopup) {
+                const isBank = type === 'topup_bank';
+                rows = await db.getTopTopups(isBank ? 'bank' : 'card', 10);
+                title = isBank ? '🏦 Top nạp ngân hàng' : '💳 Top nạp thẻ';
             } else {
                 rows = await db.getTopCoins(10);
                 title = '💰 Bảng xếp hạng xu';
@@ -2031,15 +2038,16 @@ client.on('interactionCreate', async interaction => {
             const lines = [];
             for (let i = 0; i < rows.length; i++) {
                 const row = rows[i];
-                const key = String(row.user_id || row.user || '');
-                const valueKey = type === 'coins' ? 'balance' : 'count';
+                const key = String(row.user_key || row.user_id || row.user || '');
+                const valueKey = type === 'coins' ? 'balance' : isTopup ? 'value' : 'count';
                 let name = key.startsWith('web_') ? key : `<@${key}>`;
                 if (key.startsWith('web_')) {
                     const u = await db.getWebUserById(key.slice(4));
                     if (u && u.username) name = u.username;
                 }
-                const value = Number(row[valueKey]) || Number(row.balance) || Number(row.count) || 0;
-                lines.push(`${i + 1}. **${name}** — ${value}${type === 'coins' ? ' xu' : ' link'}`);
+                const value = Number(row[valueKey]) || Number(row.balance) || Number(row.count) || Number(row.value) || 0;
+                const unit = isTopup ? 'đ' : type === 'coins' ? ' xu' : ' link';
+                lines.push(`${i + 1}. **${name}** — ${value.toLocaleString('en-US')}${unit}`);
             }
             return interaction.editReply({
                 embeds: [new EmbedBuilder().setColor(0x39f58a).setTitle(title).setDescription(lines.join('\n') || 'Chưa có dữ liệu.')],

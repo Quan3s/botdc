@@ -1384,6 +1384,13 @@ router.get('/api/leaderboard/gmail', requireAuth, ah(async (req, res) => {
     });
 }));
 
+/** BXH tổng tiền nạp, tách bank (card2k_deposits) và card (card2k_orders). */
+router.get('/api/leaderboard/topup', requireAuth, ah(async (req, res) => {
+    const method = String(req.query.method || 'card').toLowerCase() === 'bank' ? 'bank' : 'card';
+    const top = await db.getTopTopups(method, 10);
+    res.json({ leaderboard: await decorate(top, 'value'), method });
+}));
+
 // ==================== ADMIN ====================
 router.get('/api/admin/overview', requireAdmin, ah(async (req, res) => {
     const [users, items, purchases, payouts] = await Promise.all([
@@ -1944,7 +1951,7 @@ async function applyCard2kWebhook(data) {
     };
 
     if (status === 'success') {
-        const coins = economy.coinsForAmount(patch.declared_value);
+        const coins = economy.coinsForAmount(patch.declared_value, 'card');
         if (coins < 1) {
             patch.status = 'needs_review';
             patch.note = 'Thẻ đúng nhưng chưa có cấu hình xu cho mệnh giá này.';
@@ -1967,14 +1974,9 @@ async function applyCard2kWebhook(data) {
     return { status: patch.status };
 }
 
-/** Tỷ giá nạp ngân hàng: theo bảng mệnh giá, mặc định 8000 xu / 10k. */
+/** Tỷ giá nạp ngân hàng: 1đ = 1coin trừ phí bank (mặc định 10% => 10k = 9000 xu). */
 function bankCoinsForAmount(amount) {
-    const value = parseInt(amount, 10);
-    if (!Number.isFinite(value) || value <= 0) return 0;
-    const exact = economy.coinsForAmount(value);
-    if (exact > 0) return exact;
-    const base = economy.coinsForAmount(10000) || 8000;
-    return Math.floor((value / 10000) * base);
+    return economy.coinsForAmount(amount, 'bank');
 }
 
 function publicBankDeposit(row) {
@@ -2058,11 +2060,13 @@ router.get('/api/topup/config', requireAuth, ah(async (req, res) => {
     res.json({
         configured: card2k.configured(),
         bankConfigured: card2k.configured(),
+        topupFees: config.topupFees,
         bankRate: bankCoinsForAmount(10000),
+        cardRate: economy.coinsForAmount(10000, 'card'),
         telcos: card2k.TELCOS,
         amounts: Object.keys(config.topupCoins)
             .map(Number).sort((a, b) => a - b)
-            .map(amount => ({ amount, coins: config.topupCoins[String(amount)] })),
+            .map(amount => ({ amount, coins: economy.coinsForAmount(amount, 'card') })),
         callbackUrl: `${(process.env.RENDER_DOMAIN || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '')}/api/topup/callback`,
     });
 }));
@@ -2259,7 +2263,7 @@ router.get('/api/admin/economy', requireAdmin, ah(async (req, res) => {
 
 router.post('/api/admin/economy', requireAdmin, ah(async (req, res) => {
     const patch = {};
-    for (const group of ['linkRewards', 'deviceCosts', 'topupCoins']) {
+    for (const group of ['linkRewards', 'deviceCosts', 'topupCoins', 'topupFees']) {
         if (req.body[group] && typeof req.body[group] === 'object') patch[group] = req.body[group];
     }
     if (req.body.coinPerAcoin !== undefined) patch.coinPerAcoin = req.body.coinPerAcoin;

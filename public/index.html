@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 <link rel="icon" type="image/png" href="https://i.postimg.cc/gkbfN52c/Logo-asynctas-1x.png" />
-<link rel="stylesheet" href="/styles.css?v=20261129j" />
+<link rel="stylesheet" href="/styles.css?v=20261129k" />
 <script>
   // Áp theme và ngôn ngữ ngay để không bị flash classic / sai ngôn ngữ.
   try { document.documentElement.dataset.theme = localStorage.getItem('asynctas_theme') || 'bubble'; }
@@ -686,6 +686,7 @@
         <div class="tabs">
           <button class="tab active" data-lb="coins"><span class="ico" data-icon="coin"></span><span data-i18n="lb.coins">Coin</span></button>
           <button class="tab" data-lb="acoin"><span class="ico" data-icon="acoin"></span><span data-i18n="lb.acoin">ACOIN</span></button>
+          <button class="tab" data-lb="topup"><span class="ico" data-icon="coin"></span><span data-i18n="lb.topup">Top nạp</span></button>
           <button class="tab" data-lb="gmail"><span class="ico" data-icon="checkCircle"></span><span data-i18n="lb.gmail">Gmail</span></button>
           <button class="tab" data-lb="week"><span class="ico" data-icon="link"></span><span data-i18n="lb.week">Vượt link 7 ngày (có thưởng)</span></button>
           <button class="tab" data-lb="all"><span class="ico" data-icon="leaderboard"></span><span data-i18n="lb.all">Vượt link tổng (không thưởng)</span></button>
@@ -1000,9 +1001,12 @@
               </div>
             </div>
             <div class="card">
-              <div class="card-head"><h3><span class="ico" data-icon="coin"></span><span data-i18n="admin.topupTableTitle">Xu theo mệnh giá thẻ</span></h3></div>
-              <p class="muted" data-i18n="admin.topupTableDesc">Nhập 8 số cách nhau bằng dấu phẩy, theo thứ tự 10k, 20k, 30k, 50k, 100k, 200k, 500k, 1M.</p>
-              <label><span data-i18n="admin.topupTablePlaceholder">Dãy xu</span><input id="admin-topup-coins" type="text" value="8000, 16000, 24000, 40000, 80000, 160000, 400000, 800000" autocomplete="off" /></label>
+              <div class="card-head"><h3><span class="ico" data-icon="coin"></span><span data-i18n="admin.topupFeeTitle">Phí nạp coin</span></h3></div>
+              <p class="muted" data-i18n="admin.topupFeeDesc">Quy đổi 1đ = 1coin, sau đó trừ tỷ lệ của từng phương thức. Ví dụ nạp 10k: bank 9000 xu, card 8000 xu.</p>
+              <div class="form-row">
+                <label class="form-group"><span data-i18n="admin.topupFeeBank">Phí bank (%)</span><input id="admin-topup-fee-bank" type="number" min="0" max="99" value="10" /></label>
+                <label class="form-group"><span data-i18n="admin.topupFeeCard">Phí thẻ (%)</span><input id="admin-topup-fee-card" type="number" min="0" max="99" value="20" /></label>
+              </div>
             </div>
             <div class="card">
               <div class="card-head"><h3><span class="ico" data-icon="check"></span><span data-i18n="admin.economySave">Lưu kinh tế</span></h3></div>
@@ -1085,8 +1089,8 @@
 <div id="modal-root" class="modal-root hidden"></div>
 <span id="app-version" class="hidden" data-version="0" aria-hidden="true"></span>
 
-<script src="/icons.js?v=20261129j"></script>
-<script src="/i18n.js?v=20261129j"></script>
-<script src="/app.js?v=20261129j"></script>
+<script src="/icons.js?v=20261129k"></script>
+<script src="/i18n.js?v=20261129k"></script>
+<script src="/app.js?v=20261129k"></script>
 </body>
 </html>

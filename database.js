@@ -1122,6 +1122,37 @@ module.exports = {
         return rows && rows[0];
     },
 
+    /** BXH nạp: cộng dồn các đơn thành công theo user, tách riêng bank và card. */
+    async getTopTopups(method = 'card', limit = 10) {
+        const n = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
+        const isBank = String(method).toLowerCase() === 'bank';
+        const table = isBank ? 'card2k_deposits' : 'card2k_orders';
+        const valueOf = row => isBank
+            ? Number(row.paid_amount) || 0
+            : Number(row.declared_value) || Number(row.amount) || 0;
+
+        let rows;
+        if (USE_LOCAL) {
+            rows = findMany(table).filter(r => String(r.status || '') === 'success');
+        } else {
+            const column = isBank ? 'paid_amount' : 'declared_value';
+            rows = await supabaseFetch(
+                `${table}?select=user_id,user_key,${column},amount&status=eq.success&order=${column}.desc&limit=${Math.min(500, n * 20)}`);
+        }
+        const sums = new Map();
+        for (const row of rows || []) {
+            // user_key là balance key ổn định (web_<uuid> hoặc Discord ID), dùng để decorate tên.
+            const userId = String(row.user_key || row.user_id || '');
+            const value = valueOf(row);
+            if (!userId || value <= 0) continue;
+            sums.set(userId, (sums.get(userId) || 0) + value);
+        }
+        return [...sums.entries()]
+            .map(([user_id, value]) => ({ user_id, value }))
+            .sort((a, b) => b.value - a.value)
+            .slice(0, n);
+    },
+
     /**
      * Migration x10 coin — CHỈ chạy khi admin bấm nút trong Admin Hub → Kinh tế.
      * Không tự chạy lúc deploy. Flag được ghi trước khi xử lý để không bao giờ nhân lại lần 2.

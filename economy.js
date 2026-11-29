@@ -11,6 +11,7 @@ const RATE_KEY = 'exchange_coin_per_acoin';
 const DEFAULTS = Object.freeze({
     linkRewards: Object.freeze({ link4m: 409, layma: 450, bbmkts: 259, ouo: 250, '2ktraffic': 250 }),
     deviceCosts: Object.freeze({ VM: 60, VS: 100, VSVIP: 150, UG: 490 }),
+    // Bảng mệnh giá cũ chỉ để tương thích config/UI; xu thực tế luôn tính theo topupFees.
     topupCoins: Object.freeze({
         '10000': 8000,
         '20000': 16000,
@@ -21,6 +22,8 @@ const DEFAULTS = Object.freeze({
         '500000': 400000,
         '1000000': 800000,
     }),
+    // Phần trăm khấu trừ theo phương thức nạp: 10k -> 9000 xu (bank), 8000 xu (card).
+    topupFees: Object.freeze({ bank: 10, card: 20 }),
     coinPerAcoin: 1000,
 });
 
@@ -35,6 +38,12 @@ function positiveInt(value, fallback) {
     return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
+/** Phần trăm khấu trừ hợp lệ: 0–99%. */
+function feePercent(value, fallback) {
+    const n = parseInt(value, 10);
+    return Number.isFinite(n) && n >= 0 && n <= 99 ? n : fallback;
+}
+
 function normalize(raw = {}) {
     const out = clone(DEFAULTS);
     for (const [id, fallback] of Object.entries(DEFAULTS.linkRewards)) {
@@ -45,6 +54,9 @@ function normalize(raw = {}) {
     }
     for (const [amount, fallback] of Object.entries(DEFAULTS.topupCoins)) {
         out.topupCoins[amount] = positiveInt(raw.topupCoins && raw.topupCoins[amount], fallback);
+    }
+    for (const [method, fallback] of Object.entries(DEFAULTS.topupFees)) {
+        out.topupFees[method] = feePercent(raw.topupFees && raw.topupFees[method], fallback);
     }
     if (raw.coinPerAcoin != null) out.coinPerAcoin = positiveInt(raw.coinPerAcoin, DEFAULTS.coinPerAcoin);
     return out;
@@ -90,9 +102,16 @@ function snapshot() {
     return clone(cache);
 }
 
-function coinsForAmount(amount) {
-    const key = String(parseInt(amount, 10) || 0);
-    return positiveInt(cache.topupCoins[key], 0);
+/**
+ * Quy đổi tiền nạp sang xu: 1đ = 1coin, trừ theo tỷ lệ của từng phương thức.
+ * method: 'bank'/'deposit' -> phí bank, mặc định 'card' -> phí thẻ.
+ */
+function coinsForAmount(amount, method = 'card') {
+    const value = parseInt(amount, 10);
+    if (!Number.isFinite(value) || value <= 0) return 0;
+    const key = String(method).toLowerCase() === 'bank' || String(method).toLowerCase() === 'deposit' ? 'bank' : 'card';
+    const fee = feePercent(cache.topupFees && cache.topupFees[key], DEFAULTS.topupFees[key]);
+    return Math.floor(value * (100 - fee) / 100);
 }
 
 /** Giữ các module sync (bot/web) đọc reward mới mà không cần await. */

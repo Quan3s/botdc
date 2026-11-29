@@ -454,6 +454,11 @@ textarea { resize: vertical; }
 }
 .tab.active { background: rgba(57,245,138,0.14); color: var(--accent); border-color: var(--border-strong); }
 .lb-list { display: flex; flex-direction: column; gap: 8px; }
+.lb-split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.lb-group { min-width: 0; }
+.lb-group h4 { display: flex; align-items: center; gap: 7px; margin: 2px 0 10px; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.lb-group .lb-row { padding: 10px 12px; gap: 8px; }
+.lb-group .lb-value { font-size: 12.5px; }
 .lb-row {
   display: flex; align-items: center; gap: 14px;
   background: rgba(255,255,255,0.03); border: 1px solid var(--border);
@@ -1494,6 +1499,7 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
   .kpi-grid { grid-template-columns: 1fr 1fr; }
   .form-row { grid-template-columns: 1fr; }
   .stores-grid { grid-template-columns: 1fr; }
+  .lb-split { grid-template-columns: 1fr; }
   .filter-select { min-width: 100%; }
 }
 @media (max-width: 420px) {

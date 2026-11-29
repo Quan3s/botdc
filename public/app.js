@@ -2618,9 +2618,12 @@ async function loadTopup() {
 
 function updateBankRate() {
   const amount = Math.max(0, Number($('#bank-amount').value) || 0);
-  const rate = Number(topupConfig?.bankRate || 8000);
+  const fee = topupConfig?.topupFees?.bank;
+  const coins = Number.isFinite(Number(fee))
+    ? Math.floor(amount * (100 - Number(fee)) / 100)
+    : Math.floor(amount / 10000 * Number(topupConfig?.bankRate || 9000));
   $('#bank-rate').innerHTML = amount > 0
-    ? `<div class="mini-row"><span>${num(amount)} VNĐ</span><b>+${num(Math.floor(amount / 10000 * rate))} xu</b></div>`
+    ? `<div class="mini-row"><span>${num(amount)} VNĐ</span><b>+${num(Math.max(0, coins))} xu</b></div>`
     : '';
   if (bankDeposit) renderBankQr();
 }
@@ -2785,6 +2788,19 @@ async function loadLeaderboard() {
   try {
     if (state.lbTab === 'coins') { const data = await api('/api/leaderboard/coins'); renderLb(root, data.leaderboard, t('lb.coins')); return; }
     if (state.lbTab === 'acoin') { const data = await api('/api/leaderboard/acoin'); renderLb(root, data.leaderboard, t('lb.acoinUnit')); return; }
+    if (state.lbTab === 'topup') {
+      root.innerHTML = `<div class="lb-split">
+        <div class="lb-group"><h4><span class="ico" data-icon="wallet" data-size="16"></span>${esc(t('lb.topupBank'))}</h4><div id="lb-topup-bank" class="lb-list"></div></div>
+        <div class="lb-group"><h4><span class="ico" data-icon="receipt" data-size="16"></span>${esc(t('lb.topupCard'))}</h4><div id="lb-topup-card" class="lb-list"></div></div>
+      </div>`;
+      const [bankData, cardData] = await Promise.all([
+        api('/api/leaderboard/topup?method=bank'),
+        api('/api/leaderboard/topup?method=card'),
+      ]);
+      renderLb($('#lb-topup-bank'), bankData.leaderboard, t('lb.topupUnit'));
+      renderLb($('#lb-topup-card'), cardData.leaderboard, t('lb.topupUnit'));
+      return;
+    }
     if (state.lbTab === 'gmail') {
       const data = await api('/api/leaderboard/gmail');
       setText(note, t('lb.gmailNote', { reward: num(data.reward || 1800) }));
@@ -3222,8 +3238,8 @@ async function loadAdminEconomy() {
     $('#admin-cost-vs').value = c.deviceCosts.VS;
     $('#admin-cost-vsvip').value = c.deviceCosts.VSVIP;
     $('#admin-cost-ug').value = c.deviceCosts.UG;
-    $('#admin-topup-coins').value = Object.keys(c.topupCoins).map(Number).sort((a, b) => a - b)
-      .map(k => c.topupCoins[String(k)]).join(', ');
+    $('#admin-topup-fee-bank').value = c.topupFees.bank;
+    $('#admin-topup-fee-card').value = c.topupFees.card;
     $('#admin-exchange-rate').value = c.coinPerAcoin;
     const orders = await api('/api/admin/topup/orders?limit=20');
     $('#admin-topup-orders').innerHTML = (orders.orders || []).length
@@ -3233,10 +3249,11 @@ async function loadAdminEconomy() {
 }
 
 function readEconomyForm() {
-  const amounts = [10000, 20000, 30000, 50000, 100000, 200000, 500000, 1000000];
-  const values = String($('#admin-topup-coins').value || '').split(',').map(x => Number(x.trim()));
-  const topupCoins = {};
-  amounts.forEach((amount, i) => { topupCoins[String(amount)] = Math.max(1, Number(values[i]) || economyDefaults.topupCoins[String(amount)]); });
+  const readFee = (sel, fallback) => {
+    const raw = $(sel).value;
+    const n = Number(raw);
+    return raw === '' || !Number.isFinite(n) ? fallback : Math.min(99, Math.max(0, n));
+  };
   return {
     linkRewards: {
       link4m: Math.max(1, Number($('#admin-reward-link4m').value) || 409),
@@ -3251,13 +3268,16 @@ function readEconomyForm() {
       VSVIP: Math.max(1, Number($('#admin-cost-vsvip').value) || 150),
       UG: Math.max(1, Number($('#admin-cost-ug').value) || 490),
     },
-    topupCoins,
+    topupFees: {
+      bank: readFee('#admin-topup-fee-bank', economyDefaults.topupFees.bank),
+      card: readFee('#admin-topup-fee-card', economyDefaults.topupFees.card),
+    },
     coinPerAcoin: Math.max(1, Number($('#admin-exchange-rate').value) || 1000),
   };
 }
 
 const economyDefaults = {
-  topupCoins: { '10000': 8000, '20000': 16000, '30000': 24000, '50000': 40000, '100000': 80000, '200000': 160000, '500000': 400000, '1000000': 800000 },
+  topupFees: { bank: 10, card: 20 },
 };
 
 $('#admin-economy-save').addEventListener('click', async e => {

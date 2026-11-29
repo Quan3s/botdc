@@ -471,7 +471,7 @@ async function loadPlugin(row) {
         // --- Kinh tế (đọc snapshot mới nhất sau khi admin lưu) ---
         economy: {
             snapshot: () => economy.snapshot(),
-            coinsForAmount: (amount) => economy.coinsForAmount(amount),
+            coinsForAmount: (amount, method) => economy.coinsForAmount(amount, method),
         },
 
         // --- Dịch vụ device / cloud ---
