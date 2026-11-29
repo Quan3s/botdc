@@ -1190,12 +1190,15 @@ function vmosErrorState(error, saved = null) {
 
 /**
  * Trạng thái VMOS lấy từ API trial chính chủ, cache 5s (single-flight).
- * force=1 hoặc user gọi sau 5s -> fetch lại ngay; không đụng vào Hanami/tồn paid.
+ * Nếu trial báo hết toàn bộ nhưng API cloud vẫn còn máy, dùng tồn cloud để tránh
+ * hiển thị "hết máy" sai. Không đụng vào Hanami.
  */
 async function getVmosCloudOfficialState({
     force = false,
     stockFetcher = fetchVmosTrialAvailability,
     toState = vmosTrialToState,
+    fallbackStockFetcher = fetchVmosCloudStock,
+    fallbackToState = vmosStockToState,
     ttlMs = VMOS_STATUS_TTL_MS,
     store = gistStore,
 } = {}) {
@@ -1208,7 +1211,29 @@ async function getVmosCloudOfficialState({
     vmosOfficialPromise = (async () => {
         let value;
         try {
-            value = toState(await stockFetcher());
+            const trial = await stockFetcher();
+            value = toState(trial);
+            if (value && value.hasMachine === false) {
+                try {
+                    const cloud = await fallbackStockFetcher();
+                    const cloudState = fallbackToState(cloud);
+                    if (cloudState && cloudState.hasMachine === true) {
+                        value = {
+                            ...cloudState,
+                            message: `Có máy — VMOS Cloud API: ${Number(cloud.availableConfigs) || 0}/${Number(cloud.totalConfigs) || 0} cấu hình còn sẵn`
+                                + ` (trial ${Number(trial.availableModels) || 0}/${Number(trial.totalModels) || 0}).`,
+                            stockType: 'cloud',
+                            trialAvailableModels: Number(trial.availableModels) || 0,
+                            trialTotalModels: Number(trial.totalModels) || 0,
+                            retryable: false,
+                            stale: false,
+                            refreshing: false,
+                        };
+                    }
+                } catch (fallbackError) {
+                    // Giữ kết quả trial nếu API cloud fallback không sẵn sàng.
+                }
+            }
         } catch (e) {
             let saved = null;
             try {
