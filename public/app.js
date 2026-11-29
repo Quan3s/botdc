@@ -516,6 +516,7 @@ function syncTwofaChrome() {
     setText(label, enabled ? t('profile.twofaDisable') : t('profile.twofaEnable'));
   }
   $('#twofa-secret-box')?.classList.toggle('hidden', !enabled);
+  $('#twofa-code-box')?.classList.toggle('hidden', !enabled);
 }
 
 /** Chỉ lấy secret của chính user đang đăng nhập để hiển thị trong mục 2FA. */
@@ -524,6 +525,14 @@ async function loadTwofaInfo() {
   const data = await api('/api/2fa/secret');
   setText('#twofa-secret', data.secret || '—');
   syncTwofaChrome();
+  refreshTwofaCode().catch(() => {});
+}
+
+/** Mã 6 chữ số đổi mỗi 15s; endpoint chỉ trả mã, không gửi lại secret. */
+async function refreshTwofaCode() {
+  if (!state.user || !state.user.twofaEnabled) return;
+  const data = await api('/api/2fa/code');
+  setText('#twofa-code', data.code || '—');
 }
 
 function isSeller() { return !!(state.user && (state.user.isSeller || state.user.sellerStatus === 'active')); }
@@ -2815,6 +2824,7 @@ async function loadTransfers() {
 
 // ==================== PROFILE ====================
 $('#copy-token-btn').addEventListener('click', e => copyText(state.user?.linkToken || '', e.currentTarget));
+$('#twofa-copy-btn').addEventListener('click', e => copyText($('#twofa-secret').textContent.trim(), e.currentTarget));
 $('#regen-token-btn').addEventListener('click', () => {
   openModal({
     title: t('profile.regenerate'),
@@ -4029,6 +4039,10 @@ async function checkAppVersion() {
 }
 
 setInterval(checkAppVersion, 8000);
+// Mã 2FA trên web tự đổi theo kỳ 15s; chỉ poll khi đang mở Hồ sơ và đã bật 2FA.
+setInterval(() => {
+  if (state.user && state.user.twofaEnabled && state.view === 'profile') refreshTwofaCode().catch(() => {});
+}, 2000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkAppVersion(); });
 
 // ==================== INIT ====================

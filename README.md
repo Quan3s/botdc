@@ -30,7 +30,7 @@ shop lưu kho trên GitHub Gist, nhiệm vụ vượt link, bảng xếp hạng 
 
 ### Web dashboard
 - Đăng ký / đăng nhập tài khoản web riêng (mật khẩu hash bằng scrypt) hoặc đăng nhập bằng **token Discord có hạn 30 ngày**.
-- **2FA (tuỳ chọn)**: nút bật/tắt trong Hồ sơ → "Bảo mật 2FA". Khi bật, cả đăng nhập bằng mật khẩu **lẫn bằng token** đều cần thêm mã 6 chữ số (đổi mỗi **15 giây**, xem trong web hoặc lấy bằng `/2fa` trên Discord). Sai mã quá 3 lần → khoá tài khoản **15 phút** (lưu trong DB, qua cả restart). Secret chỉ trả cho chính user đã đăng nhập qua `/api/2fa/secret`, không bao giờ đưa trong `/api/me`.
+- **2FA (tuỳ chọn)**: nút bật/tắt trong Hồ sơ → "Bảo mật 2FA". Khi bật, cả đăng nhập bằng mật khẩu **lẫn bằng token** đều cần thêm mã 6 chữ số (đổi mỗi **15 giây**). Web mục **Hồ sơ → Bảo mật 2FA** hiện cả secret lẫn **mã hiện tại tự làm mới** (`GET /api/2fa/code`), hoặc lấy mã bằng `/2fa` trên Discord. Sai mã quá 3 lần → khoá tài khoản **15 phút** (lưu trong DB, qua cả restart). Secret chỉ trả cho chính user đã đăng nhập qua `/api/2fa/secret`, không bao giờ đưa trong `/api/me`.
 - Tên đăng nhập phải có **ít nhất 1 chữ cái**; tài khoản cũ chỉ toàn số bị ép đổi tên khi login (kèm mã 2FA nếu đã bật).
 - Số dư coin hiển thị ở góc trên; nút bấm trực quan cho mọi chức năng.
 - **Shop**: mua hàng, xem đồ đã mua, copy tài khoản.

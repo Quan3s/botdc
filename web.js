@@ -613,6 +613,20 @@ router.get('/api/2fa/secret', requireAuth, ah(async (req, res) => {
     });
 }));
 
+/** Mã 6 chữ số đang dùng, để web tự làm mới mỗi 15s mà không phải gửi lại secret. */
+router.get('/api/2fa/code', requireAuth, ah(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const secret = req.webUser.twofa_enabled ? req.webUser.twofa_secret : null;
+    const stepMs = twofa.STEP_SECONDS * 1000;
+    const now = Date.now();
+    res.json({
+        code: secret ? twofa.currentCode(secret) : null,
+        enabled: !!secret,
+        stepSeconds: twofa.STEP_SECONDS,
+        expiresAt: new Date(Math.floor(now / stepMs) * stepMs + stepMs).toISOString(),
+    });
+}));
+
 router.post('/api/2fa/enable', requireAuth, ah(async (req, res) => {
     const secret = req.webUser.twofa_secret;
     if (!secret) return res.status(400).json({ error: 'Chưa tạo secret 2FA. Hãy bấm Bật 2FA trước.' });

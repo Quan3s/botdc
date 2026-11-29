@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 <link rel="icon" type="image/png" href="https://i.postimg.cc/gkbfN52c/Logo-asynctas-1x.png" />
-<link rel="stylesheet" href="/styles.css?v=20261129b" />
+<link rel="stylesheet" href="/styles.css?v=20261129c" />
 <script>
   // Áp theme và ngôn ngữ ngay để không bị flash classic / sai ngôn ngữ.
   try { document.documentElement.dataset.theme = localStorage.getItem('asynctas_theme') || 'bubble'; }
@@ -764,6 +764,11 @@
               <code id="twofa-secret">—</code>
               <button id="twofa-copy-btn" class="btn btn-soft"><span class="ico" data-icon="copy"></span><span data-i18n="profile.copy">Copy</span></button>
             </div>
+            <div id="twofa-code-box" class="link-box hidden">
+              <span data-i18n="profile.twofaCurrentCode">Mã hiện tại</span>
+              <code id="twofa-code">—</code>
+              <span class="muted" data-i18n="profile.twofaRotate">Đổi mỗi 15 giây</span>
+            </div>
             <button id="twofa-toggle-btn" class="btn btn-primary btn-block" data-i18n="profile.twofaEnable">Bật 2FA</button>
           </div>
         </div>
@@ -1049,8 +1054,8 @@
 <div id="modal-root" class="modal-root hidden"></div>
 <span id="app-version" class="hidden" data-version="0" aria-hidden="true"></span>
 
-<script src="/icons.js?v=20261129b"></script>
-<script src="/i18n.js?v=20261129b"></script>
-<script src="/app.js?v=20261129b"></script>
+<script src="/icons.js?v=20261129c"></script>
+<script src="/i18n.js?v=20261129c"></script>
+<script src="/app.js?v=20261129c"></script>
 </body>
 </html>
