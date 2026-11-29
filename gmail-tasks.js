@@ -16,6 +16,7 @@ const SYSTEM_ID = 'system';
 const MAX_REASON = 500;
 
 const busy = new Set();
+const sweepLocks = new Map();
 let pgMissing = false;
 let pgRetryAt = 0;
 
@@ -225,6 +226,21 @@ async function resolveUserKey(task) {
     return user.discord_id ? String(user.discord_id) : `web_${user.id}`;
 }
 
+/** Serialize các lần dọn của cùng 1 user trong cùng process. */
+async function withSweepLock(userId, fn) {
+    const key = String(userId);
+    while (sweepLocks.has(key)) await sweepLocks.get(key);
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    sweepLocks.set(key, gate);
+    try {
+        return await fn();
+    } finally {
+        sweepLocks.delete(key);
+        release();
+    }
+}
+
 /** Tự dọn xu bị kẹt ở `web_<id>` sau khi user đã /connect Discord. */
 async function sweepStrandedCoins(userId, rows = null, force = false) {
     if (!userId) return 0;
@@ -240,11 +256,32 @@ async function sweepStrandedCoins(userId, rows = null, force = false) {
     if (!user || !user.discord_id) return 0;
     const legacyKey = `web_${user.id}`;
     const currentKey = String(user.discord_id);
-    const stranded = await db.getCoins(legacyKey);
-    if (stranded <= 0) return 0;
-    await db.updateCoins(currentKey, stranded);
-    await db.updateCoins(legacyKey, -stranded);
-    return stranded;
+
+    return withSweepLock(user.id, async () => {
+        const markerKey = `gmail_swept:${currentKey}`;
+        let done = null;
+        try {
+            const raw = await db.getKv(markerKey);
+            done = raw ? JSON.parse(raw) : null;
+        } catch (e) { done = null; }
+        const movedBefore = done && String(done.legacyKey) === legacyKey
+            ? Number(done.amount) || 0 : 0;
+        const stranded = await db.getCoins(legacyKey);
+        // `movedBefore` tránh cộng lại số đã chuyển nếu bước trừ key cũ bị ngắt.
+        const toMove = stranded - movedBefore;
+        if (toMove <= 0) return 0;
+        await db.updateCoins(currentKey, toMove);
+        // Marker chỉ có giá trị trong lúc chuyển; reset sau khi trừ key cũ để
+        // xu kẹt phát sinh sau đó vẫn được dọn.
+        await db.setKv(markerKey, JSON.stringify({
+            legacyKey, amount: toMove, at: new Date().toISOString(),
+        }));
+        await db.updateCoins(legacyKey, -toMove);
+        await db.setKv(markerKey, JSON.stringify({
+            legacyKey, amount: 0, at: new Date().toISOString(),
+        }));
+        return toMove;
+    });
 }
 
 async function approve(id, adminKey) {
