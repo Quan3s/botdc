@@ -2513,6 +2513,7 @@ async function loadCloudStatus(force = false) {
     setText('#cloud-status-time', t('status.updated', { time: new Date(data.checkedAt).toLocaleTimeString(locale) }) + (sourceLabel ? ` · ${sourceLabel}` : '') + vmosTime);
     setDeviceStatus('#status-meows-vmos', '#status-meows-vmos-msg', data.vmos);
     setDeviceStatus('#status-meows-vsphone', '#status-meows-vsphone-msg', data.vsphone);
+    setDeviceStatus('#status-meows-ugphone', '#status-meows-ugphone-msg', data.ugphone);
     const errorBox = $('#cloud-status-errors');
     if (data.errors && data.errors.length) { setText(errorBox, data.errors.join(' · ')); errorBox.classList.remove('hidden'); }
     else errorBox.classList.add('hidden');

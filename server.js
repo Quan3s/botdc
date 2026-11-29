@@ -187,7 +187,7 @@ async function todayFreeLinkCount(userId, today) {
 // ==========================================
 // PHẦN 1: WEB SERVER (NHẬN XU)
 // ==========================================
-const REDEEM_ASSET_VERSION = '20261129c';
+const REDEEM_ASSET_VERSION = '20261129d';
 const BROWSER_COOKIE = 'asynctas_browser';
 
 function escapeHtml(value) {
@@ -1445,6 +1445,7 @@ client.on('interactionCreate', async interaction => {
                 .setDescription([
                     deviceStatusLine('VMOS Cloud', data.vmos),
                     deviceStatusLine('VSPhone', data.vsphone),
+                    deviceStatusLine('UGPhone', data.ugphone),
                 ].join('\n'))
                 .setFooter({ text: `Nguồn: ${data.source || 'cache'} · ${new Date(data.checkedAt).toLocaleTimeString('vi-VN')}` });
             if (data.errors && data.errors.length) embed.addFields({ name: '⚠️ Lỗi', value: data.errors.join('\n').slice(0, 900) });

@@ -888,7 +888,7 @@ async function requestWithFallback(targetUrl, options = {}, { includeReader = fa
     throw new Error(failures.join(' · ') || 'Không gọi được API');
 }
 
-/** Chỉ lấy VSPhone từ Meows; VMOS giờ đọc từ gist do job nền ghi. */
+/** Lấy VSPhone + UGPhone từ Meows; VMOS giờ đọc từ API trial chính chủ. */
 async function fetchMeowsCloudStatus() {
     let result = null;
     let lastError = null;
@@ -916,6 +916,7 @@ async function fetchMeowsCloudStatus() {
         meows = {
             vmos: normalizeMeowsDevice(data.vmos),
             vsphone: normalizeMeowsDevice(data.vsphone),
+            ugphone: normalizeMeowsDevice(data.ugphone),
             ts: Number(data.ts) || null,
         };
     } else {
@@ -926,6 +927,7 @@ async function fetchMeowsCloudStatus() {
         meows = {
             vmos: { status: 'offline', message: reason, lastBuyAt: null },
             vsphone: { status: 'offline', message: reason, lastBuyAt: null },
+            ugphone: { status: 'offline', message: reason, lastBuyAt: null },
             ts: null,
         };
     }
@@ -1613,7 +1615,7 @@ function vmosStateFromGist(saved, { stale = false, refreshing = false } = {}) {
 }
 
 /**
- * Trạng thái cloudphone public: VMOS lấy tồn trial từ API chính chủ; VSPhone giữ nguồn Meows.
+ * Trạng thái cloudphone public: VMOS lấy tồn trial từ API chính chủ; VSPhone + UGPhone lấy từ Meows.
  * Cache 5s: user gọi lại sau 5s tự fetch; force=1 fetch ngay. Không dùng Hanami hay tồn paid.
  * Gist chỉ là fallback khi API VMOS lỗi.
  */
@@ -1638,7 +1640,7 @@ async function getCloudStatus({
         ]);
 
         meows.vmos = { ...meows.vmos, ...vmos, refreshing: !!force };
-        // VSPhone giữ nguyên dữ liệu do Meows trả về (không có API trial chính chủ).
+        // VSPhone/UGPhone giữ nguyên dữ liệu do Meows trả về (không có API trial chính chủ).
         if (meows.vmos.retryable && meows.vmos.message) errors.push(`VMOS Cloud API: ${meows.vmos.message}`);
 
         const value = {
@@ -1647,6 +1649,7 @@ async function getCloudStatus({
             sourceTs: meows.ts,
             vmos: meows.vmos,
             vsphone: meows.vsphone,
+            ugphone: normalizeMeowsDevice(meows.ugphone),
             errors,
         };
         cloudStatusCache = { at: Date.now(), value };
@@ -2002,6 +2005,7 @@ module.exports = {
     extractMeowsInfo,
     getVsphoneShareLink,
     normalizeStatusProxy,
+    normalizeMeowsDevice,
     VMOS_API_BASE,
     VMOS_CLOUD_GOODS_PATH,
     VMOS_TRIAL_AVAILABILITY_PATH,
