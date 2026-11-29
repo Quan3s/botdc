@@ -6,6 +6,8 @@ const crypto = require('crypto');
 const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
 const LINK_TOKEN_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 const LINK_TOKEN_LENGTH = 64;
+/** Token liên kết Discord có hạn 30 ngày; reset sẽ cấp token mới và vô hiệu token cũ. */
+const LINK_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** Date object đã dịch sang giờ VN (UTC+7). */
 function vnNow() {
@@ -73,6 +75,7 @@ function verifyPassword(password, stored) {
 module.exports = {
     VN_OFFSET_MS,
     LINK_TOKEN_LENGTH,
+    LINK_TOKEN_TTL_MS,
     vnNow,
     getTodayString,
     generateLinkToken,

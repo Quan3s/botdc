@@ -211,7 +211,7 @@ Khi reload/tắt plugin, API expose và listener của bản cũ bị gỡ hết
 | `api.web.requireAuth()` / `.requireAdmin()` | Lấy middleware gốc nếu server đã inject. |
 | `api.web.balanceKey(user)` | `discord_id` nếu đã liên kết, nếu không thì `web_<id>`. |
 | `api.web.cookieName()` | Tên cookie session. |
-| `api.web.me(req)` | Thông tin public của `req.webUser` (đã ẩn hash/token). |
+| `api.web.me(req)` | Thông tin public của `req.webUser`; `linkToken` vẫn được trả để hiển thị cho chính user, nhưng `password_hash`, `link_token_hash` và `twofa_secret` luôn bị ẩn. |
 | `api.users.getById/getByDiscord/getByToken/list(limit?)` | Truy vấn user. |
 | `api.users.public(user)` | Đổi sang dạng public. |
 | `api.users.displayName(id)` | Tên Discord (ưu tiên kv đã lưu, có fallback fetch API). |
@@ -220,7 +220,7 @@ Khi reload/tắt plugin, API expose và listener của bản cũ bị gỡ hết
 | `api.users.balanceKey(user)` | Alias `api.web.balanceKey`. |
 | `api.users.linkCount(key)` | Số link trong kỳ hiện tại. |
 
-> `api.db` là DB module **đầy đủ**, bao gồm cả dữ liệu nhạy cảm (`password_hash`, `link_token`, cookie kv, ...). Chỉ cài plugin từ nguồn tin cậy.
+> `api.db` là DB module **đầy đủ**, bao gồm cả dữ liệu nhạy cảm (`password_hash`, `link_token`, `twofa_secret`, cookie kv, ...). Token liên kết có hạn và được xác thực qua `link_token_hash`; reset ghi đè cả hash/hạn nên token cũ vô hiệu ngay. Chỉ cài plugin từ nguồn tin cậy.
 
 ### 4.7 Coin
 
@@ -327,7 +327,10 @@ Timer tạo qua `setTimeout`/`setInterval` trong sandbox được engine theo d�
 | `web:user:renamed` | `id`, `from`, `to` |
 | `web:user:logout` | `id` |
 | `web:profile:password` | `id` |
-| `web:profile:token` | `id` |
+| `web:profile:token` | `id` (reset token: token cũ vô hiệu ngay) |
+| `web:2fa:setup` | `id` |
+| `web:2fa:enabled` | `id` |
+| `web:2fa:disabled` | `id` |
 | `web:profile:username` | `id`, `username` |
 | `web:profile:theme` | `id`, `theme` |
 | `web:transfer` | `id`, `from`, `to`, `amount`, `fee` |

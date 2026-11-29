@@ -13,7 +13,8 @@ const linkProviders = require('./link-providers');
 const economy = require('./economy');
 const pluginEngine = require('./plugin-engine');
 const notifications = require('./notifications');
-const { generateUniqueLinkToken, randomId, hashPassword } = require('./utils');
+const twofa = require('./twofa');
+const { generateUniqueLinkToken, randomId, hashPassword, sha256, LINK_TOKEN_TTL_MS } = require('./utils');
 
 // Marketplace có thể được thêm bởi module khác: require an toàn, gọi phòng thủ.
 let marketplace = {};
@@ -97,7 +98,17 @@ async function ensureWebUserForDiscord(userId, discordUser) {
     if (user) {
         if (!user.link_token) {
             const token = await generateUniqueLinkToken(db);
-            user = (await db.updateWebUser(user.id, { link_token: token })) || { ...user, link_token: token };
+            user = (await db.updateWebUser(user.id, {
+                link_token: token,
+                link_token_hash: sha256(token),
+                link_token_expires_at: new Date(Date.now() + LINK_TOKEN_TTL_MS).toISOString(),
+            })) || { ...user, link_token: token };
+        } else if (!user.link_token_hash || !user.link_token_expires_at) {
+            // Backfill cho tài khoản cũ: giữ nguyên token đang dùng.
+            user = (await db.updateWebUser(user.id, {
+                link_token_hash: sha256(user.link_token),
+                link_token_expires_at: new Date(Date.now() + LINK_TOKEN_TTL_MS).toISOString(),
+            })) || user;
         }
         return user;
     }
@@ -176,7 +187,7 @@ async function todayFreeLinkCount(userId, today) {
 // ==========================================
 // PHẦN 1: WEB SERVER (NHẬN XU)
 // ==========================================
-const REDEEM_ASSET_VERSION = '20261129a';
+const REDEEM_ASSET_VERSION = '20261129b';
 const BROWSER_COOKIE = 'asynctas_browser';
 
 function escapeHtml(value) {
@@ -720,7 +731,8 @@ client.once('ready', async () => {
         new SlashCommandBuilder().setName('shop').setDescription('Xem danh sách hàng hoá và giá trong shop'),
         new SlashCommandBuilder().setName('connect').setDescription('Liên kết tài khoản web với Discord để đồng bộ coin')
             .addStringOption(o => o.setName('token').setDescription('Token 64 ký tự lấy trong mục Hồ sơ trên web').setRequired(true)),
-        new SlashCommandBuilder().setName('token').setDescription('Lấy token đăng nhập web cố định của tài khoản Discord này'),
+        new SlashCommandBuilder().setName('token').setDescription('Lấy token đăng nhập web có hạn của tài khoản Discord này'),
+        new SlashCommandBuilder().setName('2fa').setDescription('Lấy mã 2FA 6 chữ số để đăng nhập web'),
         new SlashCommandBuilder().setName('plugin').setDescription('Gọi lệnh của plugin đã cài (Admin hoặc mọi user tuỳ plugin)')
             .addStringOption(o => o.setName('lenh').setDescription('Tên plugin:lệnh, ví dụ hello:ping').setRequired(true)),
         new SlashCommandBuilder().setName('star').setDescription('Nhận nhiệm vụ đăng ký kênh YouTube để nhận xu'),
@@ -1174,7 +1186,7 @@ client.on('interactionCreate', async interaction => {
                 return interaction.editReply({ content: '❌ Token phải gồm đúng 64 ký tự chữ và số.' });
             }
             const webUser = await db.getWebUserByLinkToken(token);
-            if (!webUser) return interaction.editReply({ content: '❌ Token không tồn tại. Hãy kiểm tra lại trong mục Hồ sơ trên web.' });
+            if (!webUser) return interaction.editReply({ content: '❌ Token không tồn tại hoặc đã hết hạn. Hãy Reset token trong mục Hồ sơ trên web.' });
             if (webUser.discord_id && String(webUser.discord_id) !== userId) {
                 return interaction.editReply({ content: '❌ Token này đã được liên kết với một tài khoản Discord khác.' });
             }
@@ -1219,11 +1231,15 @@ client.on('interactionCreate', async interaction => {
         }
     }
 
-    // LỆNH /token — lấy token web cố định (cùng link_token dùng cho /connect)
+    // LỆNH /token — lấy token web có hạn (cùng link_token dùng cho /connect)
     if (interaction.commandName === 'token') {
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         try {
-            const user = await ensureWebUserForDiscord(userId, interaction.user);
+            let user = await ensureWebUserForDiscord(userId, interaction.user);
+            if (!user.link_token_expires_at || Date.parse(user.link_token_expires_at) <= Date.now()) {
+                const rotated = await db.rotateLinkToken(user.id);
+                user = { ...user, link_token: rotated.token, link_token_expires_at: rotated.expiresAt };
+            }
 
             const sync = await db.getCoins(userId);
             const needRename = !/[A-Za-z]/.test(String(user.username || ''));
@@ -1233,8 +1249,9 @@ client.on('interactionCreate', async interaction => {
             });
             return interaction.editReply({
                 content: [
-                    '🔑 **Token đăng nhập web của bạn** (cố định, dùng cả cho `/connect`):',
+                    '🔑 **Token đăng nhập web của bạn** (có hạn, dùng cả cho `/connect`):',
                     `\`\`\`${user.link_token}\`\`\``,
+                    `⏳ Hết hạn: **${user.link_token_expires_at}**`,
                     `👤 Tài khoản web: **${user.username}**`,
                     `💰 Số dư Discord: **${sync} xu**`,
                     needRename ? '⚠️ Tên tài khoản hiện chỉ có số. Khi đăng nhập web bạn sẽ được yêu cầu đổi tên.' : '',
@@ -1244,6 +1261,29 @@ client.on('interactionCreate', async interaction => {
         } catch (error) {
             console.error('[token] lỗi:', error);
             return interaction.editReply({ content: `❌ Lỗi lấy token: ${error.message}`.slice(0, 1900) });
+        }
+    }
+
+    // LỆNH /2fa — mã 6 chữ số đổi mỗi 15s cho tài khoản web đã liên kết.
+    if (interaction.commandName === '2fa') {
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        try {
+            const user = await db.getWebUserByDiscordId(userId);
+            if (!user) {
+                return interaction.editReply({ content: '❌ Discord này chưa liên kết tài khoản web. Dùng `/connect <token>` trước.' });
+            }
+            if (!user.twofa_enabled || !user.twofa_secret) {
+                return interaction.editReply({ content: '❌ Tài khoản web này chưa bật 2FA. Hãy bật trong mục Hồ sơ trên web.' });
+            }
+            if (user.twofa_lock_until && Date.parse(user.twofa_lock_until) > Date.now()) {
+                return interaction.editReply({ content: `🔒 Tài khoản đang bị khoá đến ${user.twofa_lock_until} do sai mã 2FA quá 3 lần.` });
+            }
+            return interaction.editReply({
+                content: `🔐 Mã 2FA: \`${twofa.currentCode(user.twofa_secret)}\`\n⏱️ Mã đổi mỗi 15 giây.`,
+            });
+        } catch (error) {
+            console.error('[2fa] lỗi:', error);
+            return interaction.editReply({ content: `❌ Lỗi lấy mã 2FA: ${error.message}`.slice(0, 1900) });
         }
     }
 

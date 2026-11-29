@@ -57,6 +57,13 @@ create table if not exists web_users (
   username_lower text not null unique,
   password_hash text not null,
   link_token text not null unique,
+  -- hash là giá trị dùng để xác thực; link_token chỉ để hiển thị cho user.
+  link_token_hash text,
+  link_token_expires_at timestamptz,
+  twofa_enabled boolean not null default false,
+  twofa_secret text,
+  twofa_failed_attempts integer not null default 0,
+  twofa_lock_until timestamptz,
   discord_id text unique,
   created_at timestamptz default now(),
   updated_at timestamptz default now()
@@ -448,6 +455,26 @@ alter table gmail_tasks add column if not exists reviewed_at timestamptz;
 alter table gmail_tasks add column if not exists notified boolean not null default false;
 alter table gmail_tasks add column if not exists coin_after bigint;
 alter table gmail_tasks add column if not exists created_at timestamptz default now();
+
+-- Link token: hash để xác thực, có hạn; reset đổi hash => token cũ vô hiệu ngay.
+-- Chạy lại an toàn: chỉ backfill row chưa có hash/hạn.
+create extension if not exists pgcrypto;
+alter table public.web_users add column if not exists link_token_hash text;
+alter table public.web_users add column if not exists link_token_expires_at timestamptz;
+update public.web_users
+   set link_token_hash = encode(digest(link_token, 'sha256'), 'hex')
+ where link_token_hash is null and link_token is not null;
+update public.web_users
+   set link_token_expires_at = now() + interval '30 days'
+ where link_token_expires_at is null and link_token_hash is not null;
+create unique index if not exists web_users_link_token_hash_idx
+  on public.web_users (link_token_hash);
+
+-- 2FA: bật/tắt, secret, đếm sai và khoá 15 phút (lưu DB để qua restart/multi-instance).
+alter table public.web_users add column if not exists twofa_enabled boolean not null default false;
+alter table public.web_users add column if not exists twofa_secret text;
+alter table public.web_users add column if not exists twofa_failed_attempts integer not null default 0;
+alter table public.web_users add column if not exists twofa_lock_until timestamptz;
 
 -- Chỉ thêm constraint nếu bảng cũ chưa có (không đụng vào dữ liệu có sẵn).
 do $$

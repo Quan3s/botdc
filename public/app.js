@@ -253,16 +253,29 @@ $$('.auth-tab').forEach(tab => tab.addEventListener('click', () => {
   $('#token-form').classList.toggle('hidden', name !== 'token');
 }));
 
+function showAuthTwofaField(which, show) {
+  const field = which === 'login' ? $('#login-2fa-field') : $('#token-2fa-field');
+  const input = which === 'login' ? $('#login-code') : $('#token-code');
+  field?.classList.toggle('hidden', !show);
+  if (show) input?.focus();
+}
+
 $('#login-form').addEventListener('submit', async e => {
   e.preventDefault();
+  const password = $('#login-password').value;
+  const code = $('#login-code').value.trim();
   try {
     const data = await api('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ username: $('#login-username').value, password: $('#login-password').value }),
+      body: JSON.stringify({ username: $('#login-username').value, password, code }),
     });
+    showAuthTwofaField('login', false);
     await enterApp(data.user);
   } catch (err) {
-    if (err.data && err.data.requiresUsernameChange) promptUsernameChange(err.data, { password: $('#login-password').value });
+    if (err.data && err.data.requiresTwoFactor) {
+      showAuthTwofaField('login', true);
+      toast(err.message || t('auth.twofaRequired'), 'error');
+    } else if (err.data && err.data.requiresUsernameChange) promptUsernameChange(err.data, { password, code });
     else toast(err.message, 'error');
   }
 });
@@ -270,11 +283,16 @@ $('#login-form').addEventListener('submit', async e => {
 $('#token-form').addEventListener('submit', async e => {
   e.preventDefault();
   const token = $('#token-login-token').value.trim();
+  const code = $('#token-code').value.trim();
   try {
-    const data = await api('/api/auth/discord-token', { method: 'POST', body: JSON.stringify({ token }) });
+    const data = await api('/api/auth/discord-token', { method: 'POST', body: JSON.stringify({ token, code }) });
+    showAuthTwofaField('token', false);
     await enterApp(data.user);
   } catch (err) {
-    if (err.data && err.data.requiresUsernameChange) promptUsernameChange({ ...err.data, token }, {});
+    if (err.data && err.data.requiresTwoFactor) {
+      showAuthTwofaField('token', true);
+      toast(err.message || t('auth.twofaRequired'), 'error');
+    } else if (err.data && err.data.requiresUsernameChange) promptUsernameChange({ ...err.data, token }, { code });
     else toast(err.message, 'error');
   }
 });
@@ -285,9 +303,13 @@ function promptUsernameChange(info, credentials) {
   const passwordField = isToken
     ? `<p class="muted">${esc(t('auth.tokenRenameInfo'))}</p>`
     : `<label>${esc(t('auth.currentPassword'))}<input id="rename-password" type="password" value="${esc(credentials.password || '')}" /></label>`;
+  const twofaField = info.twofaEnabled
+    ? `<label>${esc(t('auth.twofaCode'))}<input data-twofa-code inputmode="numeric" maxlength="6" placeholder="${esc(t('auth.twofaPlaceholder'))}" /></label>`
+    : '';
   wrap.innerHTML = `
     <p class="muted">${esc(t('auth.renameDesc', { name: info.currentUsername }))}</p>
     ${passwordField}
+    ${twofaField}
     <label>${esc(t('auth.newUsername'))}<input id="rename-username" data-i18n-placeholder="auth.newUsernamePlaceholder" placeholder="${esc(t('auth.newUsernamePlaceholder'))}" /></label>`;
   openModal({
     title: t('auth.renameTitle'),
@@ -310,6 +332,7 @@ function promptUsernameChange(info, credentials) {
                 newUsername,
                 password: isToken ? '' : (wrap.querySelector('#rename-password')?.value || ''),
                 token: isToken ? info.token : '',
+                code: info.twofaEnabled ? (wrap.querySelector('[data-twofa-code]')?.value || '') : (credentials.code || ''),
               }),
             });
             closeModal();
@@ -463,16 +486,49 @@ function applyUser() {
   setText('#profile-balance', t('profile.coinUnit', { amount: num(u.balance) }));
   setText('#profile-discord', u.linked ? t('profile.linked', { id: u.discordId }) : t('profile.notLinked'));
   setText('#profile-role', u.isAdmin ? `${t('profile.admin')} / ${t('nav.admin')}` : t('profile.member'));
-  setText('#link-token', u.linkToken || '—');
+  setText('#link-token', u.linkToken || t('profile.noToken'));
+  const expiryText = u.linkTokenExpiresAt
+    ? t(u.linkTokenExpired ? 'profile.tokenExpired' : 'profile.tokenExpiry', { at: new Date(u.linkTokenExpiresAt).toLocaleString() })
+    : '';
+  setText('#link-token-expiry', expiryText);
   $$('.admin-only').forEach(el => el.classList.toggle('hidden', !u.isAdmin));
   updateSellerChrome();
-  $('#link-box').classList.toggle('hidden', !!u.linked);
-  $('#regen-token-btn').classList.toggle('hidden', !!u.linked);
+  // Token vẫn hiển thị sau khi liên kết; linked-note chỉ là thông tin bổ sung.
+  ['#link-box', '#copy-token-btn', '#regen-token-btn'].forEach(sel => $(sel)?.classList.remove('hidden'));
   $('#linked-note').classList.toggle('hidden', !u.linked);
+  syncTwofaChrome();
+  loadTwofaInfo().catch(() => {});
   setUnreadCount(u.unreadMessages != null ? u.unreadMessages : state.chat.unread);
 }
 
+/** Đồng bộ nhãn nút/trạng thái 2FA theo cờ server trả về. */
+function syncTwofaChrome() {
+  const enabled = !!(state.user && state.user.twofaEnabled);
+  const status = $('#twofa-status');
+  if (status) {
+    status.removeAttribute('data-i18n');
+    setText(status, enabled ? t('profile.twofaOn') : t('profile.twofaOff'));
+  }
+  const toggle = $('#twofa-toggle-btn');
+  if (toggle) {
+    const label = toggle.querySelector('span[data-i18n]') || toggle;
+    label.removeAttribute('data-i18n');
+    setText(label, enabled ? t('profile.twofaDisable') : t('profile.twofaEnable'));
+  }
+  $('#twofa-secret-box')?.classList.toggle('hidden', !enabled);
+}
+
+/** Chỉ lấy secret của chính user đang đăng nhập để hiển thị trong mục 2FA. */
+async function loadTwofaInfo() {
+  if (!state.user) return;
+  const data = await api('/api/2fa/secret');
+  setText('#twofa-secret', data.secret || '—');
+  syncTwofaChrome();
+}
+
 function isSeller() { return !!(state.user && (state.user.isSeller || state.user.sellerStatus === 'active')); }
+/** Quyền admin chỉ tin vào cờ do server trả về trong /api/me, không tin CSS/URL. */
+function isAdmin() { return !!(state.user && state.user.isAdmin); }
 
 /** Menu avatar đổi nhãn theo trạng thái seller; sidebar seller do switchView quản lý. */
 function updateSellerChrome() {
@@ -488,7 +544,7 @@ function setActiveSellerTab(name) {
 
 function syncSidebar(view) {
   const seller = view === 'seller';
-  const admin = view === 'admin';
+  const admin = view === 'admin' && isAdmin();
   const nav = $('#nav');
   const sellerNav = $('#seller-nav');
   const adminNav = $('#admin-nav');
@@ -523,6 +579,7 @@ function setActiveAdminTab(name) {
 }
 
 function showAdminPanel(name) {
+  if (!isAdmin()) return;
   const panels = $$('#admin-dashboard-content .tab-panel');
   if (!panels.length) return;
   const target = panels.find(p => p.dataset.adminPanel === name) || panels[0];
@@ -535,6 +592,7 @@ function showAdminPanel(name) {
 }
 
 function loadAdminPanel(name) {
+  if (!isAdmin()) return;
   if (name === 'overview') loadAdminOverview().catch(() => {});
   else if (name === 'users') {
     loadAdminUsers().catch(() => {});
@@ -641,6 +699,11 @@ $('#avatar-admin').addEventListener('click', () => { closeAvatarMenu(); switchVi
 
 function switchView(view) {
   if (!VIEW_TITLE_KEYS[view]) view = 'dashboard';
+  // Chặn mọi lối vào #admin: hashchange, avatar, data-goto hay init đều đi qua đây.
+  if (view === 'admin' && !isAdmin()) {
+    view = 'dashboard';
+    toast(t('admin.denied'), 'error');
+  }
   state.view = view;
   syncSidebar(view);
   $$('.view').forEach(v => v.classList.toggle('active', v.id === `view-${view}`));
@@ -2752,16 +2815,101 @@ async function loadTransfers() {
 
 // ==================== PROFILE ====================
 $('#copy-token-btn').addEventListener('click', e => copyText(state.user?.linkToken || '', e.currentTarget));
-$('#regen-token-btn').addEventListener('click', async e => {
+$('#regen-token-btn').addEventListener('click', () => {
+  openModal({
+    title: t('profile.regenerate'),
+    body: `<p class="muted">${esc(t('profile.resetConfirm'))}</p>`,
+    actions: [
+      { label: t('common.cancel'), className: 'btn-ghost', onClick: closeModal },
+      {
+        label: t('profile.regenerate'),
+        className: 'btn-primary',
+        onClick: async btn => {
+          btn.disabled = true;
+          try {
+            const data = await api('/api/profile/token', { method: 'POST' });
+            if (state.user) {
+              state.user.linkToken = data.linkToken;
+              state.user.linkTokenExpiresAt = data.expiresAt;
+              state.user.linkTokenExpired = false;
+            }
+            setText('#link-token', data.linkToken);
+            setText('#link-token-expiry', data.expiresAt ? t('profile.tokenExpiry', { at: new Date(data.expiresAt).toLocaleString() }) : '');
+            closeModal();
+            toast(t('profile.tokenReset'));
+          } catch (err) { toast(err.message, 'error'); }
+          finally { btn.disabled = false; }
+        },
+      },
+    ],
+  });
+});
+$('#twofa-toggle-btn').addEventListener('click', async e => {
+  const enabled = !!(state.user && state.user.twofaEnabled);
+  if (enabled) {
+    openModal({
+      title: t('profile.twofaDisable'),
+      body: `<p class="muted">${esc(t('profile.twofaDisableDesc'))}</p>
+        <label>${esc(t('auth.twofaCode'))}<input data-twofa-code inputmode="numeric" maxlength="6" placeholder="${esc(t('auth.twofaPlaceholder'))}" /></label>`,
+      actions: [
+        { label: t('common.cancel'), className: 'btn-ghost', onClick: closeModal },
+        {
+          label: t('profile.twofaDisable'),
+          className: 'btn-primary',
+          onClick: async btn => {
+            const code = document.querySelector('#modal-root [data-twofa-code]')?.value.trim() || '';
+            btn.disabled = true;
+            try {
+              await api('/api/2fa/disable', { method: 'POST', body: JSON.stringify({ code }) });
+              if (state.user) state.user.twofaEnabled = false;
+              closeModal();
+              syncTwofaChrome();
+              loadTwofaInfo().catch(() => {});
+              toast(t('profile.twofaDisabled'));
+            } catch (err) { toast(err.message, 'error'); }
+            finally { btn.disabled = false; }
+          },
+        },
+      ],
+    });
+    return;
+  }
+
   e.currentTarget.disabled = true;
   try {
-    const data = await api('/api/profile/token', { method: 'POST' });
-    if (state.user) state.user.linkToken = data.linkToken;
-    setText('#link-token', data.linkToken);
-    toast(t('profile.regenerated'));
+    const data = await api('/api/2fa/setup', { method: 'POST' });
+    openModal({
+      title: t('profile.twofaEnable'),
+      body: `<p class="muted">${esc(t('profile.twofaSetupDesc'))}</p>
+        <div class="link-box"><code>${esc(data.secret)}</code><button type="button" class="btn btn-soft" data-twofa-copy>${esc(t('profile.copy'))}</button></div>
+        <label>${esc(t('auth.twofaCode'))}<input data-twofa-code inputmode="numeric" maxlength="6" placeholder="${esc(t('auth.twofaPlaceholder'))}" /></label>`,
+      actions: [
+        { label: t('common.cancel'), className: 'btn-ghost', onClick: closeModal },
+        {
+          label: t('profile.twofaConfirm'),
+          className: 'btn-primary',
+          onClick: async btn => {
+            const code = document.querySelector('#modal-root [data-twofa-code]')?.value.trim() || '';
+            btn.disabled = true;
+            try {
+              await api('/api/2fa/enable', { method: 'POST', body: JSON.stringify({ code }) });
+              if (state.user) state.user.twofaEnabled = true;
+              closeModal();
+              syncTwofaChrome();
+              loadTwofaInfo().catch(() => {});
+              toast(t('profile.twofaEnabled'));
+            } catch (err) { toast(err.message, 'error'); }
+            finally { btn.disabled = false; }
+          },
+        },
+      ],
+    });
+    const copyBtn = document.querySelector('#modal-root [data-twofa-copy]');
+    if (copyBtn) copyBtn.onclick = () => copyText(data.secret, copyBtn);
   } catch (err) { toast(err.message, 'error'); }
   finally { e.currentTarget.disabled = false; }
 });
+
 $('#pw-btn').addEventListener('click', async e => {
   e.currentTarget.disabled = true;
   try {

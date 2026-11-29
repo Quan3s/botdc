@@ -16,7 +16,8 @@ shop lưu kho trên GitHub Gist, nhiệm vụ vượt link, bảng xếp hạng 
 - `/wallpaper`, `/proxy`, `/cookie` — (Admin) đổi ảnh nền, proxy trạng thái và cookie dịch vụ mua nhanh ngay trong Discord.
 - `/shop` — xem danh sách sản phẩm, giá, logo và tồn kho.
 - `/connect <token>` — liên kết tài khoản web với Discord để **cộng dồn coin** (coin web + coin Discord).
-- `/token` — lấy **token cố định** của tài khoản (bằng `web_users.link_token`); dùng để đăng nhập web hoặc `/connect`.
+- `/token` — lấy **token có hạn 30 ngày** của tài khoản (bằng `web_users.link_token`); dùng để đăng nhập web hoặc `/connect`. Hết hạn tự cấp token mới khi gõ lại lệnh.
+- `/2fa` — lấy **mã 6 chữ số** đang dùng để đăng nhập web (chỉ reply riêng cho người gõ, không trả secret). Chỉ hoạt động khi tài khoản web đã liên kết và đã bật 2FA.
 - `/asynctas` — mua nhanh **UGPhone (490 xu)** hoặc **VSPhone VIP (150 xu)** (alias cũ: `/meows`).
 - `/plugin ten:lenh` — gọi lệnh do plugin đăng ký.
 - `/vi`, `/daily`, `/code`, `/pay`, `/star`, `/sdone`, `/adcoin`, `/gen`, `/op`, `/unop`, `/clear`.
@@ -28,8 +29,9 @@ shop lưu kho trên GitHub Gist, nhiệm vụ vượt link, bảng xếp hạng 
 - Sau khi tạo tài khoản, bot gửi kèm nút **📋 Copy acc|pass** (bấm để nhận lại đúng định dạng `tài khoản|mật_khẩu`).
 
 ### Web dashboard
-- Đăng ký / đăng nhập tài khoản web riêng (mật khẩu hash bằng scrypt) hoặc đăng nhập bằng **token Discord**.
-- Tên đăng nhập phải có **ít nhất 1 chữ cái**; tài khoản cũ chỉ toàn số bị ép đổi tên khi login.
+- Đăng ký / đăng nhập tài khoản web riêng (mật khẩu hash bằng scrypt) hoặc đăng nhập bằng **token Discord có hạn 30 ngày**.
+- **2FA (tuỳ chọn)**: nút bật/tắt trong Hồ sơ → "Bảo mật 2FA". Khi bật, cả đăng nhập bằng mật khẩu **lẫn bằng token** đều cần thêm mã 6 chữ số (đổi mỗi **15 giây**, xem trong web hoặc lấy bằng `/2fa` trên Discord). Sai mã quá 3 lần → khoá tài khoản **15 phút** (lưu trong DB, qua cả restart). Secret chỉ trả cho chính user đã đăng nhập qua `/api/2fa/secret`, không bao giờ đưa trong `/api/me`.
+- Tên đăng nhập phải có **ít nhất 1 chữ cái**; tài khoản cũ chỉ toàn số bị ép đổi tên khi login (kèm mã 2FA nếu đã bật).
 - Số dư coin hiển thị ở góc trên; nút bấm trực quan cho mọi chức năng.
 - **Shop**: mua hàng, xem đồ đã mua, copy tài khoản.
 - **Giftcode**: nhập mã quà để nhận coin (mã tạo từ lệnh `/gen`).
@@ -41,8 +43,8 @@ shop lưu kho trên GitHub Gist, nhiệm vụ vượt link, bảng xếp hạng 
 - **Điểm danh mỗi ngày**: nút claim nhận random **10–100 xu** (cùng bucket với `/daily` Discord và plugin). Nếu đã vượt **≥ 1 link** thì mỗi ngày lấy được **1 trong 2**: tài khoản VMOS free hoặc VSPhone thường free — không trừ xu.
 - **Xếp hạng**: coin · vượt link **7 ngày** (có thưởng, reset sau mỗi kỳ) · vượt link **tổng** (không thưởng). Tên hiển thị là username, không phải ID số.
 - **Chuyển tiền**: chuyển coin cho người khác (phí 5%).
-- **Hồ sơ**: đổi mật khẩu, xem/copy token liên kết Discord.
-- **Hub Admin** (chỉ mở được từ mục "Quản trị" trong avatar, tài khoản đã liên kết Discord admin), 8 tab kiểu Seller, mỗi tab chỉ tải dữ liệu của tab đó:
+- **Hồ sơ**: đổi mật khẩu, xem/copy token liên kết Discord (vẫn hiển thị kể cả sau khi liên kết), bấm **Reset token** để cấp token mới — token cũ vô hiệu ngay; bật/tắt 2FA.
+- **Hub Admin** (chỉ mở được từ mục "Quản trị" trong avatar, tài khoản đã liên kết Discord admin), 8 tab kiểu Seller, mỗi tab chỉ tải dữ liệu của tab đó. Quyền được kiểm tra từ cờ `isAdmin` do server trả về trong `/api/me` **trước khi** vào `#admin` hoặc gọi `/api/admin/*`; user thường sửa hash/URL cũng bị đẩy về dashboard:
   - **User**: danh sách người dùng, đơn hàng, lịch sử trả thưởng.
   - **Shop**: tạo sản phẩm, upload kho lên GitHub Gist, đặt giá (nhập `$` để dùng ACOIN), thêm kho, sửa/xoá.
   - **Plugin**: dán link raw script → tự lưu Gist → lưu gist_id vào DB → load chạy ngay (không deploy lại). Plugin viết bằng **JavaScript/CommonJS**, có API nội bộ bot/web, event bus và gọi API chéo plugin. Xem [docs/PLUGINS.md](docs/PLUGINS.md).
@@ -116,9 +118,9 @@ Có sẵn nhiều namespace: `core`, `plugin`, routes/commands, `events`, `plugi
 Chỉ admin mới được cài/sửa plugin; sandbox chỉ để hạn chế, không phải hàng rào bảo mật tuyệt đối — hãy dùng nguồn script tin cậy.
 
 ### Liên kết admin
-1. Đăng nhập web, vào **Hồ sơ**, copy token.
+1. Đăng nhập web, vào **Hồ sơ**, copy token (token vẫn hiển thị sau khi liên kết; nếu hết hạn bấm **Reset token** và dùng token mới).
 2. Trong Discord (tài khoản admin) gõ `/connect <token>`.
-3. Mục **Quản trị** sẽ hiện trên dashboard.
+3. Mục **Quản trị** sẽ hiện trên dashboard; nếu đã bật 2FA, khi đăng nhập lại nhập thêm mã từ web hoặc `/2fa`.
 
 Admin được xác định bởi `ADMIN_DISCORD_ID` (owner) hoặc bảng `admins` (cấp qua `/op`).
 

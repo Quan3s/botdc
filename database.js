@@ -9,6 +9,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { sha256, generateUniqueLinkToken, LINK_TOKEN_TTL_MS } = require('./utils');
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_KEY;
@@ -413,6 +414,14 @@ module.exports = {
             username_lower: user.username.toLowerCase(),
             password_hash: user.password_hash,
             link_token: user.link_token,
+            // hash là giá trị dùng để xác thực; token plaintext chỉ để hiển thị cho user.
+            link_token_hash: user.link_token_hash || (user.link_token ? sha256(user.link_token) : null),
+            link_token_expires_at: user.link_token_expires_at
+                || (user.link_token ? new Date(Date.now() + LINK_TOKEN_TTL_MS).toISOString() : null),
+            twofa_enabled: !!user.twofa_enabled,
+            twofa_secret: user.twofa_secret || null,
+            twofa_failed_attempts: Number(user.twofa_failed_attempts) || 0,
+            twofa_lock_until: user.twofa_lock_until || null,
             discord_id: user.discord_id || null,
             created_at: user.created_at || new Date().toISOString(),
             updated_at: new Date().toISOString(),
@@ -435,9 +444,42 @@ module.exports = {
     },
 
     async getWebUserByLinkToken(token) {
-        if (USE_LOCAL) return findOne('web_users', { link_token: String(token) });
-        const res = await supabaseFetch(`web_users?link_token=eq.${enc(token)}`);
-        return res.length ? res[0] : null;
+        const raw = String(token == null ? '' : token);
+        if (!raw) return null;
+        const hash = sha256(raw);
+        const notExpired = (user) => !!user && (!user.link_token_expires_at || Date.parse(user.link_token_expires_at) > Date.now());
+
+        if (USE_LOCAL) {
+            const user = findOne('web_users', { link_token_hash: hash })
+                || findOne('web_users', { link_token: raw }); // fallback cho row cũ chưa backfill hash
+            return notExpired(user) ? user : null;
+        }
+        let user = null;
+        try {
+            const res = await supabaseFetch(`web_users?link_token_hash=eq.${enc(hash)}`);
+            user = res.length ? res[0] : null;
+        } catch (e) {
+            user = null; // DB cũ chưa có cột hash: thử fallback bên dưới
+        }
+        if (!user) {
+            try {
+                const legacy = await supabaseFetch(`web_users?link_token=eq.${enc(raw)}`);
+                user = legacy.length ? legacy[0] : null;
+            } catch (e) { user = null; }
+        }
+        return notExpired(user) ? user : null;
+    },
+
+    /** Cấp token mới: ghi đè hash + hạn => token cũ vô hiệu ngay, kể cả tài khoản đã liên kết. */
+    async rotateLinkToken(userId) {
+        const token = await generateUniqueLinkToken(module.exports);
+        const expiresAt = new Date(Date.now() + LINK_TOKEN_TTL_MS).toISOString();
+        const user = await module.exports.updateWebUser(userId, {
+            link_token: token,
+            link_token_hash: sha256(token),
+            link_token_expires_at: expiresAt,
+        });
+        return { token, expiresAt, user };
     },
 
     async getWebUserByDiscordId(discordId) {

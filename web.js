@@ -21,6 +21,7 @@ const card2k = require('./card2k');
 const marketplace = require('./marketplace');
 const gmailTasks = require('./gmail-tasks');
 const notifications = require('./notifications');
+const twofa = require('./twofa');
 const { getTodayString, generateUniqueLinkToken, sha256, randomId, hashPassword, verifyPassword } = require('./utils');
 
 const router = express.Router();
@@ -190,6 +191,10 @@ async function publicUser(user) {
         isAdmin: admin,
         balance,
         linkToken: user.link_token,
+        linkTokenExpiresAt: user.link_token_expires_at || null,
+        linkTokenExpired: !!(user.link_token_expires_at && Date.parse(user.link_token_expires_at) <= Date.now()),
+        twofaEnabled: !!user.twofa_enabled,
+        twofaLockedUntil: (user.twofa_lock_until && Date.parse(user.twofa_lock_until) > Date.now()) ? user.twofa_lock_until : null,
         createdAt: user.created_at,
         theme,
         avatar: await discordAvatar(user.discord_id),
@@ -281,6 +286,74 @@ async function requireAdmin(req, res, next) {
         return res.status(403).json({ error: 'Chỉ admin (đã liên kết Discord) mới truy cập được.' });
     }
     next();
+}
+
+/** Trạng thái 2FA an toàn để trả về cho chính user đó (không kèm secret). */
+function twofaStatusPayload(user) {
+    const lockUntil = user && user.twofa_lock_until && Date.parse(user.twofa_lock_until) > Date.now()
+        ? user.twofa_lock_until : null;
+    // Khoá đã hết hạn thì trả lại đủ 3 lượt thử ngay cả khi DB chưa kịp dọn counter.
+    const failed = (user && user.twofa_lock_until && !lockUntil)
+        ? 0 : (Number(user && user.twofa_failed_attempts) || 0);
+    return {
+        enabled: !!(user && user.twofa_enabled),
+        lockedUntil: lockUntil,
+        attemptsLeft: Math.max(0, twofa.MAX_ATTEMPTS - failed),
+        secretConfigured: !!(user && user.twofa_secret),
+    };
+}
+
+/**
+ * Kiểm tra mã 2FA sau khi đã xác thực đúng mật khẩu/token.
+ * Trả false và tự gửi response nếu từ chối; trả true nếu được tiếp tục.
+ */
+async function enforceTwoFactor(res, user, rawCode) {
+    if (!twofaStatusPayload(user).enabled) return true;
+    const status = twofaStatusPayload(user);
+    if (status.lockedUntil) {
+        res.status(403).json({
+            error: 'Tài khoản bị khoá 15 phút do sai mã 2FA quá 3 lần.',
+            lockedUntil: status.lockedUntil,
+        });
+        return false;
+    }
+    let failed = Number(user.twofa_failed_attempts) || 0;
+    if (user.twofa_lock_until) {
+        // Khoá cũ đã hết hạn: xoá counter để user có lại 3 lượt, không bị khoá ngay ở lượt sai tiếp theo.
+        failed = 0;
+        await db.updateWebUser(user.id, { twofa_failed_attempts: 0, twofa_lock_until: null });
+        user.twofa_failed_attempts = 0;
+        user.twofa_lock_until = null;
+    }
+    const code = String(rawCode == null ? '' : rawCode).trim();
+    if (!twofa.CODE_RE.test(code)) {
+        res.status(403).json({ error: 'Nhập mã 2FA 6 chữ số.', requiresTwoFactor: true });
+        return false;
+    }
+    if (!twofa.verifyCode(user.twofa_secret, code)) {
+        failed += 1;
+        if (failed >= twofa.MAX_ATTEMPTS) {
+            const lockedUntil = new Date(Date.now() + twofa.LOCK_MS).toISOString();
+            await db.updateWebUser(user.id, { twofa_failed_attempts: failed, twofa_lock_until: lockedUntil });
+            res.status(403).json({
+                error: 'Sai mã 2FA quá 3 lần. Tài khoản bị khoá 15 phút.',
+                lockedUntil,
+                requiresTwoFactor: true,
+            });
+        } else {
+            await db.updateWebUser(user.id, { twofa_failed_attempts: failed });
+            res.status(403).json({
+                error: `Sai mã 2FA. Còn ${twofa.MAX_ATTEMPTS - failed} lần thử.`,
+                requiresTwoFactor: true,
+                attemptsLeft: twofa.MAX_ATTEMPTS - failed,
+            });
+        }
+        return false;
+    }
+    if (Number(user.twofa_failed_attempts) || user.twofa_lock_until) {
+        await db.updateWebUser(user.id, { twofa_failed_attempts: 0, twofa_lock_until: null });
+    }
+    return true;
 }
 
 function toInt(value, fallback = 0) {
@@ -387,11 +460,13 @@ router.post('/api/auth/login', ah(async (req, res) => {
     if (!user || !verifyPassword(password, user.password_hash)) {
         return res.status(401).json({ error: 'Sai tên đăng nhập hoặc mật khẩu.' });
     }
+    if (!(await enforceTwoFactor(res, user, req.body.code))) return;
     if (!usernameHasLetter(user.username)) {
         return res.status(403).json({
             error: 'Tên đăng nhập của bạn chỉ có số. Hãy đổi tên trước khi tiếp tục.',
             requiresUsernameChange: true,
             currentUsername: user.username,
+            twofaEnabled: !!user.twofa_enabled,
         });
     }
     if (!(await bindDevice(req, res, user.id, adminBypass))) return;
@@ -413,6 +488,7 @@ router.post('/api/auth/claim-username', ah(async (req, res) => {
     if (!verifyPassword(password, user.password_hash) && !(tokenUser && tokenUser.id === user.id)) {
         return res.status(401).json({ error: 'Thông tin xác thực không đúng.' });
     }
+    if (!(await enforceTwoFactor(res, user, req.body.code))) return;
     if (!/^[a-zA-Z0-9_]{3,24}$/.test(newUsername) || !usernameHasLetter(newUsername)) {
         return res.status(400).json({ error: 'Tên mới 3-24 ký tự, có ít nhất 1 chữ cái.' });
     }
@@ -427,7 +503,7 @@ router.post('/api/auth/claim-username', ah(async (req, res) => {
     res.json({ user: await publicUser(user) });
 }));
 
-// Đăng nhập bằng token Discord (token cố định = link_token trên web)
+// Đăng nhập bằng token Discord (token có hạn = link_token trên web)
 router.post('/api/auth/discord-token', ah(async (req, res) => {
     const ip = req.ip || 'unknown';
     const adminBypass = isWhitelistedAdminIp(req);
@@ -440,12 +516,14 @@ router.post('/api/auth/discord-token', ah(async (req, res) => {
         return res.status(400).json({ error: 'Token phải đúng 64 ký tự chữ và số.' });
     }
     const user = await db.getWebUserByLinkToken(token);
-    if (!user) return res.status(401).json({ error: 'Token không hợp lệ.' });
+    if (!user) return res.status(401).json({ error: 'Token không hợp lệ hoặc đã hết hạn.' });
+    if (!(await enforceTwoFactor(res, user, req.body.code))) return;
     if (!usernameHasLetter(user.username)) {
         return res.status(403).json({
             error: 'Tên đăng nhập của bạn chỉ có số. Hãy đổi tên trước khi tiếp tục.',
             requiresUsernameChange: true,
             currentUsername: user.username,
+            twofaEnabled: !!user.twofa_enabled,
             token,
         });
     }
@@ -494,11 +572,73 @@ router.post('/api/profile/password', requireAuth, ah(async (req, res) => {
 }));
 
 router.post('/api/profile/token', requireAuth, ah(async (req, res) => {
-    if (req.webUser.discord_id) return res.status(400).json({ error: 'Tài khoản đã liên kết Discord, không cần token nữa.' });
-    const token = await generateUniqueLinkToken(db);
-    const updated = await db.updateWebUser(req.webUser.id, { link_token: token });
+    if (!rateLimit(`token:${req.webUser.id}`, 10, 15 * 60 * 1000)) {
+        return res.status(429).json({ error: 'Đổi token quá nhiều lần, vui lòng đợi 15 phút.' });
+    }
+    // Cho phép reset cả tài khoản đã liên kết: token luôn hiển thị và có hạn.
+    const { token, expiresAt } = await db.rotateLinkToken(req.webUser.id);
     hook('web:profile:token', { id: req.webUser.id });
-    res.json({ linkToken: updated.link_token });
+    res.json({ linkToken: token, expiresAt });
+}));
+
+// ==================== 2FA ====================
+router.get('/api/2fa/status', requireAuth, ah(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json(twofaStatusPayload(req.webUser));
+}));
+
+/** Tạo secret nhưng chưa bật; user phải nhập 1 mã đúng để xác nhận. */
+router.post('/api/2fa/setup', requireAuth, ah(async (req, res) => {
+    if (req.webUser.twofa_enabled) return res.status(400).json({ error: '2FA đang bật. Hãy tắt trước khi tạo secret mới.' });
+    if (!rateLimit(`2fa-setup:${req.webUser.id}`, 10, 15 * 60 * 1000)) {
+        return res.status(429).json({ error: 'Tạo secret quá nhiều lần, vui lòng đợi 15 phút.' });
+    }
+    const secret = twofa.generateSecret();
+    await db.updateWebUser(req.webUser.id, {
+        twofa_secret: secret,
+        twofa_failed_attempts: 0,
+        twofa_lock_until: null,
+    });
+    hook('web:2fa:setup', { id: req.webUser.id });
+    res.json({ secret, ...twofaStatusPayload({ ...req.webUser, twofa_secret: secret }) });
+}));
+
+/** Chỉ trả secret cho chính user đã đăng nhập (dùng để hiện trong mục 2FA trên web). */
+router.get('/api/2fa/secret', requireAuth, ah(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({
+        secret: req.webUser.twofa_secret || null,
+        enabled: !!req.webUser.twofa_enabled,
+        stepSeconds: twofa.STEP_SECONDS,
+    });
+}));
+
+router.post('/api/2fa/enable', requireAuth, ah(async (req, res) => {
+    const secret = req.webUser.twofa_secret;
+    if (!secret) return res.status(400).json({ error: 'Chưa tạo secret 2FA. Hãy bấm Bật 2FA trước.' });
+    if (req.webUser.twofa_enabled) return res.json({ ok: true, ...twofaStatusPayload(req.webUser) });
+    const code = String(req.body && req.body.code || '').trim();
+    if (!twofa.verifyCode(secret, code)) return res.status(400).json({ error: 'Mã 2FA không đúng.' });
+    await db.updateWebUser(req.webUser.id, {
+        twofa_enabled: true,
+        twofa_failed_attempts: 0,
+        twofa_lock_until: null,
+    });
+    hook('web:2fa:enabled', { id: req.webUser.id });
+    res.json({ ok: true, ...twofaStatusPayload({ ...req.webUser, twofa_enabled: true, twofa_failed_attempts: 0, twofa_lock_until: null }) });
+}));
+
+router.post('/api/2fa/disable', requireAuth, ah(async (req, res) => {
+    if (!req.webUser.twofa_enabled) return res.json({ ok: true, ...twofaStatusPayload(req.webUser) });
+    if (!(await enforceTwoFactor(res, req.webUser, req.body && req.body.code))) return;
+    await db.updateWebUser(req.webUser.id, {
+        twofa_enabled: false,
+        twofa_secret: null,
+        twofa_failed_attempts: 0,
+        twofa_lock_until: null,
+    });
+    hook('web:2fa:disabled', { id: req.webUser.id });
+    res.json({ ok: true, ...twofaStatusPayload({ ...req.webUser, twofa_enabled: false, twofa_secret: null }) });
 }));
 
 router.post('/api/profile/username', requireAuth, ah(async (req, res) => {
