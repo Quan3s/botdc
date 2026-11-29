@@ -8,16 +8,20 @@ shop lưu kho trên GitHub Gist, nhiệm vụ vượt link, bảng xếp hạng 
 ### Bot Discord
 - `/reg` — panel chọn dịch vụ: VMOS (60 xu), VSPhone (100 xu), **UGPhone (490 xu)** và **VSPhone VIP (150 xu)**. Giá chỉnh được trong Admin Hub → Kinh tế. Hai dịch vụ mua nhanh dùng chung luồng với `/asynctas` (`/meows` là lệnh cũ, vẫn hoạt động).
 - `/buycloud` — mua máy cloud qua Hanami (UGPhone / VMOS / VSPhone).
-- `/getlink` — nhận link nhiệm vụ: **Link4M +409 xu**, **LayMa +450 xu** (2 lượt/ngày), **bbmkts +259 xu** (1 lượt/ngày), **ouo +250 xu** (2 lượt/ngày). Thưởng chỉnh được trong Admin Hub → Kinh tế.
+- `/getlink` — nhận link nhiệm vụ: **Link4M +409 xu**, **LayMa +450 xu** (2 lượt/ngày), **bbmkts +259 xu** (1 lượt/ngày), **ouo +250 xu** (2 lượt/ngày). Thưởng và tên lựa chọn được đọc từ `economy.js`/`link-providers.js` lúc bot đăng ký lệnh, nên đổi trong Admin Hub → Kinh tế là Discord cập nhật theo (redeploy/re-register lệnh).
 - `/tasks` — xem tiến độ từng dịch vụ hôm nay (cùng dữ liệu `GET /api/tasks`).
 - `/vmosfree` — lấy 1 tài khoản VMOS free mỗi ngày (cần đã vượt ≥ 1 link).
 - `/cloudstatus` / `/cloudphone_status` — xem trạng thái VMOS Cloud / VSPhone / UGPhone (cùng nguồn với web). `/cloudphone_status lam_moi:true` bỏ cache như nút Làm mới trên web.
-- `/theme`, `/username`, `/history`, `/buy`, `/leaderboard` — đồng bộ các chức năng web (giao diện, tên tài khoản, lịch sử mua/chuyển, mua shop, BXH) lên Discord.
+- `/theme`, `/username`, `/history`, `/buy`, `/leaderboard` — đồng bộ các chức năng web (giao diện, tên tài khoản, lịch sử mua/chuyển/**nạp coin**/**Gmail**, mua shop, BXH) lên Discord. `/history loai:topup` và `/history loai:gmail` đọc cùng dữ liệu với web.
+- `/topup` — nạp coin bằng thẻ/ngân hàng và xem lịch sử: `cauhinh`, `the` (`code`, `serial`, `telco`, `sotien`), `nganhang` (`sotien`), `kiemtra`, `lichsu`. Gọi trực tiếp handler `web.js`, xu chỉ cộng qua webhook xác nhận.
+- `/gmail` — gửi Gmail duyệt thưởng **1800 xu** (`gui taikhoan:email|mat_khau`) hoặc xem lịch sử (`lichsu`), dùng chung `gmail-tasks.js` với web.
+- `/thongbao` — xem thông báo hệ thống đang hoạt động trên web (`admin_notification`).
+- `/hub` — **(Admin)** Admin Hub trên Discord: `tongquan`, `kinhte`, `gmail`, `thongbao`, `shop`, `plugin`, `napcoin`, `tuan`, `nen`, `mangxa`, `cookie`, `proxy`. Mọi thao tác đi qua đúng handler API của `web.js` (không gọi HTTP nội bộ, không nhân bản logic); luôn kiểm tra `isAdmin` từ server trước khi thực hiện.
 - `/wallpaper`, `/proxy`, `/cookie` — (Admin) đổi ảnh nền, proxy trạng thái và cookie dịch vụ mua nhanh ngay trong Discord.
 - `/shop` — xem danh sách sản phẩm, giá, logo và tồn kho.
 - `/connect <token>` — liên kết tài khoản web với Discord để **cộng dồn coin** (coin web + coin Discord).
 - `/token` — lấy **token có hạn 30 ngày** của tài khoản (bằng `web_users.link_token`); dùng để đăng nhập web hoặc `/connect`. Hết hạn tự cấp token mới khi gõ lại lệnh.
-- `/2fa` — lấy **mã 6 chữ số** đang dùng để đăng nhập web (chỉ reply riêng cho người gõ, không trả secret). Chỉ hoạt động khi tài khoản web đã liên kết và đã bật 2FA.
+- `/2fa` — đồng bộ mục **Hồ sơ → Bảo mật 2FA** trên Discord: `code` (mặc định, mã 6 chữ số, reply riêng), `status`, `setup`, `secret`, `enable`, `disable`. `setup` tạo secret, `enable`/`disable` cần `xacnhan:<mã 6 số>`; dùng chung API `/api/2fa/*` với web.
 - `/asynctas` — mua nhanh **UGPhone (490 xu)** hoặc **VSPhone VIP (150 xu)** (alias cũ: `/meows`).
 - `/plugin ten:lenh` — gọi lệnh do plugin đăng ký.
 - `/vi`, `/daily`, `/code`, `/pay`, `/star`, `/sdone`, `/adcoin`, `/gen`, `/op`, `/unop`, `/clear`.

@@ -2313,4 +2313,56 @@ router.use((err, req, res, next) => {
     res.status(500).json({ error: err.message || 'Lỗi server.' });
 });
 
-module.exports = { router, isDiscordAdmin, balanceKey, COOKIE_NAME, requireAuth, requireAdmin, publicUser };
+/**
+ * Gọi trực tiếp handler của một route web (không mở HTTP, không qua cookie/auth).
+ * Discord bot dùng để chạy cùng một logic Admin Hub / topup / 2FA... với web.
+ * Auth được bot tự kiểm tra trước; hàm này chỉ giả lập req/res cho handler.
+ */
+async function invokeApi(method, routePath, options = {}) {
+    const methodKey = String(method || 'get').toLowerCase();
+    const {
+        webUser = null, body = {}, query = {}, params = {}, ip = 'bot',
+    } = options || {};
+    const layer = router.stack.find(item => item.route
+        && item.route.path === routePath
+        && item.route.methods[methodKey]);
+    if (!layer) throw new Error(`Không tìm thấy API web: ${methodKey.toUpperCase()} ${routePath}`);
+    const handler = layer.route.stack[layer.route.stack.length - 1].handle;
+
+    const res = {
+        statusCode: 200,
+        headers: {},
+        body: undefined,
+        sent: false,
+        status(code) { this.statusCode = Number(code) || 200; return this; },
+        json(value) { this.body = value; this.sent = true; return this; },
+        send(value) { this.body = value; this.sent = true; return this; },
+        set(key, value) { this.headers[String(key)] = value; return this; },
+        cookie() { return this; },
+        clearCookie() { return this; },
+        redirect(url) { this.body = { redirect: url }; this.sent = true; return this; },
+    };
+    const req = {
+        webUser, body, query, params, ip,
+        protocol: 'https',
+        headers: {},
+        get(name) {
+            const key = String(name || '').toLowerCase();
+            if (key === 'host') return (process.env.RENDER_DOMAIN || 'asynctas.cc.cd').replace(/^https?:\/\//, '').replace(/\/$/, '');
+            return '';
+        },
+    };
+    let failure = null;
+    await handler(req, res, err => { failure = err || new Error('Lỗi API web.'); });
+    if (failure) throw failure;
+    if (res.statusCode >= 400) {
+        const error = Object.assign(new Error((res.body && res.body.error) || 'Lỗi API web.'), {
+            status: res.statusCode,
+            body: res.body,
+        });
+        throw error;
+    }
+    return res.body;
+}
+
+module.exports = { router, isDiscordAdmin, balanceKey, COOKIE_NAME, requireAuth, requireAdmin, publicUser, invokeApi };

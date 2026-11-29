@@ -13,6 +13,7 @@ const linkProviders = require('./link-providers');
 const economy = require('./economy');
 const pluginEngine = require('./plugin-engine');
 const notifications = require('./notifications');
+const gmailTasks = require('./gmail-tasks');
 const twofa = require('./twofa');
 const { generateUniqueLinkToken, randomId, hashPassword, sha256, LINK_TOKEN_TTL_MS } = require('./utils');
 
@@ -667,28 +668,37 @@ client.once('ready', async () => {
             await channel.send({ content: message, allowedMentions: { parse: [] } });
         });
     }
+    // Mô tả lệnh đọc cùng cấu hình kinh tế/provider với web (Admin Hub → Kinh tế).
+    await economy.load().catch(e => console.error('[economy] không load được khi đăng ký lệnh:', e.message));
+    const econNow = economy.snapshot();
+    const priceNow = econNow.deviceCosts;
+    const linkDesc = Object.values(linkProviders.PROVIDERS)
+        .map(p => `${p.name} ${p.reward} xu`).join(', ');
+    const linkChoices = Object.values(linkProviders.PROVIDERS)
+        .map(p => ({ name: `${p.name} — ${p.reward} xu`, value: p.id }));
+
     const commands = [
-        new SlashCommandBuilder().setName('getlink').setDescription('Lấy link nhận xu (Link4M 409 xu, LayMa 450 xu, bbmkts 259 xu, ouo 250 xu)')
-            .addStringOption(opt => opt.setName('provider').setDescription('Chọn dịch vụ rút gọn link').addChoices(
-                { name: 'Link4M — 409 xu', value: 'link4m' },
-                { name: 'LayMa — 450 xu', value: 'layma' },
-                { name: 'bbmkts — 259 xu', value: 'bbmkts' },
-                { name: 'ouo — 250 xu', value: 'ouo' }
-            ).setRequired(false)),
+        new SlashCommandBuilder().setName('getlink').setDescription(`Lấy link nhận xu (${linkDesc})`.slice(0, 100))
+            .addStringOption(opt => opt.setName('provider').setDescription('Chọn dịch vụ rút gọn link').addChoices(linkChoices).setRequired(false)),
         new SlashCommandBuilder().setName('tasks').setDescription('Xem tiến độ nhiệm vụ vượt link hôm nay'),
         new SlashCommandBuilder().setName('vmosfree').setDescription('Lấy 1 VMOS free mỗi ngày (cần vượt 1 link hôm nay)'),
         new SlashCommandBuilder().setName('vsphonefree').setDescription('Lấy 1 VSPhone thường free mỗi ngày (cần vượt 1 link hôm nay)'),
-        new SlashCommandBuilder().setName('cloudstatus').setDescription('Xem trạng thái VMOS Cloud và VSPhone'),
-        new SlashCommandBuilder().setName('cloudphone_status').setDescription('Xem trạng thái cloudphone như web (VMOS / VSPhone)')
+        new SlashCommandBuilder().setName('cloudstatus').setDescription('Xem trạng thái VMOS / VSPhone / UGPhone như web'),
+        new SlashCommandBuilder().setName('cloudphone_status').setDescription('Xem trạng thái cloudphone như web (VMOS / VSPhone / UGPhone)')
             .addBooleanOption(o => o.setName('lam_moi').setDescription('Bỏ cache, gọi lại API ngay').setRequired(false)),
         new SlashCommandBuilder().setName('theme').setDescription('Đổi giao diện web (Bubble / Classic)')
             .addStringOption(o => o.setName('kieu').setDescription('Chọn giao diện').setRequired(true)
                 .addChoices({ name: 'Bubble Interface', value: 'bubble' }, { name: 'Classic', value: 'classic' })),
         new SlashCommandBuilder().setName('username').setDescription('Đổi tên tài khoản web đã liên kết Discord')
             .addStringOption(o => o.setName('ten_moi').setDescription('Tên mới 3-24 ký tự, có chữ cái').setRequired(true)),
-        new SlashCommandBuilder().setName('history').setDescription('Xem lịch sử mua hàng / chuyển xu trên web')
+        new SlashCommandBuilder().setName('history').setDescription('Xem lịch sử mua hàng / chuyển xu / nạp coin / Gmail')
             .addStringOption(o => o.setName('loai').setDescription('Loại lịch sử').setRequired(true)
-                .addChoices({ name: 'Mua hàng', value: 'mua' }, { name: 'Chuyển xu', value: 'chuyen' })),
+                .addChoices(
+                    { name: 'Mua hàng', value: 'mua' },
+                    { name: 'Chuyển xu', value: 'chuyen' },
+                    { name: 'Nạp coin', value: 'topup' },
+                    { name: 'Gmail', value: 'gmail' }
+                )),
         new SlashCommandBuilder().setName('buy').setDescription('Mua sản phẩm trong shop bằng xu')
             .addStringOption(o => o.setName('item_id').setDescription('ID sản phẩm (xem /shop)').setRequired(true))
             .addIntegerOption(o => o.setName('soluong').setDescription('Số lượng (1-10)').setRequired(false).setMinValue(1).setMaxValue(10)),
@@ -717,23 +727,96 @@ client.once('ready', async () => {
                 .addChoices({ name: 'UGPhone', value: 'UG' }, { name: 'VMOS', value: 'VM' }, { name: 'VSPhone', value: 'VS' }))
             .addStringOption(o => o.setName('server').setDescription('Khu vực (bắt buộc với UGPhone)').setRequired(false)
                 .addChoices({ name: 'Singapore', value: 'SG' }, { name: 'Hong Kong', value: 'HK' }, { name: 'Japan', value: 'JP' }, { name: 'Germany', value: 'DE' }, { name: 'US', value: 'US' })),
-        new SlashCommandBuilder().setName('asynctas').setDescription('Mua nhanh UGPhone (490 xu) hoặc VSPhone VIP (150 xu)')
+        new SlashCommandBuilder().setName('asynctas').setDescription(`Mua nhanh UGPhone (${priceNow.UG} xu) hoặc VSPhone VIP (${priceNow.VSVIP} xu)`.slice(0, 100))
             .addStringOption(o => o.setName('provider').setDescription('Chọn dịch vụ').setRequired(true)
                 .addChoices(
-                    { name: 'UGPhone — 490 xu', value: 'UG' },
-                    { name: 'VSPhone VIP — 150 xu', value: 'VSVIP' }
+                    { name: `UGPhone — ${priceNow.UG} xu`, value: 'UG' },
+                    { name: `VSPhone VIP — ${priceNow.VSVIP} xu`, value: 'VSVIP' }
                 )),
-        new SlashCommandBuilder().setName('meows').setDescription('(Lệnh cũ) Mua nhanh UGPhone (490 xu) hoặc VSPhone VIP (150 xu)')
+        new SlashCommandBuilder().setName('meows').setDescription(`(Lệnh cũ) Mua nhanh UGPhone (${priceNow.UG} xu) hoặc VSPhone VIP (${priceNow.VSVIP} xu)`.slice(0, 100))
             .addStringOption(o => o.setName('provider').setDescription('Chọn dịch vụ').setRequired(true)
                 .addChoices(
-                    { name: 'UGPhone — 490 xu', value: 'UG' },
-                    { name: 'VSPhone VIP — 150 xu', value: 'VSVIP' }
+                    { name: `UGPhone — ${priceNow.UG} xu`, value: 'UG' },
+                    { name: `VSPhone VIP — ${priceNow.VSVIP} xu`, value: 'VSVIP' }
                 )),
         new SlashCommandBuilder().setName('shop').setDescription('Xem danh sách hàng hoá và giá trong shop'),
         new SlashCommandBuilder().setName('connect').setDescription('Liên kết tài khoản web với Discord để đồng bộ coin')
             .addStringOption(o => o.setName('token').setDescription('Token 64 ký tự lấy trong mục Hồ sơ trên web').setRequired(true)),
         new SlashCommandBuilder().setName('token').setDescription('Lấy token đăng nhập web có hạn của tài khoản Discord này'),
-        new SlashCommandBuilder().setName('2fa').setDescription('Lấy mã 2FA 6 chữ số để đăng nhập web'),
+        new SlashCommandBuilder().setName('2fa').setDescription('2FA: xem mã, setup, bật/tắt như mục Hồ sơ trên web')
+            .addStringOption(o => o.setName('hanhdong').setDescription('Thao tác 2FA').setRequired(false)
+                .addChoices(
+                    { name: 'Xem mã hiện tại', value: 'code' },
+                    { name: 'Xem trạng thái', value: 'status' },
+                    { name: 'Tạo secret mới', value: 'setup' },
+                    { name: 'Xem secret', value: 'secret' },
+                    { name: 'Bật 2FA', value: 'enable' },
+                    { name: 'Tắt 2FA', value: 'disable' }
+                ))
+            .addStringOption(o => o.setName('xacnhan').setDescription('Mã 6 chữ số để bật/tắt 2FA').setRequired(false)),
+        new SlashCommandBuilder().setName('topup').setDescription('Nạp coin qua thẻ/ngân hàng, xem lịch sử như web')
+            .addStringOption(o => o.setName('hanhdong').setDescription('Thao tác nạp coin').setRequired(true)
+                .addChoices(
+                    { name: 'Xem cấu hình', value: 'cauhinh' },
+                    { name: 'Gửi thẻ cào', value: 'the' },
+                    { name: 'Lấy mã ngân hàng', value: 'nganhang' },
+                    { name: 'Kiểm tra mã ngân hàng', value: 'kiemtra' },
+                    { name: 'Lịch sử nạp', value: 'lichsu' }
+                ))
+            .addStringOption(o => o.setName('code').setDescription('Mã thẻ / mã nạp ngân hàng').setRequired(false))
+            .addStringOption(o => o.setName('serial').setDescription('Serial thẻ cào').setRequired(false))
+            .addStringOption(o => o.setName('telco').setDescription('Nhà mạng (VIETTEL, MOBIFONE...)').setRequired(false))
+            .addIntegerOption(o => o.setName('sotien').setDescription('Mệnh giá VND (tối thiểu 10000)').setRequired(false).setMinValue(10000)),
+        new SlashCommandBuilder().setName('gmail').setDescription('Gửi Gmail duyệt thưởng 1800 xu / xem lịch sử')
+            .addStringOption(o => o.setName('hanhdong').setDescription('Thao tác Gmail').setRequired(true)
+                .addChoices(
+                    { name: 'Gửi Gmail | mật khẩu', value: 'gui' },
+                    { name: 'Lịch sử đã gửi', value: 'lichsu' }
+                ))
+            .addStringOption(o => o.setName('taikhoan').setDescription('email@gmail.com|mat_khau').setRequired(false)),
+        new SlashCommandBuilder().setName('thongbao').setDescription('Xem thông báo hệ thống đang áp dụng trên web'),
+        new SlashCommandBuilder().setName('hub').setDescription('(Admin) Thao tác Admin Hub trên Discord (đồng bộ web)')
+            .addStringOption(o => o.setName('nhom').setDescription('Nhóm quản lý').setRequired(true)
+                .addChoices(
+                    { name: 'Tổng quan', value: 'tongquan' },
+                    { name: 'Kinh tế', value: 'kinhte' },
+                    { name: 'Gmail', value: 'gmail' },
+                    { name: 'Thông báo', value: 'thongbao' },
+                    { name: 'Shop', value: 'shop' },
+                    { name: 'Plugin', value: 'plugin' },
+                    { name: 'Nạp coin', value: 'napcoin' },
+                    { name: 'Thưởng tuần', value: 'tuan' },
+                    { name: 'Ảnh nền', value: 'nen' },
+                    { name: 'Link mạng xã hội', value: 'mangxa' },
+                    { name: 'Cookie ASYNCTAS', value: 'cookie' },
+                    { name: 'Proxy trạng thái', value: 'proxy' }
+                ))
+            .addStringOption(o => o.setName('hanhdong').setDescription('Hành động').setRequired(true)
+                .addChoices(
+                    { name: 'Xem', value: 'xem' },
+                    { name: 'Thêm / đặt', value: 'dat' },
+                    { name: 'Sửa', value: 'sua' },
+                    { name: 'Xoá', value: 'xoa' },
+                    { name: 'Duyệt', value: 'duyet' },
+                    { name: 'Từ chối', value: 'tu' },
+                    { name: 'Ghim / bỏ ghim', value: 'ghim' },
+                    { name: 'Nạp lại', value: 'naplai' },
+                    { name: 'Đổi nguồn', value: 'nguon' },
+                    { name: 'Thêm kho', value: 'themnhap' },
+                    { name: 'Reset', value: 'reset' },
+                    { name: 'Migration x10', value: 'migrate' },
+                    { name: 'Trả thưởng tuần', value: 'payout' }
+                ))
+            .addStringOption(o => o.setName('id').setDescription('ID bản ghi (Gmail / shop / plugin / đơn nạp)').setRequired(false))
+            .addStringOption(o => o.setName('ten').setDescription('Tên sản phẩm / plugin').setRequired(false))
+            .addStringOption(o => o.setName('noidung').setDescription('Nội dung thông báo, tài khoản, lý do...').setRequired(false))
+            .addStringOption(o => o.setName('giatri').setDescription('Giá hoặc JSON cấu hình kinh tế / thưởng tuần').setRequired(false))
+            .addStringOption(o => o.setName('mota').setDescription('Mô tả ngắn').setRequired(false))
+            .addStringOption(o => o.setName('url').setDescription('URL ảnh hoặc nguồn plugin').setRequired(false))
+            .addStringOption(o => o.setName('loai').setDescription('Loại (shop/device, coin/acoin...)').setRequired(false))
+            .addIntegerOption(o => o.setName('soluong').setDescription('Số xu / số lượng').setRequired(false).setMinValue(0))
+            .addBooleanOption(o => o.setName('bat').setDescription('Bật = true, tắt = false (ghim, enable...)').setRequired(false))
+            .addBooleanOption(o => o.setName('xacnhan').setDescription('Xác nhận thao tác nguy hiểm (migration x10)').setRequired(false)),
         new SlashCommandBuilder().setName('plugin').setDescription('Gọi lệnh của plugin đã cài (Admin hoặc mọi user tuỳ plugin)')
             .addStringOption(o => o.setName('lenh').setDescription('Tên plugin:lệnh, ví dụ hello:ping').setRequired(true)),
         new SlashCommandBuilder().setName('star').setDescription('Nhận nhiệm vụ đăng ký kênh YouTube để nhận xu'),
@@ -1136,6 +1219,82 @@ async function handleRegButton(interaction) {
     }
 }
 
+// ==================== WEB ↔ DISCORD: dùng chung handler của web.js ====================
+function parseJsonArg(raw, fallback = null) {
+    if (raw == null || raw === '') return fallback;
+    const text = String(raw).trim();
+    try { return JSON.parse(text); } catch (e) { return text; }
+}
+
+function compactJson(value, max = 1400) {
+    const text = typeof value === 'string' ? value : JSON.stringify(value);
+    return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+/** Tóm tắt kết quả Admin Hub để không lộ secret (cookie/mật khẩu) và không vượt 1900 ký tự. */
+function formatHubResult(group, action, data) {
+    const d = data || {};
+    if (group === 'tongquan' && d.stats) {
+        const s = d.stats;
+        return `📊 **Tổng quan Admin Hub**\n• Người dùng: ${s.users} (liên kết: ${s.linked})\n• Sản phẩm: ${s.items}\n• Đơn hàng: ${s.purchases}\n• Doanh thu: ${s.revenue}\n• Tổng xu: ${s.totalCoins}\n• Gist: ${s.gistEnabled ? 'bật' : 'tắt'}`;
+    }
+    if (group === 'kinhte') {
+        if (d.config) {
+            const c = d.config;
+            return `⚙️ **Kinh tế**\n• Link: ${Object.entries(c.linkRewards || {}).map(([k, v]) => `${k} ${v}`).join(', ')}\n• Máy: ${Object.entries(c.deviceCosts || {}).map(([k, v]) => `${k} ${v}`).join(', ')}\n• Tỷ giá: ${c.coinPerAcoin} xu = 1 ACOIN\n• Card2K: ${d.card2kConfigured ? 'sẵn sàng' : 'chưa cấu hình'}`;
+        }
+        if (d.migrate) return `✅ Migration x10: ${d.migrate.skipped ? 'đã chạy trước đó' : `đã xử lý ${d.migrate.users || 0} user`}`;
+        if (d.done !== undefined) return `🔄 Migration x10: ${d.done ? 'đã hoàn tất' : 'chưa chạy'} · users: ${d.users || 0}`;
+        return `✅ Đã lưu cấu hình kinh tế.`;
+    }
+    if (group === 'gmail') {
+        if (Array.isArray(d.tasks)) {
+            const rows = d.tasks.slice(0, 10).map(t => `• \`${t.id}\` · ${t.email} · ${t.status}${t.pinned ? ' · ghim' : ''}`);
+            return `📨 **Gmail** — chờ ${d.pending || 0} · duyệt ${d.approved || 0} · từ chối ${d.rejected || 0}\n${rows.join('\n') || '(trống)'}`;
+        }
+        if (d.task) return `✅ ${action === 'duyet' ? 'Đã duyệt' : action === 'tu' ? 'Đã từ chối' : 'Đã cập nhật'} ${d.task.email}.`;
+    }
+    if (group === 'thongbao') {
+        if (action === 'gui') return `✅ Đã gửi thông báo${d.discord && d.discord.ok ? ' lên web + Discord' : ' lên web (Discord chưa cấu hình)'}.`;
+        if (action === 'xoa') return '✅ Đã xoá thông báo đang hoạt động.';
+        if (d.notification) return `🔔 ${String(d.notification.message || '')}\n⏳ ${d.notification.expiresAt || ''}`;
+        return '📭 Hiện không có thông báo nào.';
+    }
+    if (group === 'shop') {
+        if (Array.isArray(d.items)) {
+            const rows = d.items.slice(0, 10).map(i => `• \`${i.id}\` · ${i.name} · ${i.price || 0} ${i.currency || ''} · kho ${i.stock || 0}`);
+            return `🛒 **Shop** (${d.items.length} hệ thống, ${(d.userItems || []).length} user)\n${rows.join('\n') || '(trống)'}`;
+        }
+        if (d.item) return `✅ \`${d.item.id}\` · ${d.item.name} · kho ${d.item.stock || 0}.`;
+        return '✅ Đã cập nhật kho hàng.';
+    }
+    if (group === 'plugin') {
+        if (Array.isArray(d.plugins)) {
+            const rows = d.plugins.slice(0, 10).map(p => `• \`${p.id}\` · ${p.name} · ${p.enabled ? 'bật' : 'tắt'}${p.error ? ` · lỗi: ${p.error}` : ''}`);
+            return `🧩 **Plugin** (${d.plugins.length})\n${rows.join('\n') || '(trống)'}`;
+        }
+        if (d.plugin) return `✅ Đã cài plugin **${d.plugin.name}** (\`${d.plugin.id}\`).`;
+        if (d.runtime) return `✅ Đã nạp lại plugin: ${d.runtime.name || d.runtime.id || 'ok'}.`;
+        return '✅ Đã cập nhật plugin.';
+    }
+    if (group === 'napcoin') {
+        if (Array.isArray(d.orders)) {
+            const rows = d.orders.slice(0, 10).map(o => `• \`${o.id}\` · ${o.amount || 0}đ · ${o.telco || 'bank'} · ${o.status || '?'} · ${o.coins || 0} xu`);
+            return `💳 **Đơn nạp** (${d.orders.length})\n${rows.join('\n') || '(trống)'}`;
+        }
+        return `✅ Đã cộng ${d.coins || 0} xu cho đơn.`;
+    }
+    if (group === 'tuan') {
+        if (d.rewards) return `🏆 **Thưởng tuần**: ${JSON.stringify(d.rewards)}${d.result ? `\n${compactJson(d.result, 400)}` : ''}`;
+        return '✅ Đã chạy trả thưởng tuần.';
+    }
+    if (group === 'nen') return `🖼️ Ảnh nền: ${d.url || '(mặc định)'}`;
+    if (group === 'mangxa') return `🔗 YouTube: ${d.youtubeUrl || ''}\n🔗 Discord: ${d.discordUrl || ''}`;
+    if (group === 'cookie') return `🍪 Cookie ASYNCTAS: ${d.configured ? 'đã cấu hình' : 'chưa cấu hình'}${d.updatedAt ? ` · ${d.updatedAt}` : ''}`;
+    if (group === 'proxy') return `🌐 Proxy: ${maskProxy(d.proxy)}${d.envProxy ? ` · env: ${maskProxy(d.envProxy)}` : ''}`;
+    return `✅ ${action}\n\`\`\`${compactJson(d)}\`\`\``;
+}
+
 client.on('interactionCreate', async interaction => {
     if (interaction.isModalSubmit() && interaction.customId.startsWith('buycloud:')) return handleBuycloudModal(interaction);
     if (interaction.isButton() && interaction.customId.startsWith('reg:')) return handleRegButton(interaction);
@@ -1265,26 +1424,246 @@ client.on('interactionCreate', async interaction => {
         }
     }
 
-    // LỆNH /2fa — mã 6 chữ số đổi mỗi 15s cho tài khoản web đã liên kết.
+    // LỆNH /2fa — dùng chung API 2FA của web (setup/enable/disable/code/secret/status).
     if (interaction.commandName === '2fa') {
+        const action = interaction.options.getString('hanhdong') || 'code';
+        const confirmCode = String(interaction.options.getString('xacnhan') || '').trim();
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         try {
-            const user = await db.getWebUserByDiscordId(userId);
-            if (!user) {
-                return interaction.editReply({ content: '❌ Discord này chưa liên kết tài khoản web. Dùng `/connect <token>` trước.' });
+            const linked = await ensureWebUserForDiscord(userId, interaction.user);
+            const user = (db.getWebUserById && await db.getWebUserById(linked.id)) || linked;
+            if (action === 'code') {
+                if (!user.twofa_enabled || !user.twofa_secret) {
+                    return interaction.editReply({ content: '❌ Tài khoản web này chưa bật 2FA. Dùng `/2fa hanhdong:setup` rồi `enable` để bật.' });
+                }
+                if (user.twofa_lock_until && Date.parse(user.twofa_lock_until) > Date.now()) {
+                    return interaction.editReply({ content: `🔒 Tài khoản đang bị khoá đến ${user.twofa_lock_until} do sai mã 2FA quá 3 lần.` });
+                }
+                return interaction.editReply({ content: `🔐 Mã 2FA: \`${twofa.currentCode(user.twofa_secret)}\`\n⏱️ Mã đổi mỗi 15 giây.` });
             }
-            if (!user.twofa_enabled || !user.twofa_secret) {
-                return interaction.editReply({ content: '❌ Tài khoản web này chưa bật 2FA. Hãy bật trong mục Hồ sơ trên web.' });
+
+            const apiMethod = ['setup', 'enable', 'disable'].includes(action) ? 'post' : 'get';
+            const apiPath = action === 'status' ? '/api/2fa/status'
+                : action === 'secret' ? '/api/2fa/secret'
+                    : `/api/2fa/${action}`;
+            const body = (action === 'enable' || action === 'disable') ? { code: confirmCode } : {};
+            const result = await web.invokeApi(apiMethod, apiPath, { webUser: user, body });
+            hook('bot:2fa:sync', { userId, action });
+            if (action === 'status') {
+                return interaction.editReply({ content: `🔐 2FA: ${result.enabled ? 'đang bật' : 'chưa bật'}\n🔑 Secret: ${result.secretConfigured ? 'đã có' : 'chưa có'}\n⏱️ Chu kỳ: ${twofa.STEP_SECONDS}s${result.lockedUntil ? `\n🔒 Khoá đến: ${result.lockedUntil}` : ''}` });
             }
-            if (user.twofa_lock_until && Date.parse(user.twofa_lock_until) > Date.now()) {
-                return interaction.editReply({ content: `🔒 Tài khoản đang bị khoá đến ${user.twofa_lock_until} do sai mã 2FA quá 3 lần.` });
+            if (action === 'secret') {
+                return interaction.editReply({ content: result.secret
+                    ? `🔑 Secret 2FA: \`${result.secret}\`\n⏱️ Mã đổi mỗi ${result.stepSeconds || twofa.STEP_SECONDS}s.`
+                    : '❌ Chưa có secret. Dùng `/2fa hanhdong:setup` để tạo.' });
             }
-            return interaction.editReply({
-                content: `🔐 Mã 2FA: \`${twofa.currentCode(user.twofa_secret)}\`\n⏱️ Mã đổi mỗi 15 giây.`,
-            });
+            if (action === 'setup') {
+                return interaction.editReply({ content: `✅ Đã tạo secret 2FA: \`${result.secret}\`\nNhập \`/2fa hanhdong:enable xacnhan:<mã 6 số>\` để bật.` });
+            }
+            return interaction.editReply({ content: `✅ 2FA đã ${action === 'enable' ? 'bật' : 'tắt'} cho tài khoản web của bạn.` });
         } catch (error) {
             console.error('[2fa] lỗi:', error);
-            return interaction.editReply({ content: `❌ Lỗi lấy mã 2FA: ${error.message}`.slice(0, 1900) });
+            return interaction.editReply({ content: `❌ ${error.message}`.slice(0, 1900) });
+        }
+    }
+
+    // LỆNH /topup — gọi trực tiếp handler web (/api/topup/*), không gọi HTTP nội bộ.
+    if (interaction.commandName === 'topup') {
+        const action = interaction.options.getString('hanhdong');
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        try {
+            const webUser = await ensureWebUserForDiscord(userId, interaction.user);
+            const code = String(interaction.options.getString('code') || '').trim();
+            const serial = String(interaction.options.getString('serial') || '').trim();
+            const telco = String(interaction.options.getString('telco') || '').trim();
+            const amount = interaction.options.getInteger('sotien');
+            let result;
+            if (action === 'cauhinh') {
+                result = await web.invokeApi('get', '/api/topup/config', { webUser });
+                const amounts = (result.amounts || []).map(a => `${(a.amount || 0).toLocaleString('vi-VN')}đ → ${a.coins} xu`).join(', ');
+                return interaction.editReply({ content: `💳 **Nạp coin**\n• Trạng thái: ${result.configured ? 'sẵn sàng' : 'chưa cấu hình'}\n• Mệnh giá: ${amounts || '(chưa có)'}\n• Tỷ giá ngân hàng: ${result.bankRate || 0} xu/10.000đ` });
+            }
+            if (action === 'the') {
+                result = await web.invokeApi('post', '/api/topup/cards', {
+                    webUser,
+                    body: { code, serial, telco, amount },
+                });
+                return interaction.editReply({ content: `✅ Đã gửi thẻ \`${result.order.id}\`. Xu sẽ được cộng khi thẻ xác nhận.` });
+            }
+            if (action === 'nganhang') {
+                result = await web.invokeApi('post', '/api/topup/bank/request', { webUser, body: { amount } });
+                const dep = result.deposit || {};
+                const accounts = Array.isArray(dep.accounts) ? dep.accounts
+                    : (() => { try { return JSON.parse(dep.accounts || '[]'); } catch (e) { return []; } })();
+                const bankLines = accounts.map(a => `• ${a.bank_label || a.bank || ''}: ${a.account_number || ''} (${a.account_name || ''})`).join('\n');
+                return interaction.editReply({ content: `🏦 **Mã nạp** \`${dep.code || ''}\`\nNội dung: \`${dep.transferContent || dep.code || ''}\`\n${bankLines}\nHết hạn: ${dep.expiresAt || ''}`.slice(0, 1900) });
+            }
+            if (action === 'kiemtra') {
+                result = await web.invokeApi('get', '/api/topup/bank/status', {
+                    webUser,
+                    query: { ...(code ? { code } : {}), refresh: '1' },
+                });
+                const dep = result.deposit;
+                if (!dep) return interaction.editReply({ content: '📭 Không tìm thấy mã nạp của bạn.' });
+                return interaction.editReply({ content: `🏦 Mã \`${dep.code}\`: **${dep.status}** · ${dep.coins || 0} xu${dep.message ? ` · ${dep.message}` : ''}` });
+            }
+            result = await web.invokeApi('get', '/api/topup/history', { webUser });
+            const orders = (result.orders || []).slice(0, 10).map(o => `• \`${o.id}\` · ${o.amount || 0}đ · ${o.status}${o.coins ? ` · +${o.coins} xu` : ''}`);
+            const deposits = (result.deposits || []).slice(0, 5).map(d => `• ${d.code} · ${d.status}`);
+            return interaction.editReply({ content: `📜 **Lịch sử nạp coin**\n${orders.join('\n') || '(chưa có thẻ)'}\n${deposits.join('\n') || ''}`.slice(0, 1900) });
+        } catch (error) {
+            return interaction.editReply({ content: `❌ ${error.message}`.slice(0, 1900) });
+        }
+    }
+
+    // LỆNH /gmail — submit và lịch sử dùng chung gmail-tasks với web.
+    if (interaction.commandName === 'gmail') {
+        const action = interaction.options.getString('hanhdong');
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        try {
+            const webUser = await ensureWebUserForDiscord(userId, interaction.user);
+            if (action === 'gui') {
+                const account = String(interaction.options.getString('taikhoan') || '').trim();
+                if (!account) return interaction.editReply({ content: '❌ Nhập `email@gmail.com|mat_khau`.' });
+                const result = await web.invokeApi('post', '/api/tasks/gmail', { webUser, body: { account } });
+                return interaction.editReply({ content: `✅ Đã gửi **${result.task.email}**, chờ admin duyệt (+${result.reward} xu).` });
+            }
+            const summary = await gmailTasks.summary(webUser.id);
+            const rows = (summary.submissions || []).slice(0, 10).map(t => `• ${t.email} · ${t.status}${t.rejectReason ? ` (${t.rejectReason})` : ''}`);
+            return interaction.editReply({ content: `📨 **Gmail đã gửi** — chờ ${summary.pending || 0} · duyệt ${summary.approved || 0} · từ chối ${summary.rejected || 0}\n${rows.join('\n') || '(trống)'}`.slice(0, 1900) });
+        } catch (error) {
+            return interaction.editReply({ content: `❌ ${error.message}`.slice(0, 1900) });
+        }
+    }
+
+    // LỆNH /thongbao — cùng nguồn KV `admin_notification` với toast trên web.
+    if (interaction.commandName === 'thongbao') {
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        try {
+            const webUser = await ensureWebUserForDiscord(userId, interaction.user);
+            const result = await web.invokeApi('get', '/api/notification', { webUser });
+            const n = result.notification;
+            return interaction.editReply({ content: n ? `🔔 ${n.message}\n⏳ ${n.expiresAt || ''}` : '📭 Hiện không có thông báo nào.' });
+        } catch (error) {
+            return interaction.editReply({ content: `❌ ${error.message}`.slice(0, 1900) });
+        }
+    }
+
+    // LỆNH /hub — Admin Hub trên Discord: mọi thao tác đi qua handler web tương ứng.
+    if (interaction.commandName === 'hub') {
+        if (!(await isAdmin(userId))) {
+            return interaction.reply({ content: '❌ Lệnh này chỉ dành cho admin.', flags: MessageFlags.Ephemeral });
+        }
+        const group = interaction.options.getString('nhom');
+        const action = interaction.options.getString('hanhdong');
+        const id = String(interaction.options.getString('id') || '').trim();
+        const name = String(interaction.options.getString('ten') || '').trim();
+        const message = String(interaction.options.getString('noidung') || '').trim();
+        const value = interaction.options.getString('giatri');
+        const description = String(interaction.options.getString('mota') || '').trim();
+        const url = String(interaction.options.getString('url') || '').trim();
+        const type = String(interaction.options.getString('loai') || '').trim();
+        const amount = interaction.options.getInteger('soluong');
+        const enabled = interaction.options.getBoolean('bat');
+        const confirmed = interaction.options.getBoolean('xacnhan') === true;
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        try {
+            const webUser = await ensureWebUserForDiscord(userId, interaction.user);
+            const opts = { webUser, body: {}, query: {}, params: {} };
+            let method = 'get';
+            let routePath = '';
+            let extra = null;
+
+            if (group === 'tongquan') routePath = '/api/admin/overview';
+            else if (group === 'kinhte') {
+                if (action === 'xem') routePath = '/api/admin/economy';
+                else if (action === 'dat') {
+                    method = 'post'; routePath = '/api/admin/economy';
+                    const parsed = parseJsonArg(value, {});
+                    opts.body = (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+                } else if (action === 'reset') { method = 'post'; routePath = '/api/admin/economy/reset'; }
+                else if (action === 'migrate') {
+                    if (!confirmed) return interaction.editReply({ content: '❌ Cần `xacnhan:true` để chạy migration x10.' });
+                    method = 'post'; routePath = '/api/admin/economy/migrate-x10'; opts.body = { confirm: true }; extra = { migrate: true };
+                }
+            } else if (group === 'gmail') {
+                if (action === 'xem') routePath = '/api/admin/gmail';
+                else {
+                    if (!id) return interaction.editReply({ content: '❌ Cần `id` của bản ghi Gmail.' });
+                    method = 'post';
+                    if (action === 'duyet') routePath = '/api/admin/gmail/:id/approve';
+                    else if (action === 'tu') { routePath = '/api/admin/gmail/:id/reject'; opts.body = { reason: message }; }
+                    else if (action === 'ghim') { routePath = '/api/admin/gmail/:id/pin'; opts.body = { pinned: enabled === true }; }
+                    opts.params = { id };
+                }
+            } else if (group === 'thongbao') {
+                if (action === 'gui') { method = 'post'; routePath = '/api/admin/notification'; opts.body = { message }; }
+                else if (action === 'xoa') { method = 'delete'; routePath = '/api/admin/notification'; }
+                else routePath = '/api/notification';
+            } else if (group === 'shop') {
+                if (action === 'xem') routePath = '/api/admin/items';
+                else if (action === 'them') {
+                    method = 'post'; routePath = '/api/admin/items';
+                    opts.body = { name, description, price: value, logoUrl: url, category: type, accounts: message };
+                } else if (action === 'themnhap') {
+                    if (!id) return interaction.editReply({ content: '❌ Cần `id` sản phẩm để thêm kho.' });
+                    method = 'post'; routePath = '/api/admin/items/:id/stock'; opts.params = { id }; opts.body = { accounts: message };
+                } else if (action === 'xoa') {
+                    if (!id) return interaction.editReply({ content: '❌ Cần `id` sản phẩm để xoá.' });
+                    method = 'delete'; routePath = '/api/admin/items/:id'; opts.params = { id };
+                }
+            } else if (group === 'plugin') {
+                if (action === 'xem') routePath = '/api/admin/plugins';
+                else if (action === 'them') { method = 'post'; routePath = '/api/admin/plugins'; opts.body = { name, url }; }
+                else {
+                    if (!id) return interaction.editReply({ content: '❌ Cần `id` plugin.' });
+                    opts.params = { id };
+                    if (action === 'naplai') { method = 'post'; routePath = '/api/admin/plugins/:id/reload'; }
+                    else if (action === 'nguon') { method = 'post'; routePath = '/api/admin/plugins/:id/source'; opts.body = { url }; }
+                    else if (action === 'dat') { method = 'patch'; routePath = '/api/admin/plugins/:id'; opts.body = { enabled: enabled !== false }; }
+                    else if (action === 'xoa') { method = 'delete'; routePath = '/api/admin/plugins/:id'; }
+                }
+            } else if (group === 'napcoin') {
+                if (action === 'xem') routePath = '/api/admin/topup/orders';
+                else if (action === 'duyet') {
+                    if (!id || !(amount > 0)) return interaction.editReply({ content: '❌ Cần `id` đơn và `soluong` xu > 0.' });
+                    method = 'post'; routePath = '/api/admin/topup/orders/:id/credit'; opts.params = { id }; opts.body = { coins: amount };
+                }
+            } else if (group === 'tuan') {
+                if (action === 'xem') routePath = '/api/admin/weekly-rewards';
+                else if (action === 'payout') { method = 'post'; routePath = '/api/admin/payout'; }
+                else if (action === 'dat') {
+                    method = 'post'; routePath = '/api/admin/weekly-rewards'; opts.body = { rewards: parseJsonArg(value, []) };
+                } else if (action === 'reset' || action === 'xoa') { method = 'delete'; routePath = '/api/admin/weekly-rewards'; }
+            } else if (group === 'nen') {
+                if (action === 'xem') routePath = '/api/admin/background';
+                else if (action === 'xoa') { method = 'delete'; routePath = '/api/admin/background'; }
+                else { method = 'post'; routePath = '/api/admin/background'; opts.body = { url }; }
+            } else if (group === 'mangxa') {
+                if (action === 'xem') routePath = '/api/admin/social-links';
+                else if (action === 'xoa') { method = 'delete'; routePath = '/api/admin/social-links'; }
+                else {
+                    method = 'post'; routePath = '/api/admin/social-links';
+                    const youtube = String(interaction.options.getString('url') || '').trim();
+                    opts.body = { youtubeUrl: youtube, discordUrl: message };
+                }
+            } else if (group === 'cookie') {
+                if (action === 'xem') routePath = '/api/admin/meows/cookie';
+                else if (action === 'xoa') { method = 'delete'; routePath = '/api/admin/meows/cookie'; }
+                else { method = 'post'; routePath = '/api/admin/meows/cookie'; opts.body = { cookie: message }; }
+            } else if (group === 'proxy') {
+                if (action === 'xem') routePath = '/api/admin/status-proxy';
+                else if (action === 'xoa') { method = 'delete'; routePath = '/api/admin/status-proxy'; }
+                else { method = 'post'; routePath = '/api/admin/status-proxy'; opts.body = { proxy: url || message }; }
+            }
+            if (!routePath) return interaction.editReply({ content: `❌ Tổ hợp \`${group}/${action}\` chưa được hỗ trợ.` });
+
+            const result = await web.invokeApi(method, routePath, opts);
+            hook('bot:hub:sync', { userId, group, action, routePath, method });
+            return interaction.editReply({ content: formatHubResult(group, action, { ...(result || {}), ...(extra || {}) }).slice(0, 1900) });
+        } catch (error) {
+            console.error('[hub] lỗi:', error);
+            return interaction.editReply({ content: `❌ ${error.message}`.slice(0, 1900) });
         }
     }
 
@@ -1505,6 +1884,17 @@ client.on('interactionCreate', async interaction => {
                 if (!list.length) return interaction.editReply({ content: '📭 Chưa có lịch sử chuyển xu nào.' });
                 const lines = list.map(t => `• ${Number(t.amount) || 0} xu → ${t.to_label || '?'} (phí ${Number(t.fee) || 0}) · ${String(t.created_at || '').slice(0, 10)}`);
                 return interaction.editReply({ content: `💸 **Lịch sử chuyển xu**\n${lines.join('\n')}`.slice(0, 1900) });
+            }
+            if (type === 'topup') {
+                const data = await web.invokeApi('get', '/api/topup/history', { webUser });
+                const orders = (data.orders || []).slice(0, 10).map(o => `• \`${o.id}\` · ${o.amount || 0}đ · ${o.status}${o.coins ? ` · +${o.coins} xu` : ''}`);
+                const deposits = (data.deposits || []).slice(0, 5).map(d => `• ${d.code} · ${d.status} · ${d.coins || 0} xu`);
+                return interaction.editReply({ content: `💳 **Lịch sử nạp coin**\n${orders.join('\n') || '(chưa có thẻ)'}\n${deposits.join('\n') || ''}`.slice(0, 1900) });
+            }
+            if (type === 'gmail') {
+                const summary = await gmailTasks.summary(webUser.id);
+                const lines = (summary.submissions || []).slice(0, 10).map(t => `• ${t.email} · ${t.status}${t.rejectReason ? ` (${t.rejectReason})` : ''}`);
+                return interaction.editReply({ content: `📨 **Lịch sử Gmail** — chờ ${summary.pending || 0} · duyệt ${summary.approved || 0} · từ chối ${summary.rejected || 0}\n${lines.join('\n') || '(trống)'}`.slice(0, 1900) });
             }
             const list = await db.getPurchasesByUser(webUser.id, 10);
             if (!list.length) return interaction.editReply({ content: '📭 Chưa có lịch sử mua hàng nào.' });
