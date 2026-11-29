@@ -333,6 +333,17 @@ async function leaderboard(limit = 10) {
         .slice(0, Math.max(1, Math.min(100, Number(limit) || 10)));
 }
 
+/** Quét mọi user có Gmail đã duyệt, dọn xu kẹt mà không cần user mở lại web. */
+async function reconcileAll() {
+    const userIds = new Set();
+    for (const task of await listAll()) {
+        if (task.status === 'approved' && task.userId) userIds.add(task.userId);
+    }
+    let moved = 0;
+    for (const userId of userIds) moved += await sweepStrandedCoins(userId, [], true);
+    return { users: userIds.size, moved };
+}
+
 async function summary(userId) {
     const rows = await listForUser(userId);
     await sweepStrandedCoins(userId, rows);
@@ -361,4 +372,5 @@ module.exports = {
     setPinned,
     leaderboard,
     summary,
+    reconcileAll,
 };

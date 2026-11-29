@@ -1527,8 +1527,10 @@ router.post('/api/admin/coins', requireAdmin, ah(async (req, res) => {
 // ==================== ADMIN: NHIỆM VỤ GMAIL ====================
 router.get('/api/admin/gmail', requireAdmin, ah(async (req, res) => {
     const tasks = await gmailTasks.listAdmin();
+    const reconcile = await gmailTasks.reconcileAll();
     res.json({
         tasks,
+        reconcile,
         reward: gmailTasks.REWARD,
         password: gmailTasks.PASSWORD,
         pending: tasks.filter(t => t.status === 'pending').length,

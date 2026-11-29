@@ -660,6 +660,15 @@ client.on('messageCreate', (message) => {
 client.once('ready', async () => {
     resetHeartbeat(); // bắt đầu watchdog ngay khi bot sẵn sàng
     hook('bot:ready', { botId: client.user.id, username: client.user.username, at: new Date().toISOString() });
+    // Tự dọn xu Gmail bị kẹt ở key web_<id> sau khi user đã /connect.
+    try {
+        const reconciled = await gmailTasks.reconcileAll();
+        if (reconciled.moved > 0) {
+            console.log(`[gmail] tự dọn ${reconciled.moved} xu kẹt cho ${reconciled.users} user`);
+        }
+    } catch (e) {
+        console.error('[gmail] reconcile lúc khởi động:', e.message);
+    }
     // Nếu cấu hình channel thì admin gửi thông báo từ web sẽ đăng qua bot; thiếu -> webhook.
     if (process.env.ANNOUNCEMENT_CHANNEL_ID) {
         notifications.setDiscordSender(async (message) => {
@@ -1250,7 +1259,9 @@ function formatHubResult(group, action, data) {
     if (group === 'gmail') {
         if (Array.isArray(d.tasks)) {
             const rows = d.tasks.slice(0, 10).map(t => `• \`${t.id}\` · ${t.email} · ${t.status}${t.pinned ? ' · ghim' : ''}`);
-            return `📨 **Gmail** — chờ ${d.pending || 0} · duyệt ${d.approved || 0} · từ chối ${d.rejected || 0}\n${rows.join('\n') || '(trống)'}`;
+            const cleaned = d.reconcile && d.reconcile.moved > 0
+                ? `\n🧹 Đã tự dọn ${d.reconcile.moved} xu kẹt cho ${d.reconcile.users} user.` : '';
+            return `📨 **Gmail** — chờ ${d.pending || 0} · duyệt ${d.approved || 0} · từ chối ${d.rejected || 0}\n${rows.join('\n') || '(trống)'}${cleaned}`;
         }
         if (d.task) return `✅ ${action === 'duyet' ? 'Đã duyệt' : action === 'tu' ? 'Đã từ chối' : 'Đã cập nhật'} ${d.task.email}.`;
     }
