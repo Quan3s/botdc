@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 <link rel="icon" type="image/png" href="https://i.postimg.cc/gkbfN52c/Logo-asynctas-1x.png" />
-<link rel="stylesheet" href="/styles.css?v=20261131m" />
+<link rel="stylesheet" href="/styles.css?v=20261131n" />
 <script>
   // Áp theme và ngôn ngữ ngay để không bị flash classic / sai ngôn ngữ.
   try { document.documentElement.dataset.theme = localStorage.getItem('asynctas_theme') || 'bubble'; }
@@ -92,8 +92,15 @@
       <button class="nav-item" data-view="user-shop"><span class="ico" data-icon="store"></span><span data-i18n="nav.userShop">User Shop</span></button>
       <button class="nav-item" data-view="buydevice"><span class="ico" data-icon="device"></span><span data-i18n="nav.buydevice">Buy Device</span></button>
       <button class="nav-item" data-view="cloudstatus"><span class="ico" data-icon="status"></span><span data-i18n="nav.cloudstatus">Cloud Status</span></button>
-      <button class="nav-item" data-view="tasks"><span class="ico" data-icon="link"></span><span data-i18n="nav.tasks">Vượt link</span></button>
-      <button class="nav-item" data-view="google"><span class="ico" data-icon="checkCircle"></span><span data-i18n="nav.google">Tạo tài khoản Google</span></button>
+      <div id="nav-group-tasks" class="nav-group">
+        <button id="nav-tasks-toggle" class="nav-item nav-group-toggle" type="button" data-nav-group="tasks" aria-expanded="false" aria-controls="nav-sub-tasks">
+          <span class="ico" data-icon="link"></span><span data-i18n="nav.tasksGroup">Nhiệm vụ</span><span class="nav-caret" aria-hidden="true"></span>
+        </button>
+        <div id="nav-sub-tasks" class="nav-sub hidden">
+          <button class="nav-subitem" type="button" data-view="tasks" data-i18n="nav.tasks">Vượt link</button>
+          <button class="nav-subitem" type="button" data-view="google" data-i18n="nav.google">Tạo tài khoản Google</button>
+        </div>
+      </div>
       <button class="nav-item" data-view="giftcode"><span class="ico" data-icon="gift"></span><span data-i18n="nav.giftcode">Giftcode</span></button>
       <button class="nav-item" data-view="invite"><span class="ico" data-icon="users"></span><span data-i18n="nav.invite">Invite</span></button>
       <button class="nav-item" data-view="topup"><span class="ico" data-icon="coin"></span><span data-i18n="nav.topup">Nạp coin</span></button>
@@ -102,7 +109,7 @@
           <span class="ico" data-icon="leaderboard"></span><span data-i18n="nav.leaderboard">Xếp hạng</span><span class="nav-caret" aria-hidden="true"></span>
         </button>
         <div id="nav-sub-leaderboard" class="nav-sub hidden">
-          <button class="nav-subitem" type="button" data-view="leaderboard" data-i18n="nav.leaderboardAll">Tổng hợp</button>
+          <button class="nav-subitem" type="button" data-view="leaderboard" data-i18n="nav.leaderboardAll">Coin</button>
           <button class="nav-subitem" type="button" data-view="topup-leaderboard" data-i18n="nav.topupLeaderboard">Bảng xếp hạng nạp</button>
           <button class="nav-subitem" type="button" data-view="invite-leaderboard" data-i18n="nav.inviteLeaderboard">Bảng xếp hạng invite</button>
         </div>
@@ -713,8 +720,6 @@
         <div class="tabs">
           <button class="tab active" data-lb="coins"><span class="ico" data-icon="coin"></span><span data-i18n="lb.coins">Coin</span></button>
           <button class="tab" data-lb="acoin"><span class="ico" data-icon="acoin"></span><span data-i18n="lb.acoin">ACOIN</span></button>
-          <button class="tab" data-lb="topup"><span class="ico" data-icon="coin"></span><span data-i18n="lb.topup">Top nạp</span></button>
-          <button class="tab" data-lb="invite"><span class="ico" data-icon="profile"></span><span data-i18n="lb.invite">Giới thiệu</span></button>
           <button class="tab" data-lb="gmail"><span class="ico" data-icon="checkCircle"></span><span data-i18n="lb.gmail">Gmail</span></button>
           <button class="tab" data-lb="week"><span class="ico" data-icon="link"></span><span data-i18n="lb.week">Vượt link 7 ngày (có thưởng)</span></button>
           <button class="tab" data-lb="all"><span class="ico" data-icon="leaderboard"></span><span data-i18n="lb.all">Vượt link tổng (không thưởng)</span></button>
@@ -1153,8 +1158,8 @@
 <div id="modal-root" class="modal-root hidden"></div>
 <span id="app-version" class="hidden" data-version="0" aria-hidden="true"></span>
 
-<script src="/icons.js?v=20261131m"></script>
-<script src="/i18n.js?v=20261131m"></script>
-<script src="/app.js?v=20261131m"></script>
+<script src="/icons.js?v=20261131n"></script>
+<script src="/i18n.js?v=20261131n"></script>
+<script src="/app.js?v=20261131n"></script>
 </body>
 </html>

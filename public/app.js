@@ -879,17 +879,20 @@ function setActiveSellerTab(name) {
 }
 
 const LEADERBOARD_VIEWS = ['leaderboard', 'topup-leaderboard', 'invite-leaderboard'];
+const TASK_VIEWS = ['tasks', 'google'];
 
-/** Mở/đóng ngăn kéo "Xếp hạng" trong sidebar. */
-function setLeaderboardGroupOpen(open) {
-  const toggle = $('#nav-leaderboard-toggle');
-  const sub = $('#nav-sub-leaderboard');
+/** Mở/đóng một ngăn kéo trên sidebar. */
+function setNavGroupOpen(name, open) {
+  const toggle = $(`#nav-${name}-toggle`);
+  const sub = $(`#nav-sub-${name}`);
   if (toggle) {
     toggle.classList.toggle('open', !!open);
     toggle.setAttribute('aria-expanded', String(!!open));
   }
   if (sub) sub.classList.toggle('hidden', !open);
 }
+function setLeaderboardGroupOpen(open) { setNavGroupOpen('leaderboard', open); }
+function setTaskGroupOpen(open) { setNavGroupOpen('tasks', open); }
 
 function syncSidebar(view) {
   const seller = view === 'seller';
@@ -906,9 +909,13 @@ function syncSidebar(view) {
   const sub = $('#sidebar-brand-sub');
   if (sub) { setText(sub, seller ? t('seller.brandSub') : admin ? t('admin.brandSub') : ''); sub.classList.toggle('hidden', !seller && !admin); }
   const inLeaderboard = LEADERBOARD_VIEWS.includes(view);
+  const inTasks = TASK_VIEWS.includes(view);
   setLeaderboardGroupOpen(inLeaderboard);
+  setTaskGroupOpen(inTasks);
   $$('#nav .nav-item').forEach(n => n.classList.toggle('active',
-    n.dataset.view === view || (n.dataset.navGroup === 'leaderboard' && inLeaderboard)));
+    n.dataset.view === view ||
+    (n.dataset.navGroup === 'leaderboard' && inLeaderboard) ||
+    (n.dataset.navGroup === 'tasks' && inTasks)));
   $$('#nav .nav-subitem').forEach(n => n.classList.toggle('active', n.dataset.view === view));
   if (seller) showSellerPanel('overview');
   if (admin) showAdminPanel('overview');
@@ -1005,7 +1012,7 @@ const VIEW_TITLE_KEYS = {
   buydevice: 'nav.buydevice', cloudstatus: 'nav.cloudstatus', tasks: 'nav.tasks',
   google: 'nav.google',
   giftcode: 'nav.giftcode', invite: 'nav.invite', topup: 'nav.topup',
-  leaderboard: 'nav.leaderboard', 'topup-leaderboard': 'nav.topupLeaderboard',
+  leaderboard: 'lb.coins', 'topup-leaderboard': 'nav.topupLeaderboard',
   'invite-leaderboard': 'nav.inviteLeaderboard', transfer: 'nav.transfer',
   orders: 'nav.orders', seller: 'nav.seller', profile: 'nav.profile',
   admin: 'nav.admin', messages: 'chat.title',
@@ -1073,9 +1080,10 @@ function switchView(view) {
 }
 
 $$('#nav .nav-item').forEach(item => item.addEventListener('click', () => {
-  if (item.dataset.navGroup === 'leaderboard') {
+  if (item.dataset.navGroup) {
     // Chỉ mở ngăn kéo, không gọi switchView(): switchView() đóng sidebar trên mobile.
-    setLeaderboardGroupOpen($('#nav-sub-leaderboard').classList.contains('hidden'));
+    const sub = $(`#nav-sub-${item.dataset.navGroup}`);
+    setNavGroupOpen(item.dataset.navGroup, sub && sub.classList.contains('hidden'));
     return;
   }
   switchView(item.dataset.view);
@@ -3129,11 +3137,6 @@ setInterval(() => {
 
 $$('[data-lb]').forEach(tab => tab.addEventListener('click', () => {
   const key = tab.dataset.lb;
-  // Nạp/invite giờ có mục riêng trên sidebar: tab cũ chỉ là lối tắt sang view riêng.
-  if (key === 'topup' || key === 'invite') {
-    switchView(key === 'topup' ? 'topup-leaderboard' : 'invite-leaderboard');
-    return;
-  }
   $$('[data-lb]').forEach(x => x.classList.remove('active'));
   tab.classList.add('active');
   state.lbTab = key;
@@ -3183,6 +3186,9 @@ async function loadLeaderboard(view = state.view) {
   const root = $('#lb-list');
   const note = $('#lb-note');
   const banner = $('#lb-rewards');
+  // Top nạp / Giới thiệu đã có mục riêng: bảng tổng chỉ giữ Coin, ACOIN, Gmail, link.
+  const MAIN_LB_TABS = ['coins', 'acoin', 'gmail', 'week', 'all'];
+  if (!MAIN_LB_TABS.includes(state.lbTab)) state.lbTab = 'coins';
   root.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
   note.classList.add('hidden');
   banner.classList.add('hidden');
@@ -3190,8 +3196,6 @@ async function loadLeaderboard(view = state.view) {
   try {
     if (state.lbTab === 'coins') { const data = await api('/api/leaderboard/coins'); renderLb(root, data.leaderboard, t('lb.coins')); return; }
     if (state.lbTab === 'acoin') { const data = await api('/api/leaderboard/acoin'); renderLb(root, data.leaderboard, t('lb.acoinUnit')); return; }
-    if (state.lbTab === 'topup') { await renderTopupLeaderboard(root); return; }
-    if (state.lbTab === 'invite') { await renderInviteLeaderboard(root, note); return; }
     if (state.lbTab === 'gmail') {
       const data = await api('/api/leaderboard/gmail');
       setText(note, t('lb.gmailNote', { reward: num(data.reward || 1800) }));
