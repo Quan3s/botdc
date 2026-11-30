@@ -1136,8 +1136,13 @@ module.exports = {
             rows = findMany(table).filter(r => String(r.status || '') === 'success');
         } else {
             const column = isBank ? 'paid_amount' : 'declared_value';
+            // Chỉ card2k_orders có cột amount (fallback khi declared_value = 0).
+            // card2k_deposits không có cột amount — select cột đó sẽ bị Supabase 42703.
+            const select = isBank
+                ? `user_id,user_key,${column}`
+                : `user_id,user_key,${column},amount`;
             rows = await supabaseFetch(
-                `${table}?select=user_id,user_key,${column},amount&status=eq.success&order=${column}.desc&limit=${Math.min(500, n * 20)}`);
+                `${table}?select=${select}&status=eq.success&order=${column}.desc&limit=${Math.min(500, n * 20)}`);
         }
         const sums = new Map();
         for (const row of rows || []) {
