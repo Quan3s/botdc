@@ -15,6 +15,7 @@ const pluginEngine = require('./plugin-engine');
 const notifications = require('./notifications');
 const gmailTasks = require('./gmail-tasks');
 const twofa = require('./twofa');
+const invites = require('./invites');
 const { generateUniqueLinkToken, randomId, hashPassword, sha256, LINK_TOKEN_TTL_MS } = require('./utils');
 
 // Marketplace có thể được thêm bởi module khác: require an toàn, gọi phòng thủ.
@@ -188,7 +189,7 @@ async function todayFreeLinkCount(userId, today) {
 // ==========================================
 // PHẦN 1: WEB SERVER (NHẬN XU)
 // ==========================================
-const REDEEM_ASSET_VERSION = '20261129k';
+const REDEEM_ASSET_VERSION = '20261130l';
 const BROWSER_COOKIE = 'asynctas_browser';
 
 function escapeHtml(value) {
@@ -226,10 +227,15 @@ async function setRedeemMeta(sid, meta) {
     catch (e) { console.error('[redeem] không lưu được meta:', e.message); }
 }
 
-function redeemProviderInfo(session) {
+async function redeemProviderInfo(session) {
     const config = linkProviders.get(session && session.provider);
+    const base = config ? config.reward : linkProviders.rewardFor(session && session.provider);
+    // Bonus +5% chỉ áp dụng khi đã mời >15 người hợp lệ (đã quá 24h).
+    const bonus = await invites.linkRewardFor(session && session.user_id, base);
     return {
-        reward: config ? config.reward : linkProviders.rewardFor(session && session.provider),
+        reward: bonus.reward,
+        baseReward: bonus.base,
+        bonus: bonus.bonus,
         providerName: config ? config.name : String((session && session.provider) || 'Vượt link'),
     };
 }
@@ -277,7 +283,7 @@ app.get('/redeem', async (req, res) => {
             await setRedeemMeta(sid, meta);
         }
 
-        const { reward, providerName } = redeemProviderInfo(sessionData);
+        const { reward, providerName } = await redeemProviderInfo(sessionData);
         res.send(`<!DOCTYPE html>
 <html lang="vi" data-theme="${theme}"><head><meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -361,8 +367,8 @@ app.post('/redeem/verify', express.json(), async (req, res) => {
     if (!meta.browserId || !browserId || meta.browserId !== browserId) {
         return res.status(403).json({ ok: false, error: 'Trình duyệt này không khớp với trình duyệt đã tạo link. Hãy mở lại link bằng đúng trình duyệt đã bấm "Vượt link".' });
     }
-    const { reward, providerName } = redeemProviderInfo(sessionData);
-    return res.json({ ok: true, reward, providerName });
+    const { reward, providerName, bonus } = await redeemProviderInfo(sessionData);
+    return res.json({ ok: true, reward, bonus, providerName });
 });
 
 // Bước 2: verify lại rồi mới tiêu session và cộng xu.
@@ -378,7 +384,7 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
         if (!sessionData) return res.status(403).json({ ok: false, error: 'Link này đã được sử dụng hoặc đã hết hạn.' });
 
         const { user_id, provider } = sessionData;
-        const { reward, providerName } = redeemProviderInfo(sessionData);
+        const { reward, providerName, bonus } = await redeemProviderInfo(sessionData);
         const newBalance = await db.updateCoins(user_id, reward);
         let weeklyCount = 0;
         let period = null;
@@ -393,10 +399,10 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
 
         hook('bot:link:redeemed', {
             sid, userKey: user_id, provider, providerName,
-            reward, newBalance, weeklyCount, period,
+            reward, bonus, newBalance, weeklyCount, period,
         });
-        console.log(`[WEB] User ${user_id} vượt link ${provider}. +${reward} xu. Số dư: ${newBalance} | tuần này: ${weeklyCount}`);
-        return res.json({ ok: true, reward, newBalance, weeklyCount, providerName, webUrl: meta.webUrl || redeemWebBase(req) });
+        console.log(`[WEB] User ${user_id} vượt link ${provider}. +${reward} xu (bonus ${bonus}). Số dư: ${newBalance} | tuần này: ${weeklyCount}`);
+        return res.json({ ok: true, reward, bonus, newBalance, weeklyCount, providerName, webUrl: meta.webUrl || redeemWebBase(req) });
     } catch (error) {
         console.error('[redeem] lỗi nhận xu:', error);
         return res.status(500).json({ ok: false, error: 'Lỗi Server khi nhận xu.' });
@@ -744,6 +750,7 @@ client.once('ready', async () => {
                     { name: 'Xu', value: 'coins' },
                     { name: 'Nạp ngân hàng', value: 'topup_bank' },
                     { name: 'Nạp thẻ', value: 'topup_card' },
+                    { name: 'Giới thiệu bạn bè', value: 'invite' },
                     { name: 'Vượt link 7 ngày', value: 'week' },
                     { name: 'Vượt link tổng', value: 'all' }
                 )),
@@ -1779,16 +1786,17 @@ client.on('interactionCreate', async interaction => {
             }
 
             await db.increaseDailyLimit(userId, provider.id, today);
+            const linkReward = await invites.linkRewardFor(userId, provider.reward);
             hook('bot:link:start', {
                 userId, provider: provider.id, providerName: provider.name,
-                reward: provider.reward, dailyMax: provider.dailyMax,
+                reward: linkReward.reward, dailyMax: provider.dailyMax,
                 sid: sessionId, targetUrl, finalUrl,
             });
 
             const embed = new EmbedBuilder()
                 .setColor(provider.color)
                 .setTitle(`🔗 LINK NHẬN XU (${provider.name})`)
-                .setDescription(`Bấm vào link để vượt nhiệm vụ và nhận **${provider.reward} xu**.\nBạn còn **${provider.dailyMax - currentCount - 1}** lượt cho hôm nay.`)
+                .setDescription(`Bấm vào link để vượt nhiệm vụ và nhận **${linkReward.reward} xu** (bonus ${linkReward.bonus}).\nBạn còn **${provider.dailyMax - currentCount - 1}** lượt cho hôm nay.`)
                 .addFields({ name: 'Link nhiệm vụ', value: finalUrl });
             await interaction.editReply({ embeds: [embed] });
         } catch (e) {
@@ -2021,7 +2029,10 @@ client.on('interactionCreate', async interaction => {
             let rows = [];
             let title = '🏆 Bảng xếp hạng';
             const isTopup = type === 'topup_bank' || type === 'topup_card';
-            if (type === 'week' || type === 'all') {
+            if (type === 'invite') {
+                rows = await invites.leaderboard(10);
+                title = '🤝 Giới thiệu bạn bè';
+            } else if (type === 'week' || type === 'all') {
                 const period = type === 'week' ? await weekly.getLinkPeriod() : null;
                 rows = type === 'week'
                     ? await db.getLinkLeaderboard(period, 10)
@@ -2039,14 +2050,14 @@ client.on('interactionCreate', async interaction => {
             for (let i = 0; i < rows.length; i++) {
                 const row = rows[i];
                 const key = String(row.user_key || row.user_id || row.user || '');
-                const valueKey = type === 'coins' ? 'balance' : isTopup ? 'value' : 'count';
+                const valueKey = type === 'coins' ? 'balance' : (isTopup || type === 'invite') ? 'value' : 'count';
                 let name = key.startsWith('web_') ? key : `<@${key}>`;
                 if (key.startsWith('web_')) {
                     const u = await db.getWebUserById(key.slice(4));
                     if (u && u.username) name = u.username;
                 }
                 const value = Number(row[valueKey]) || Number(row.balance) || Number(row.count) || Number(row.value) || 0;
-                const unit = isTopup ? 'đ' : type === 'coins' ? ' xu' : ' link';
+                const unit = isTopup ? 'đ' : type === 'coins' ? ' xu' : type === 'invite' ? ' invite' : ' link';
                 lines.push(`${i + 1}. **${name}** — ${value.toLocaleString('en-US')}${unit}`);
             }
             return interaction.editReply({

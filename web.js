@@ -22,6 +22,8 @@ const marketplace = require('./marketplace');
 const gmailTasks = require('./gmail-tasks');
 const notifications = require('./notifications');
 const twofa = require('./twofa');
+const invites = require('./invites');
+const acapcha = require('./acapcha');
 const { getTodayString, generateUniqueLinkToken, sha256, randomId, hashPassword, verifyPassword } = require('./utils');
 
 const router = express.Router();
@@ -112,6 +114,31 @@ function balanceKey(user) {
     return user.discord_id ? String(user.discord_id) : `web_${user.id}`;
 }
 
+/** Browser fingerprint do client gửi lên; chỉ lưu hash phía invite module. */
+function clientFingerprint(req) {
+    return String(req.body && req.body.fingerprint || req.get('x-browser-fingerprint') || '').trim();
+}
+
+/** Acapcha: challenge dùng 1 lần, gắn IP + mục đích (register/login). */
+async function enforceAcapcha(req, res, purpose) {
+    const result = await acapcha.verifyChallenge({
+        token: (req.body && req.body.captchaToken) || '',
+        purpose,
+        ip: req.ip || 'unknown',
+        signals: (req.body && req.body.captchaSignals) || {},
+        trace: (req.body && req.body.captchaTrace) || [],
+    });
+    if (result.ok) return true;
+    res.status(400).json({ error: `Acapcha: ${result.reason || 'không hợp lệ'}`, acapchaRequired: true });
+    return false;
+}
+
+/** Hoa hồng invite không được làm webhook nạp tiền thất bại nếu Gist lỗi. */
+async function safeCommission(payload) {
+    try { return await invites.creditCommission(payload); }
+    catch (e) { console.error('[invite] hoa hồng thất bại:', e.message); return { commission: 0, inviterKey: '' }; }
+}
+
 /** 1 device/browser chỉ gắn với 1 tài khoản. Admin được phép chiếm lại device đang test. */
 async function bindDevice(req, res, userId, allowRebind = false) {
     const deviceId = String(req.body.deviceId || req.get('x-device-id') || '').trim();
@@ -183,6 +210,9 @@ async function publicUser(user) {
         youtubeUrl = (await db.getKv('youtube_url')) || DEFAULT_YOUTUBE_URL;
         discordUrl = (await db.getKv('discord_url')) || DEFAULT_DISCORD_URL;
     } catch (e) { /* bỏ qua */ }
+    let inviteInfo = null;
+    try { inviteInfo = await invites.infoFor(user); }
+    catch (e) { console.error('[invite] infoFor thất bại:', e.message); }
     return {
         id: user.id,
         username: user.username,
@@ -201,6 +231,7 @@ async function publicUser(user) {
         background,
         youtubeUrl,
         discordUrl,
+        invite: inviteInfo,
         ...extra,
     };
 }
@@ -414,6 +445,7 @@ router.post('/api/auth/register', ah(async (req, res) => {
     if (!rateLimit(`reg:${ip}`, 10, 60 * 60 * 1000, isWhitelistedAdminIp(req))) {
         return res.status(429).json({ error: 'Quá nhiều lần thử, vui lòng đợi.' });
     }
+    if (!(await enforceAcapcha(req, res, 'register'))) return;
 
     const username = String(req.body.username || '').trim();
     const password = String(req.body.password || '');
@@ -428,6 +460,13 @@ router.post('/api/auth/register', ah(async (req, res) => {
     const existing = await db.getWebUserByUsername(username);
     if (existing) return res.status(409).json({ error: 'Tên đăng nhập đã tồn tại.' });
 
+    const inviteCode = String(req.body.inviteCode || req.query.invite || '').trim();
+    let inviteRow = null;
+    if (inviteCode) {
+        inviteRow = await invites.resolveCode(inviteCode);
+        if (!inviteRow) return res.status(400).json({ error: 'Mã invite không tồn tại.' });
+    }
+
     const deviceId = String(req.body.deviceId || req.get('x-device-id') || '').trim();
     if (deviceId && typeof db.getDeviceAccount === 'function') {
         const bound = await db.getDeviceAccount(deviceId);
@@ -441,9 +480,14 @@ router.post('/api/auth/register', ah(async (req, res) => {
         password_hash: hashPassword(password),
         link_token: linkToken,
     });
+    if (inviteRow) {
+        try {
+            await invites.bindInvite({ invitee: user, code: inviteRow.code, ip, fingerprint: clientFingerprint(req), deviceId });
+        } catch (e) { console.error('[invite] bind lúc đăng ký thất bại:', e.message); }
+    }
     if (!(await bindDevice(req, res, user.id))) return;
     await createSession(req, res, user.id);
-    hook('web:user:registered', { id: user.id, username: user.username, ip: req.ip });
+    hook('web:user:registered', { id: user.id, username: user.username, ip: req.ip, inviteCode: inviteRow ? inviteRow.code : '' });
     res.json({ user: await publicUser(user) });
 }));
 
@@ -457,6 +501,7 @@ router.post('/api/auth/login', ah(async (req, res) => {
     if (!rateLimit(`login:${ip}`, 20, 15 * 60 * 1000, adminBypass)) {
         return res.status(429).json({ error: 'Quá nhiều lần thử, vui lòng đợi.' });
     }
+    if (!(await enforceAcapcha(req, res, 'login'))) return;
     if (!user || !verifyPassword(password, user.password_hash)) {
         return res.status(401).json({ error: 'Sai tên đăng nhập hoặc mật khẩu.' });
     }
@@ -510,6 +555,7 @@ router.post('/api/auth/discord-token', ah(async (req, res) => {
     if (!rateLimit(`tok:${ip}`, 20, 15 * 60 * 1000, adminBypass)) {
         return res.status(429).json({ error: 'Quá nhiều lần thử, vui lòng đợi.' });
     }
+    if (!(await enforceAcapcha(req, res, 'login'))) return;
 
     const token = String(req.body.token || '').trim();
     if (!/^[A-Za-z0-9]{64}$/.test(token)) {
@@ -548,6 +594,21 @@ router.get('/api/version', ah(async (req, res) => {
     res.json({ version: await db.getCoinVersion(balanceKey(req.webUser)) });
 }));
 
+/** Acapcha: tạo challenge cho form đăng nhập/đăng ký (không cần session). */
+router.post('/api/acapcha/challenge', ah(async (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!rateLimit(`acapcha:${ip}`, 40, 5 * 60 * 1000, isWhitelistedAdminIp(req))) {
+        return res.status(429).json({ error: 'Quá nhiều lần tạo Acapcha, vui lòng đợi.' });
+    }
+    const purpose = String(req.body.purpose || 'login') === 'register' ? 'register' : 'login';
+    const challenge = await acapcha.createChallenge({
+        purpose,
+        ip,
+        deviceId: String(req.body.deviceId || req.get('x-device-id') || '').trim(),
+    });
+    res.json({ ok: true, ...challenge, board: { width: 300, height: 120 } });
+}));
+
 router.get('/api/me', ah(async (req, res) => {
     if (!req.webUser) return res.json({ user: null });
     const user = await publicUser(req.webUser);
@@ -557,6 +618,32 @@ router.get('/api/me', ah(async (req, res) => {
     // contacts.unread (số tin chưa reply) được tính trong GET /api/messages/contacts.
     // deviceCosts giúp FE hiển thị đúng giá mua nhanh sau khi admin đổi trong Kinh tế.
     res.json({ user, language, acoin, exchangeRate, sellerStatus, isSeller, unreadMessages, deviceCosts: economy.snapshot().deviceCosts });
+}));
+
+// ==================== INVITE / REFERRAL ====================
+router.get('/api/invite/me', requireAuth, ah(async (req, res) => {
+    res.json(await invites.infoFor(req.webUser));
+}));
+
+router.post('/api/invite/redeem', requireAuth, ah(async (req, res) => {
+    try {
+        const binding = await invites.bindInvite({
+            invitee: req.webUser,
+            code: String(req.body.inviteCode || '').trim(),
+            ip: req.ip || 'unknown',
+            fingerprint: clientFingerprint(req),
+            deviceId: String(req.body.deviceId || req.get('x-device-id') || '').trim(),
+        });
+        hook('web:invite:bound', { userId: req.webUser.id, code: binding.code, inviterId: binding.inviterId, counted: binding.counted });
+        res.json({ ok: true, binding });
+    } catch (e) {
+        res.status(Number(e.status) || 400).json({ error: e.message });
+    }
+}));
+
+router.get('/api/leaderboard/invite', requireAuth, ah(async (req, res) => {
+    const top = await invites.leaderboard(10);
+    res.json({ leaderboard: await decorate(top, 'value') });
 }));
 
 // ==================== HỒ SƠ ====================
@@ -1193,19 +1280,23 @@ router.get('/api/tasks', requireAuth, ah(async (req, res) => {
     const daily = Object.fromEntries(providerIds.map((id, i) => [id, Number(counts[i]) || 0]));
     const linkCountToday = Object.values(daily).reduce((sum, count) => sum + count, 0);
     await linkProviders.loadAdminKeys();
+    const linkRewardInfo = await invites.linkRewardFor(key, linkProviders.rewardFor('link4m'));
+    const bonusRate = linkRewardInfo.rate || 0;
     const providers = Object.values(linkProviders.PROVIDERS).map(p => {
         const used = daily[p.id] || 0;
         return {
             ...p,
             used,
+            reward: Number(p.reward) + Math.floor(Number(p.reward) * bonusRate),
             remaining: Math.max(0, p.dailyMax - used),
             ready: linkProviders.ready(p.id, req),
         };
     });
     const gmail = await gmailTasks.summary(req.webUser.id);
     res.json({
-        reward: linkProviders.rewardFor('link4m'), // giữ field cũ cho client cũ
+        reward: linkRewardInfo.reward, // giữ field cũ cho client cũ, đã gồm bonus invite
         dailyMax: linkProviders.dailyMaxFor('link4m'),
+        inviteBonus: linkRewardInfo,
         providers,
         daily,
         weeklyCount,
@@ -1267,16 +1358,17 @@ router.post('/api/tasks/link', requireAuth, ah(async (req, res) => {
     }
 
     await db.increaseDailyLimit(key, provider.id, today);
+    const linkReward = await invites.linkRewardFor(key, provider.reward);
     hook('web:link:start', {
         userKey: key, provider: provider.id, providerName: provider.name,
-        reward: provider.reward, dailyMax: provider.dailyMax,
+        reward: linkReward.reward, dailyMax: provider.dailyMax,
         sid, targetUrl, finalUrl,
     });
     res.json({
         ok: true,
         url: finalUrl,
         provider: provider.id,
-        reward: provider.reward,
+        reward: linkReward.reward,
         remaining: provider.dailyMax - count - 1,
     });
 }));
@@ -1962,11 +2054,12 @@ async function applyCard2kWebhook(data) {
         patch.coins = coins;
         await db.updateCardOrder(order.id, patch);
         const newBalance = await db.updateCoins(order.user_key, coins);
+        const commission = await safeCommission({ sourceId: `card:${order.id}`, inviteeKey: order.user_key, coins });
         hook('web:topup:credited', {
             orderId: order.id, requestId: order.request_id, userId: order.user_id,
-            amount: patch.declared_value, coins, newBalance,
+            amount: patch.declared_value, coins, newBalance, ...commission,
         });
-        return { status: 'success', coins, newBalance };
+        return { status: 'success', coins, newBalance, ...commission };
     }
 
     patch.status = ['wrong_value', 'invalid', 'failed', 'pending'].includes(status) ? status : 'pending';
@@ -2044,10 +2137,11 @@ async function applyCard2kDeposit(data = {}, eventId = '', event = '') {
         patch.coins = coins;
         await db.updateCardDeposit(deposit.id, patch);
         const newBalance = await db.updateCoins(deposit.user_key, coins);
+        const commission = await safeCommission({ sourceId: `bank:${deposit.id}`, inviteeKey: deposit.user_key, coins });
         hook('web:topup:bank:credited', {
-            depositId: deposit.id, code, userId: deposit.user_id, paid, coins, newBalance,
+            depositId: deposit.id, code, userId: deposit.user_id, paid, coins, newBalance, ...commission,
         });
-        return { status: 'success', coins, newBalance };
+        return { status: 'success', coins, newBalance, ...commission };
     }
 
     patch.status = ['pending', 'expired', 'completed', 'needs_review'].includes(patch.status) ? patch.status : 'pending';
@@ -2337,8 +2431,9 @@ router.post('/api/admin/topup/orders/:id/credit', requireAdmin, ah(async (req, r
     if (target.status === 'success') return res.status(400).json({ error: 'Đơn này đã cộng xu rồi.' });
     const newBalance = await db.updateCoins(target.user_key, coins);
     await db.updateCardOrder(target.id, { status: 'success', coins, message: 'Admin duyệt cộng xu.', credited_by: 'admin' });
-    hook('web:admin:topup:credit', { orderId: target.id, coins, newBalance });
-    res.json({ ok: true, coins, newBalance });
+    const commission = await safeCommission({ sourceId: `admin-card:${target.id}`, inviteeKey: target.user_key, coins });
+    hook('web:admin:topup:credit', { orderId: target.id, coins, newBalance, ...commission });
+    res.json({ ok: true, coins, newBalance, ...commission });
 }));
 
 // ==================== MARKETPLACE / SELLER / CHAT / ACOIN ====================

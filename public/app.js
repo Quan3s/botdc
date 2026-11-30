@@ -137,6 +137,181 @@ function getDeviceId() {
   return deviceIdCache;
 }
 
+/** Dấu vết trình duyệt ổn định để chống dùng cùng IP + browser cho nhiều tài khoản invite. */
+function getBrowserFingerprint() {
+  try {
+    const cached = localStorage.getItem('asynctas_browser_fp');
+    if (cached) return cached;
+    const raw = [
+      navigator.userAgent || '', navigator.language || '', (navigator.languages || []).join(','),
+      `${screen.width}x${screen.height}`, String(screen.colorDepth || ''),
+      String(new Date().getTimezoneOffset()), getDeviceId(),
+    ].join('|');
+    let hash = 2166136261;
+    for (let i = 0; i < raw.length; i++) {
+      hash ^= raw.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    const fp = `fp-${(hash >>> 0).toString(36)}`;
+    localStorage.setItem('asynctas_browser_fp', fp);
+    return fp;
+  } catch (e) { return `fp-${getDeviceId()}`; }
+}
+
+// ==================== ACAPCHA ====================
+const acapchaState = { purpose: 'login', challenge: null, trace: [], drawing: false, done: false };
+
+function acapchaSignals() {
+  const ua = navigator.userAgent || '';
+  return {
+    webdriver: navigator.webdriver === true,
+    headless: /HeadlessChrome|PhantomJS|Playwright|Puppeteer|SlimerJS/i.test(ua),
+    userAgent: ua,
+    plugins: navigator.plugins ? navigator.plugins.length : 0,
+    languages: navigator.languages || (navigator.language ? [navigator.language] : []),
+    chrome: !!window.chrome,
+    firefox: /Firefox\//i.test(ua),
+  };
+}
+
+function setAcapchaStatus(message, error = false) {
+  const el = $('#acapcha-status');
+  if (!el) return;
+  setText(el, message);
+  el.classList.toggle('error', error);
+}
+
+function renderAcapchaTargets() {
+  const box = $('#acapcha-targets');
+  if (!box) return;
+  box.innerHTML = '';
+  (acapchaState.challenge && acapchaState.challenge.targets || []).forEach((point, i) => {
+    const dot = document.createElement('div');
+    dot.className = 'acapcha-target';
+    dot.style.left = `${(Number(point.x) / 300) * 100}%`;
+    dot.style.top = `${(Number(point.y) / 120) * 100}%`;
+    setText(dot, String(i + 1));
+    box.appendChild(dot);
+  });
+  const line = $('#acapcha-line');
+  if (line) line.setAttribute('points', '');
+}
+
+async function prepareAcapcha(purpose) {
+  const box = $('#acapcha-box');
+  if (!box || box.classList.contains('hidden')) return;
+  acapchaState.purpose = purpose === 'register' ? 'register' : 'login';
+  acapchaState.challenge = null;
+  acapchaState.trace = [];
+  acapchaState.drawing = false;
+  acapchaState.done = false;
+  setAcapchaStatus(t('acapcha.hint'));
+  renderAcapchaTargets();
+  try {
+    const data = await api('/api/acapcha/challenge', {
+      method: 'POST',
+      body: JSON.stringify({ purpose: acapchaState.purpose, deviceId: getDeviceId() }),
+    });
+    acapchaState.challenge = data;
+    renderAcapchaTargets();
+  } catch (e) { setAcapchaStatus(e.message || t('acapcha.error'), true); }
+}
+
+function acapchaPoint(event) {
+  const board = $('#acapcha-board');
+  if (!board) return null;
+  const rect = board.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  const touch = event.touches && event.touches[0];
+  const clientX = event.clientX != null ? event.clientX : touch && touch.clientX;
+  const clientY = event.clientY != null ? event.clientY : touch && touch.clientY;
+  if (clientX == null || clientY == null) return null;
+  return {
+    x: Math.max(0, Math.min(300, ((clientX - rect.left) / rect.width) * 300)),
+    y: Math.max(0, Math.min(120, ((clientY - rect.top) / rect.height) * 120)),
+    t: performance.now(),
+  };
+}
+
+function appendAcapchaPoint(point) {
+  if (!point) return;
+  const last = acapchaState.trace[acapchaState.trace.length - 1];
+  if (last && Math.hypot(point.x - last.x, point.y - last.y) < 3) return;
+  acapchaState.trace.push({
+    x: Math.round(point.x * 10) / 10,
+    y: Math.round(point.y * 10) / 10,
+    t: Math.round(point.t),
+  });
+  const line = $('#acapcha-line');
+  if (line) line.setAttribute('points', acapchaState.trace.map(p => `${p.x},${p.y}`).join(' '));
+}
+
+function acapchaComplete() {
+  const targets = (acapchaState.challenge && acapchaState.challenge.targets) || [];
+  if (!targets.length) return false;
+  let previous = -1;
+  for (const target of targets) {
+    const index = acapchaState.trace.findIndex(p => Math.hypot(p.x - target.x, p.y - target.y) <= 26);
+    if (index < 0 || index <= previous) return false;
+    previous = index;
+  }
+  if (acapchaState.trace.length < 10) return false;
+  let total = 0;
+  for (let i = 1; i < acapchaState.trace.length; i++) {
+    total += Math.hypot(acapchaState.trace[i].x - acapchaState.trace[i - 1].x, acapchaState.trace[i].y - acapchaState.trace[i - 1].y);
+  }
+  return total >= 350;
+}
+
+async function acapchaPayload() {
+  if (!acapchaState.done || !acapchaState.challenge) {
+    toast(t('acapcha.required'), 'error');
+    await prepareAcapcha(acapchaState.purpose);
+    return null;
+  }
+  return {
+    captchaToken: acapchaState.challenge.token,
+    captchaSignals: acapchaSignals(),
+    captchaTrace: acapchaState.trace,
+  };
+}
+
+function bindAcapchaBoard() {
+  const board = $('#acapcha-board');
+  if (!board) return;
+  board.addEventListener('pointerdown', e => {
+    if (!acapchaState.challenge || acapchaState.done) return;
+    acapchaState.drawing = true;
+    acapchaState.trace = [];
+    if (board.setPointerCapture) { try { board.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ } }
+    appendAcapchaPoint(acapchaPoint(e));
+    if (e.cancelable) e.preventDefault();
+  });
+  board.addEventListener('pointermove', e => {
+    if (!acapchaState.drawing) return;
+    appendAcapchaPoint(acapchaPoint(e));
+    if (e.cancelable) e.preventDefault();
+  });
+  const finish = e => {
+    if (!acapchaState.drawing) return;
+    acapchaState.drawing = false;
+    if (acapchaComplete()) {
+      acapchaState.done = true;
+      setAcapchaStatus(t('acapcha.done'));
+    } else {
+      acapchaState.trace = [];
+      renderAcapchaTargets();
+      setAcapchaStatus(t('acapcha.retry'), true);
+    }
+    if (e && e.cancelable) e.preventDefault();
+  };
+  board.addEventListener('pointerup', finish);
+  board.addEventListener('pointercancel', finish);
+  board.addEventListener('touchmove', e => { if (acapchaState.drawing && e.cancelable) e.preventDefault(); }, { passive: false });
+  $('#acapcha-refresh')?.addEventListener('click', () => prepareAcapcha(acapchaState.purpose));
+}
+bindAcapchaBoard();
+
 async function api(path, options = {}) {
   const res = await fetch(path, {
     credentials: 'same-origin',
@@ -279,6 +454,8 @@ function showAuth() {
   $('#app').classList.add('hidden');
   closeChatPanel();
   closeSidebar();
+  const active = $('.auth-tab.active');
+  prepareAcapcha(active && active.dataset.tab !== 'token' ? active.dataset.tab : 'login');
 }
 
 function showApp() {
@@ -294,6 +471,8 @@ $$('.auth-tab').forEach(tab => tab.addEventListener('click', () => {
   $('#login-form').classList.toggle('hidden', name !== 'login');
   $('#register-form').classList.toggle('hidden', name !== 'register');
   $('#token-form').classList.toggle('hidden', name !== 'token');
+  $('#acapcha-box')?.classList.remove('hidden');
+  prepareAcapcha(name);
 }));
 
 function showAuthTwofaField(which, show) {
@@ -307,10 +486,12 @@ $('#login-form').addEventListener('submit', async e => {
   e.preventDefault();
   const password = $('#login-password').value;
   const code = $('#login-code').value.trim();
+  const captcha = await acapchaPayload();
+  if (!captcha) return;
   try {
     const data = await api('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ username: $('#login-username').value, password, code }),
+      body: JSON.stringify({ username: $('#login-username').value, password, code, ...captcha }),
     });
     showAuthTwofaField('login', false);
     await enterApp(data.user);
@@ -319,7 +500,10 @@ $('#login-form').addEventListener('submit', async e => {
       showAuthTwofaField('login', true);
       toast(err.message || t('auth.twofaRequired'), 'error');
     } else if (err.data && err.data.requiresUsernameChange) promptUsernameChange(err.data, { password, code });
-    else toast(err.message, 'error');
+    else {
+      toast(err.message, 'error');
+      if (err.data && err.data.acapchaRequired) await prepareAcapcha('login');
+    }
   }
 });
 
@@ -327,8 +511,10 @@ $('#token-form').addEventListener('submit', async e => {
   e.preventDefault();
   const token = $('#token-login-token').value.trim();
   const code = $('#token-code').value.trim();
+  const captcha = await acapchaPayload();
+  if (!captcha) return;
   try {
-    const data = await api('/api/auth/discord-token', { method: 'POST', body: JSON.stringify({ token, code }) });
+    const data = await api('/api/auth/discord-token', { method: 'POST', body: JSON.stringify({ token, code, ...captcha }) });
     showAuthTwofaField('token', false);
     await enterApp(data.user);
   } catch (err) {
@@ -336,7 +522,10 @@ $('#token-form').addEventListener('submit', async e => {
       showAuthTwofaField('token', true);
       toast(err.message || t('auth.twofaRequired'), 'error');
     } else if (err.data && err.data.requiresUsernameChange) promptUsernameChange({ ...err.data, token }, { code });
-    else toast(err.message, 'error');
+    else {
+      toast(err.message, 'error');
+      if (err.data && err.data.acapchaRequired) await prepareAcapcha('login');
+    }
   }
 });
 
@@ -394,6 +583,8 @@ function promptUsernameChange(info, credentials) {
 
 $('#register-form').addEventListener('submit', async e => {
   e.preventDefault();
+  const captcha = await acapchaPayload();
+  if (!captcha) return;
   try {
     const data = await api('/api/auth/register', {
       method: 'POST',
@@ -401,12 +592,22 @@ $('#register-form').addEventListener('submit', async e => {
         username: $('#reg-username').value,
         password: $('#reg-password').value,
         deviceId: getDeviceId(),
+        fingerprint: getBrowserFingerprint(),
+        inviteCode: $('#reg-invite-code').value.trim(),
+        ...captcha,
       }),
     });
     toast(t('auth.registerSuccess'));
     await enterApp(data.user);
-  } catch (err) { toast(err.message, 'error'); }
+  } catch (err) {
+    toast(err.message, 'error');
+    if (err.data && err.data.acapchaRequired) await prepareAcapcha('register');
+  }
 });
+
+// Link mời dạng /?invite=MW-XXXXXXXX điền sẵn vào form đăng ký.
+const inviteParam = new URLSearchParams(location.search).get('invite');
+if (inviteParam && $('#reg-invite-code')) $('#reg-invite-code').value = inviteParam.toUpperCase();
 
 function logout() {
   stopChatPolling();
@@ -529,6 +730,7 @@ function applyUser() {
   setText('#profile-balance', t('profile.coinUnit', { amount: num(u.balance) }));
   setText('#profile-discord', u.linked ? t('profile.linked', { id: u.discordId }) : t('profile.notLinked'));
   setText('#profile-role', u.isAdmin ? `${t('profile.admin')} / ${t('nav.admin')}` : t('profile.member'));
+  renderInviteCard(u.invite || {});
   setText('#link-token', u.linkToken || t('profile.noToken'));
   const expiryText = u.linkTokenExpiresAt
     ? t(u.linkTokenExpired ? 'profile.tokenExpired' : 'profile.tokenExpiry', { at: new Date(u.linkTokenExpiresAt).toLocaleString() })
@@ -542,6 +744,28 @@ function applyUser() {
   syncTwofaChrome();
   loadTwofaInfo().catch(() => {});
   setUnreadCount(u.unreadMessages != null ? u.unreadMessages : state.chat.unread);
+}
+
+/** Hiện code/link invite và trạng thái đã dùng mã của user. */
+function renderInviteCard(info) {
+  setText('#invite-code', info.code || '—');
+  setText('#invite-link', info.link || '—');
+  setText('#invite-count', num(info.count));
+  $('#invite-bonus-pill')?.classList.toggle('hidden', !info.bonusActive);
+  const threshold = num(info.threshold || 16);
+  setText('#invite-bonus-note', info.bonusActive
+    ? t('profile.inviteBonusOn', { threshold })
+    : t('profile.inviteThreshold', { threshold, count: num(info.count) }));
+  const input = $('#invite-redeem-input');
+  const btn = $('#invite-redeem-btn');
+  if (input) {
+    input.disabled = !!info.bound;
+    input.value = info.bound ? (info.boundCode || '') : '';
+  }
+  if (btn) btn.disabled = !!info.bound;
+  setText('#invite-redeem-note', info.bound
+    ? t(info.counted === false ? 'profile.inviteNotCounted' : 'profile.inviteBound', { code: info.boundCode || '' })
+    : '');
 }
 
 /** Đồng bộ nhãn nút/trạng thái 2FA theo cờ server trả về. */
@@ -2801,6 +3025,13 @@ async function loadLeaderboard() {
       renderLb($('#lb-topup-card'), cardData.leaderboard, t('lb.topupUnit'));
       return;
     }
+    if (state.lbTab === 'invite') {
+      const data = await api('/api/leaderboard/invite');
+      setText(note, t('lb.inviteNote'));
+      note.classList.remove('hidden');
+      renderLb(root, data.leaderboard, t('lb.inviteUnit'));
+      return;
+    }
     if (state.lbTab === 'gmail') {
       const data = await api('/api/leaderboard/gmail');
       setText(note, t('lb.gmailNote', { reward: num(data.reward || 1800) }));
@@ -2876,6 +3107,26 @@ async function loadTransfers() {
 
 // ==================== PROFILE ====================
 $('#copy-token-btn').addEventListener('click', e => copyText(state.user?.linkToken || '', e.currentTarget));
+$('#copy-invite-link-btn').addEventListener('click', e => copyText(state.user?.invite?.link || '', e.currentTarget));
+$('#invite-redeem-btn').addEventListener('click', async e => {
+  const btn = e.currentTarget;
+  const code = ($('#invite-redeem-input').value || '').trim().toUpperCase();
+  if (!code) { toast(t('profile.inviteRequired'), 'error'); return; }
+  btn.disabled = true;
+  try {
+    await api('/api/invite/redeem', {
+      method: 'POST',
+      body: JSON.stringify({ inviteCode: code, fingerprint: getBrowserFingerprint(), deviceId: getDeviceId() }),
+    });
+    toast(t('profile.inviteRedeemed'));
+    const data = await api('/api/invite/me');
+    if (state.user) state.user.invite = data;
+    renderInviteCard(data);
+  } catch (err) {
+    toast(err.message, 'error');
+    btn.disabled = !(state.user && state.user.invite && state.user.invite.bound);
+  }
+});
 $('#twofa-copy-btn').addEventListener('click', e => copyText($('#twofa-secret').textContent.trim(), e.currentTarget));
 $('#regen-token-btn').addEventListener('click', () => {
   openModal({
