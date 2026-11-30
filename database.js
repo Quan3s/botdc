@@ -44,6 +44,7 @@ const EMPTY_DB = {
     gmail_tasks: [],
     card2k_orders: [],
     card2k_deposits: [],
+    link_history: [],
 };
 
 let local = null;
@@ -1120,6 +1121,43 @@ module.exports = {
             ...patch, updated_at: new Date().toISOString(),
         });
         return rows && rows[0];
+    },
+
+    // ==================== LỊCH SỬ LINK (tồn tại đến 00:00 giờ VN) ====================
+    /** Ghi ngay khi bấm "Vượt link", kể cả khi chưa nhận xu. */
+    async createLinkHistory(row) {
+        return await insertRow('link_history', {
+            status: 'pending',
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+            ...row,
+        });
+    },
+
+    async listLinkHistory(filter = {}, limit = 200) {
+        return await listRows('link_history', filter, 'created_at.desc', limit);
+    },
+
+    async getLinkHistoryBySid(sid) {
+        return await getRow('link_history', { sid: String(sid) });
+    },
+
+    async updateLinkHistoryBySid(sid, patch) {
+        if (!sid) return null;
+        const rows = await patchRowsGeneric('link_history', { sid: String(sid) }, {
+            ...patch, updated_at: new Date().toISOString(),
+        });
+        return rows && rows[0];
+    },
+
+    /** Dọn các link đã quá 00:00; chạy định kỳ và mỗi lần đọc lịch sử. */
+    async deleteExpiredLinkHistory(nowMs = Date.now()) {
+        const rows = await listRows('link_history', {}, null, 5000);
+        const expired = rows.filter(row => !row.expires_at || Date.parse(row.expires_at) <= nowMs);
+        for (const row of expired) {
+            await removeRowsGeneric('link_history', { id: row.id });
+        }
+        return expired.length;
     },
 
     /** BXH nạp: cộng dồn các đơn thành công theo user, tách riêng bank và card. */

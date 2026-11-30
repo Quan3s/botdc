@@ -181,20 +181,75 @@ function setAcapchaStatus(message, error = false) {
   el.classList.toggle('error', error);
 }
 
-function renderAcapchaTargets() {
-  const box = $('#acapcha-targets');
-  if (!box) return;
-  box.innerHTML = '';
-  (acapchaState.challenge && acapchaState.challenge.targets || []).forEach((point, i) => {
-    const dot = document.createElement('div');
-    dot.className = 'acapcha-target';
-    dot.style.left = `${(Number(point.x) / 300) * 100}%`;
-    dot.style.top = `${(Number(point.y) / 120) * 100}%`;
-    setText(dot, String(i + 1));
-    box.appendChild(dot);
+/** Vẽ lại toàn bộ bảng bằng canvas, tự co theo kích thước thật của phần tử. */
+function drawAcapcha() {
+  const board = $('#acapcha-board');
+  const canvas = $('#acapcha-canvas');
+  if (!board || !canvas) return;
+  const w = board.clientWidth;
+  const h = board.clientHeight;
+  // Khung còn ẩn (hoặc môi trường không đo được kích thước) thì chờ ResizeObserver.
+  if (!w || !h) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const pw = Math.max(1, Math.round(w * dpr));
+  const ph = Math.max(1, Math.round(h * dpr));
+  if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
+  let ctx = null;
+  try { ctx = canvas.getContext('2d'); } catch (e) { return; }
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const accent = (getComputedStyle(document.documentElement).getPropertyValue('--accent') || '').trim() || '#39f58a';
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+  for (let i = 1; i < 6; i++) {
+    const x = (w * i) / 6;
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+  }
+  for (let i = 1; i < 3; i++) {
+    const y = (h * i) / 3;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+  }
+
+  const toPx = point => ({ x: (Number(point.x) / 300) * w, y: (Number(point.y) / 120) * h });
+  const radius = Math.max(9, Math.min(16, Math.min(w, h) * 0.12));
+  const targets = (acapchaState.challenge && acapchaState.challenge.targets) || [];
+  targets.forEach((target, i) => {
+    const p = toPx(target);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(57,245,138,0.16)';
+    ctx.fill();
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = accent;
+    ctx.font = `700 ${Math.max(10, Math.round(radius))}px Inter, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(i + 1), p.x, p.y + 0.5);
   });
-  const line = $('#acapcha-line');
-  if (line) line.setAttribute('points', '');
+
+  if (acapchaState.trace.length > 1) {
+    ctx.beginPath();
+    acapchaState.trace.forEach((point, i) => {
+      const p = toPx(point);
+      if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+    });
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = Math.max(2, Math.min(4, w / 130));
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.globalAlpha = 0.9;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+}
+
+/** Giữ tên cũ để các chỗ gọi hiện tại không thay đổi contract. */
+function renderAcapchaTargets() {
+  drawAcapcha();
 }
 
 async function prepareAcapcha(purpose) {
@@ -242,8 +297,7 @@ function appendAcapchaPoint(point) {
     y: Math.round(point.y * 10) / 10,
     t: Math.round(point.t),
   });
-  const line = $('#acapcha-line');
-  if (line) line.setAttribute('points', acapchaState.trace.map(p => `${p.x},${p.y}`).join(' '));
+  drawAcapcha();
 }
 
 function acapchaComplete() {
@@ -309,6 +363,12 @@ function bindAcapchaBoard() {
   board.addEventListener('pointercancel', finish);
   board.addEventListener('touchmove', e => { if (acapchaState.drawing && e.cancelable) e.preventDefault(); }, { passive: false });
   $('#acapcha-refresh')?.addEventListener('click', () => prepareAcapcha(acapchaState.purpose));
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(() => drawAcapcha()).observe(board);
+  } else {
+    window.addEventListener('resize', drawAcapcha);
+  }
+  drawAcapcha();
 }
 bindAcapchaBoard();
 
@@ -818,6 +878,19 @@ function setActiveSellerTab(name) {
   $$('#seller-nav .nav-item').forEach(n => n.classList.toggle('active', n.dataset.sellerTab === name));
 }
 
+const LEADERBOARD_VIEWS = ['leaderboard', 'topup-leaderboard', 'invite-leaderboard'];
+
+/** Mở/đóng ngăn kéo "Xếp hạng" trong sidebar. */
+function setLeaderboardGroupOpen(open) {
+  const toggle = $('#nav-leaderboard-toggle');
+  const sub = $('#nav-sub-leaderboard');
+  if (toggle) {
+    toggle.classList.toggle('open', !!open);
+    toggle.setAttribute('aria-expanded', String(!!open));
+  }
+  if (sub) sub.classList.toggle('hidden', !open);
+}
+
 function syncSidebar(view) {
   const seller = view === 'seller';
   const admin = view === 'admin' && isAdmin();
@@ -832,7 +905,11 @@ function syncSidebar(view) {
   setText('#sidebar-brand-label', t(seller ? 'seller.brandName' : admin ? 'admin.brandName' : 'nav.brand'));
   const sub = $('#sidebar-brand-sub');
   if (sub) { setText(sub, seller ? t('seller.brandSub') : admin ? t('admin.brandSub') : ''); sub.classList.toggle('hidden', !seller && !admin); }
-  $$('#nav .nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === view));
+  const inLeaderboard = LEADERBOARD_VIEWS.includes(view);
+  setLeaderboardGroupOpen(inLeaderboard);
+  $$('#nav .nav-item').forEach(n => n.classList.toggle('active',
+    n.dataset.view === view || (n.dataset.navGroup === 'leaderboard' && inLeaderboard)));
+  $$('#nav .nav-subitem').forEach(n => n.classList.toggle('active', n.dataset.view === view));
   if (seller) showSellerPanel('overview');
   if (admin) showAdminPanel('overview');
 }
@@ -927,7 +1004,9 @@ const VIEW_TITLE_KEYS = {
   dashboard: 'nav.dashboard', shop: 'nav.shop', 'user-shop': 'nav.userShop',
   buydevice: 'nav.buydevice', cloudstatus: 'nav.cloudstatus', tasks: 'nav.tasks',
   google: 'nav.google',
-  giftcode: 'nav.giftcode', topup: 'nav.topup', leaderboard: 'nav.leaderboard', transfer: 'nav.transfer',
+  giftcode: 'nav.giftcode', invite: 'nav.invite', topup: 'nav.topup',
+  leaderboard: 'nav.leaderboard', 'topup-leaderboard': 'nav.topupLeaderboard',
+  'invite-leaderboard': 'nav.inviteLeaderboard', transfer: 'nav.transfer',
   orders: 'nav.orders', seller: 'nav.seller', profile: 'nav.profile',
   admin: 'nav.admin', messages: 'chat.title',
 };
@@ -993,7 +1072,15 @@ function switchView(view) {
   loadView(view);
 }
 
-$$('#nav .nav-item').forEach(item => item.addEventListener('click', () => switchView(item.dataset.view)));
+$$('#nav .nav-item').forEach(item => item.addEventListener('click', () => {
+  if (item.dataset.navGroup === 'leaderboard') {
+    // Chỉ mở ngăn kéo, không gọi switchView(): switchView() đóng sidebar trên mobile.
+    setLeaderboardGroupOpen($('#nav-sub-leaderboard').classList.contains('hidden'));
+    return;
+  }
+  switchView(item.dataset.view);
+}));
+$$('#nav .nav-subitem').forEach(item => item.addEventListener('click', () => switchView(item.dataset.view)));
 $$('[data-goto]').forEach(btn => btn.addEventListener('click', () => switchView(btn.dataset.goto)));
 $$('[data-scroll-to]').forEach(btn => btn.addEventListener('click', () => {
   if (btn.dataset.sellerPanel) return; // nút seller chuyển panel ở handler bên dưới
@@ -1043,11 +1130,12 @@ function loadView(view) {
   else if (view === 'orders') loadOrders();
   else if (view === 'seller') loadSeller();
   else if (view === 'cloudstatus') loadCloudStatus();
-  else if (view === 'tasks') loadTasks();
+  else if (view === 'tasks') { loadTasks(); loadLinkHistory(); }
   else if (view === 'google') loadGoogle();
   else if (view === 'giftcode') $('#giftcode-input').focus();
+  else if (view === 'invite') loadInvite();
   else if (view === 'topup') loadTopup();
-  else if (view === 'leaderboard') loadLeaderboard();
+  else if (LEADERBOARD_VIEWS.includes(view)) loadLeaderboard(view);
   else if (view === 'transfer') loadTransfers();
   // Admin được nạp trong syncSidebar -> showAdminPanel (tránh fetch trùng).
   else if (view === 'messages') { /* panel được mở từ nút chat trên topbar */ }
@@ -2649,6 +2737,7 @@ async function getTaskLink(providerId, btn) {
       box.classList.remove('hidden');
     }
     loadTasks();
+    loadLinkHistory();
   } catch (err) {
     if (box) { box.className = 'result-box error'; setText(box, err.message); box.classList.remove('hidden'); }
     else toast(err.message, 'error');
@@ -2683,6 +2772,49 @@ async function loadTasks() {
       rewardList.innerHTML = (data.rewards || []).map((r, i) => `<li><span>${labels[i] || `#${i + 1}`}</span><b>+${num(r)} coin</b></li>`).join('');
     }
   } catch (err) { toast(err.message, 'error'); }
+}
+
+/** Lịch sử link trong ngày: vẫn hiện dù chưa vượt xong, tự mất lúc 00:00. */
+async function loadLinkHistory() {
+  const box = $('#link-history');
+  if (!box) return;
+  try {
+    const data = await api('/api/tasks/link-history');
+    const rows = data.history || [];
+    if (!rows.length) {
+      box.innerHTML = `<div class="empty">${esc(t('tasks.linkHistoryEmpty'))}</div>`;
+      return;
+    }
+    box.innerHTML = rows.map(row => {
+      const statusKey = row.status === 'claimed' ? 'tasks.linkHistoryClaimed' : 'tasks.linkHistoryPending';
+      const created = row.createdAt ? new Date(row.createdAt).toLocaleString() : '—';
+      const until = row.expiresAt ? new Date(row.expiresAt).toLocaleString() : '—';
+      return `<div class="mini-row link-history-row">
+        <span><b>${esc(row.providerName || row.provider || '—')}</b> · ${esc(t(statusKey))}
+          <small class="muted">${esc(created)} · ${esc(t('tasks.linkHistoryUntil', { at: until }))}</small></span>
+        <a href="${esc(row.url)}" target="_blank" rel="noopener">${esc(t('tasks.openLink'))}</a>
+      </div>`;
+    }).join('');
+  } catch (err) {
+    box.innerHTML = `<div class="empty">${esc(err.message)}</div>`;
+  }
+}
+
+$('#link-history-refresh')?.addEventListener('click', () => loadLinkHistory());
+
+/** Mục Invite riêng: làm mới code/link và hiển thị mini BXH invite. */
+async function loadInvite() {
+  try {
+    const info = await api('/api/invite/me');
+    if (state.user) state.user.invite = info;
+    renderInviteCard(info);
+  } catch (err) { toast(err.message, 'error'); }
+  const mini = $('#invite-mini-leaderboard');
+  if (!mini) return;
+  try {
+    const data = await api('/api/leaderboard/invite');
+    renderLb(mini, (data.leaderboard || []).slice(0, 5), t('lb.inviteUnit'));
+  } catch (err) { mini.innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
 }
 
 /** Mục "Tạo tài khoản Google" — tách riêng khỏi "Vượt link". */
@@ -2996,42 +3128,70 @@ setInterval(() => {
 }, 15000);
 
 $$('[data-lb]').forEach(tab => tab.addEventListener('click', () => {
+  const key = tab.dataset.lb;
+  // Nạp/invite giờ có mục riêng trên sidebar: tab cũ chỉ là lối tắt sang view riêng.
+  if (key === 'topup' || key === 'invite') {
+    switchView(key === 'topup' ? 'topup-leaderboard' : 'invite-leaderboard');
+    return;
+  }
   $$('[data-lb]').forEach(x => x.classList.remove('active'));
   tab.classList.add('active');
-  state.lbTab = tab.dataset.lb;
+  state.lbTab = key;
   loadLeaderboard();
 }));
 
-async function loadLeaderboard() {
+async function renderTopupLeaderboard(root) {
+  root.innerHTML = `<div class="lb-split">
+    <div class="lb-group"><h4><span class="ico" data-icon="wallet" data-size="16"></span>${esc(t('lb.topupBank'))}</h4><div id="lb-topup-bank" class="lb-list"></div></div>
+    <div class="lb-group"><h4><span class="ico" data-icon="receipt" data-size="16"></span>${esc(t('lb.topupCard'))}</h4><div id="lb-topup-card" class="lb-list"></div></div>
+  </div>`;
+  const [bankData, cardData] = await Promise.all([
+    api('/api/leaderboard/topup?method=bank'),
+    api('/api/leaderboard/topup?method=card'),
+  ]);
+  renderLb(root.querySelector('#lb-topup-bank'), bankData.leaderboard, t('lb.topupUnit'));
+  renderLb(root.querySelector('#lb-topup-card'), cardData.leaderboard, t('lb.topupUnit'));
+}
+
+async function renderInviteLeaderboard(root, note) {
+  const data = await api('/api/leaderboard/invite');
+  if (note) {
+    setText(note, t('lb.inviteNote'));
+    note.classList.remove('hidden');
+  }
+  renderLb(root, data.leaderboard, t('lb.inviteUnit'));
+}
+
+async function loadLeaderboard(view = state.view) {
+  if (view === 'topup-leaderboard') {
+    const root = $('#lb-topup-root');
+    root.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
+    try { await renderTopupLeaderboard(root); }
+    catch (err) { root.innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+    return;
+  }
+  if (view === 'invite-leaderboard') {
+    const root = $('#lb-invite-list');
+    const note = $('#lb-invite-note');
+    root.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
+    note.classList.add('hidden');
+    try { await renderInviteLeaderboard(root, note); }
+    catch (err) { root.innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+    return;
+  }
+
   const root = $('#lb-list');
   const note = $('#lb-note');
   const banner = $('#lb-rewards');
   root.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
   note.classList.add('hidden');
   banner.classList.add('hidden');
+  $$('#view-leaderboard [data-lb]').forEach(x => x.classList.toggle('active', x.dataset.lb === state.lbTab));
   try {
     if (state.lbTab === 'coins') { const data = await api('/api/leaderboard/coins'); renderLb(root, data.leaderboard, t('lb.coins')); return; }
     if (state.lbTab === 'acoin') { const data = await api('/api/leaderboard/acoin'); renderLb(root, data.leaderboard, t('lb.acoinUnit')); return; }
-    if (state.lbTab === 'topup') {
-      root.innerHTML = `<div class="lb-split">
-        <div class="lb-group"><h4><span class="ico" data-icon="wallet" data-size="16"></span>${esc(t('lb.topupBank'))}</h4><div id="lb-topup-bank" class="lb-list"></div></div>
-        <div class="lb-group"><h4><span class="ico" data-icon="receipt" data-size="16"></span>${esc(t('lb.topupCard'))}</h4><div id="lb-topup-card" class="lb-list"></div></div>
-      </div>`;
-      const [bankData, cardData] = await Promise.all([
-        api('/api/leaderboard/topup?method=bank'),
-        api('/api/leaderboard/topup?method=card'),
-      ]);
-      renderLb($('#lb-topup-bank'), bankData.leaderboard, t('lb.topupUnit'));
-      renderLb($('#lb-topup-card'), cardData.leaderboard, t('lb.topupUnit'));
-      return;
-    }
-    if (state.lbTab === 'invite') {
-      const data = await api('/api/leaderboard/invite');
-      setText(note, t('lb.inviteNote'));
-      note.classList.remove('hidden');
-      renderLb(root, data.leaderboard, t('lb.inviteUnit'));
-      return;
-    }
+    if (state.lbTab === 'topup') { await renderTopupLeaderboard(root); return; }
+    if (state.lbTab === 'invite') { await renderInviteLeaderboard(root, note); return; }
     if (state.lbTab === 'gmail') {
       const data = await api('/api/leaderboard/gmail');
       setText(note, t('lb.gmailNote', { reward: num(data.reward || 1800) }));

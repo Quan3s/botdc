@@ -16,7 +16,7 @@ const notifications = require('./notifications');
 const gmailTasks = require('./gmail-tasks');
 const twofa = require('./twofa');
 const invites = require('./invites');
-const { generateUniqueLinkToken, randomId, hashPassword, sha256, LINK_TOKEN_TTL_MS } = require('./utils');
+const { generateUniqueLinkToken, nextVnMidnightIso, randomId, hashPassword, sha256, LINK_TOKEN_TTL_MS } = require('./utils');
 
 // Marketplace có thể được thêm bởi module khác: require an toàn, gọi phòng thủ.
 let marketplace = {};
@@ -189,7 +189,7 @@ async function todayFreeLinkCount(userId, today) {
 // ==========================================
 // PHẦN 1: WEB SERVER (NHẬN XU)
 // ==========================================
-const REDEEM_ASSET_VERSION = '20261130l';
+const REDEEM_ASSET_VERSION = '20261131m';
 const BROWSER_COOKIE = 'asynctas_browser';
 
 function escapeHtml(value) {
@@ -385,6 +385,13 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
 
         const { user_id, provider } = sessionData;
         const { reward, providerName, bonus } = await redeemProviderInfo(sessionData);
+        try {
+            await db.updateLinkHistoryBySid(sid, {
+                status: 'claimed', reward, claimed_at: new Date().toISOString(),
+            });
+        } catch (e) {
+            console.error('[link-history] không cập nhật trạng thái đã nhận:', e.message);
+        }
         const newBalance = await db.updateCoins(user_id, reward);
         let weeklyCount = 0;
         let period = null;
@@ -431,6 +438,11 @@ setInterval(() => {
     runWeeklyPayoutWithHook('auto').catch(e => console.error('[weekly] lỗi:', e.message));
 }, WEEKLY_PAYOUT_INTERVAL_MS);
 runWeeklyPayoutWithHook('startup').catch(e => console.error('[weekly] lỗi:', e.message));
+
+// Lịch sử link chỉ tồn tại đến 00:00 giờ VN hôm sau.
+setInterval(() => {
+    db.deleteExpiredLinkHistory().catch(e => console.error('[link-history] cleanup lỗi:', e.message));
+}, 60 * 1000);
 
 // In IP outbound mỗi lần khởi động (để đưa vào whitelist) + thử xem KingDev có bị Cloudflare chặn không
 (async () => {
@@ -1787,6 +1799,21 @@ client.on('interactionCreate', async interaction => {
 
             await db.increaseDailyLimit(userId, provider.id, today);
             const linkReward = await invites.linkRewardFor(userId, provider.reward);
+            try {
+                await db.createLinkHistory({
+                    id: randomId(),
+                    sid: sessionId,
+                    user_id: userId,
+                    user_key: userId,
+                    provider: provider.id,
+                    provider_name: provider.name,
+                    url: finalUrl,
+                    reward: linkReward.reward,
+                    expires_at: nextVnMidnightIso(),
+                });
+            } catch (e) {
+                console.error('[link-history] không lưu lịch sử link Discord:', e.message);
+            }
             hook('bot:link:start', {
                 userId, provider: provider.id, providerName: provider.name,
                 reward: linkReward.reward, dailyMax: provider.dailyMax,

@@ -181,24 +181,17 @@ textarea { resize: vertical; }
 .auth-hint { margin-top: 18px; font-size: 12px; color: var(--muted); line-height: 1.6; }
 .auth-hint code { color: var(--accent); background: rgba(57,245,138,0.08); padding: 2px 6px; border-radius: 6px; }
 
-/* Acapcha: board 300x120, kéo/chạm qua 3 điểm theo thứ tự */
+/* Acapcha: canvas tự co theo khung chứa, toạ độ logic luôn là 300x120. */
 .acapcha-box { margin: 16px 0 4px; }
 .acapcha-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; font-size: 12.5px; font-weight: 600; }
 .acapcha-board {
-  position: relative; width: 100%; height: 120px;
+  position: relative; width: 100%; max-width: 420px;
+  aspect-ratio: 300 / 120; min-height: 84px;
   border: 1px dashed var(--border-strong); border-radius: 14px;
   background: rgba(255,255,255,0.035); overflow: hidden;
   touch-action: none; cursor: crosshair; user-select: none;
 }
-.acapcha-path { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.acapcha-path polyline { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; opacity: 0.85; }
-.acapcha-targets { position: absolute; inset: 0; pointer-events: none; }
-.acapcha-target {
-  position: absolute; width: 30px; height: 30px; margin: -15px 0 0 -15px;
-  display: grid; place-items: center; border-radius: 50%;
-  border: 2px solid var(--accent); background: rgba(57,245,138,0.16);
-  color: var(--accent); font-size: 12px; font-weight: 800;
-}
+.acapcha-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
 #acapcha-status { margin-top: 7px; font-size: 11.5px; line-height: 1.5; }
 #acapcha-status.error { color: #ff8a8a; }
 .btn-small { padding: 6px 10px; font-size: 11.5px; }
@@ -236,6 +229,28 @@ textarea { resize: vertical; }
   color: var(--accent);
   box-shadow: inset 2px 0 0 var(--accent);
 }
+/* Ngăn kéo "Xếp hạng" trên sidebar */
+.nav-group { display: flex; flex-direction: column; gap: 3px; }
+.nav-group-toggle { width: 100%; justify-content: flex-start; }
+.nav-caret {
+  width: 7px; height: 7px; margin-left: auto; flex-shrink: 0;
+  border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+  transform: rotate(45deg); transition: transform .2s ease; opacity: .7;
+}
+.nav-group-toggle.open .nav-caret { transform: rotate(225deg); }
+.nav-sub {
+  display: flex; flex-direction: column; gap: 2px;
+  margin: 2px 0 4px 16px; padding: 4px 0 4px 10px;
+  border-left: 1px solid var(--border);
+  animation: rise .18s ease;
+}
+.nav-subitem {
+  border: 0; background: transparent; color: var(--muted);
+  font-family: var(--font); font-size: 12.5px; font-weight: 600;
+  text-align: left; padding: 8px 10px; border-radius: 9px; cursor: pointer;
+}
+.nav-subitem:hover { background: rgba(255,255,255,.05); color: var(--text); }
+.nav-subitem.active { background: rgba(57,245,138,.14); color: var(--accent); }
 .nav-sep { height: 1px; margin: 8px 4px; background: var(--border); }
 .sidebar-footer { border-top: 1px solid var(--border); padding-top: 14px; display: flex; flex-direction: column; gap: 10px; }
 .sidebar-user { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 13.5px; padding: 0 4px; }
@@ -388,6 +403,11 @@ textarea { resize: vertical; }
   font-size: 13.5px;
 }
 .purchase-card { flex-direction: column; align-items: stretch; }
+.link-history-card { margin-top: 16px; }
+.link-history-row { flex-wrap: wrap; }
+.link-history-row > span { min-width: 0; }
+.link-history-row small { display: block; margin-top: 3px; font-size: 11px; }
+.link-history-row a { color: var(--accent); font-weight: 700; white-space: nowrap; }
 .purchase-head { display: flex; justify-content: space-between; gap: 10px; font-weight: 600; }
 .accounts-box {
   margin-top: 10px;
@@ -1568,3 +1588,16 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
 [data-theme="bubble"] .gmail-history-row,
 [data-theme="bubble"] .gmail-admin-row { background: rgba(255,255,255,.06); }
 [data-theme="bubble"] .gmail-admin-row.pinned { background: rgba(255,212,121,.1); }
+
+/* Màn hình nhỏ / lớn: Acapcha, ngăn kéo sidebar và BXH tự co mà không vỡ layout. */
+@media (max-width: 520px) {
+  .acapcha-head { flex-wrap: wrap; font-size: 11.5px; }
+  .acapcha-board { max-width: 100%; min-height: 76px; }
+  .nav-sub { margin-left: 10px; padding-left: 8px; }
+  .nav-subitem { font-size: 12px; padding: 7px 9px; }
+  .link-history-row a { white-space: normal; }
+}
+@media (min-width: 1400px) {
+  .acapcha-board { max-width: 520px; }
+  .lb-split { gap: 22px; }
+}

@@ -24,7 +24,7 @@ const notifications = require('./notifications');
 const twofa = require('./twofa');
 const invites = require('./invites');
 const acapcha = require('./acapcha');
-const { getTodayString, generateUniqueLinkToken, sha256, randomId, hashPassword, verifyPassword } = require('./utils');
+const { getTodayString, nextVnMidnightIso, generateUniqueLinkToken, sha256, randomId, hashPassword, verifyPassword } = require('./utils');
 
 const router = express.Router();
 const COOKIE_NAME = 'asynctas_session';
@@ -1359,6 +1359,24 @@ router.post('/api/tasks/link', requireAuth, ah(async (req, res) => {
 
     await db.increaseDailyLimit(key, provider.id, today);
     const linkReward = await invites.linkRewardFor(key, provider.reward);
+    // Lưu lịch sử ngay khi bấm nút — kể cả khi người dùng chưa vượt link xong.
+    // Dữ liệu tự hết hạn lúc 00:00 giờ VN hôm sau.
+    try {
+        await db.createLinkHistory({
+            id: randomId(),
+            sid,
+            user_id: key,
+            user_key: key,
+            username: req.webUser.username || '',
+            provider: provider.id,
+            provider_name: provider.name,
+            url: finalUrl,
+            reward: linkReward.reward,
+            expires_at: nextVnMidnightIso(),
+        });
+    } catch (e) {
+        console.error('[link-history] không lưu được lịch sử link:', e.message);
+    }
     hook('web:link:start', {
         userKey: key, provider: provider.id, providerName: provider.name,
         reward: linkReward.reward, dailyMax: provider.dailyMax,
@@ -1371,6 +1389,33 @@ router.post('/api/tasks/link', requireAuth, ah(async (req, res) => {
         reward: linkReward.reward,
         remaining: provider.dailyMax - count - 1,
     });
+}));
+
+/** Lịch sử link đã tạo trong ngày (đến 00:00 giờ VN), kể cả link chưa nhận xu. */
+router.get('/api/tasks/link-history', requireAuth, ah(async (req, res) => {
+    const key = balanceKey(req.webUser);
+    try {
+        await db.deleteExpiredLinkHistory();
+    } catch (e) {
+        console.error('[link-history] không dọn được link hết hạn:', e.message);
+    }
+    const rows = await db.listLinkHistory({ user_key: key }, 100);
+    const now = Date.now();
+    const history = rows
+        .filter(row => !row.expires_at || Date.parse(row.expires_at) > now)
+        .map(row => ({
+            id: row.id,
+            sid: row.sid,
+            provider: row.provider,
+            providerName: row.provider_name,
+            url: row.url,
+            reward: Number(row.reward) || 0,
+            status: row.status || 'pending',
+            createdAt: row.created_at,
+            expiresAt: row.expires_at,
+            claimedAt: row.claimed_at || null,
+        }));
+    res.json({ history, serverTime: new Date().toISOString() });
 }));
 
 // Nhiệm vụ tạo Gmail — gửi bài, chờ admin duyệt thủ công.

@@ -19,6 +19,13 @@ function getTodayString(date = vnNow()) {
     return date.toISOString().split('T')[0];
 }
 
+/** Thời điểm 00:00 hôm sau theo giờ VN (dùng để hết hạn lịch sử link). */
+function nextVnMidnightIso() {
+    const nowVn = vnNow();
+    const nextVnDate = Date.UTC(nowVn.getUTCFullYear(), nowVn.getUTCMonth(), nowVn.getUTCDate() + 1);
+    return new Date(nextVnDate - VN_OFFSET_MS).toISOString();
+}
+
 /** Sinh token 64 ký tự (chữ hoa + chữ thường + số), đảm bảo có đủ cả 3 loại. */
 function generateLinkToken() {
     const upper = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -78,6 +85,7 @@ module.exports = {
     LINK_TOKEN_TTL_MS,
     vnNow,
     getTodayString,
+    nextVnMidnightIso,
     generateLinkToken,
     generateUniqueLinkToken,
     sha256,

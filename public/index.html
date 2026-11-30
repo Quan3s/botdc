@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 <link rel="icon" type="image/png" href="https://i.postimg.cc/gkbfN52c/Logo-asynctas-1x.png" />
-<link rel="stylesheet" href="/styles.css?v=20261130l" />
+<link rel="stylesheet" href="/styles.css?v=20261131m" />
 <script>
   // Áp theme và ngôn ngữ ngay để không bị flash classic / sai ngôn ngữ.
   try { document.documentElement.dataset.theme = localStorage.getItem('asynctas_theme') || 'bubble'; }
@@ -69,8 +69,7 @@
         <button id="acapcha-refresh" type="button" class="btn btn-ghost btn-small"><span class="ico" data-icon="refresh"></span><span data-i18n="acapcha.refresh">Đổi thử thách</span></button>
       </div>
       <div id="acapcha-board" class="acapcha-board" role="img" aria-label="Acapcha">
-        <svg id="acapcha-path" class="acapcha-path" viewBox="0 0 300 120" preserveAspectRatio="none"><polyline id="acapcha-line" points="" /></svg>
-        <div id="acapcha-targets" class="acapcha-targets"></div>
+        <canvas id="acapcha-canvas" class="acapcha-canvas"></canvas>
       </div>
       <p id="acapcha-status" class="muted" data-i18n="acapcha.hint">Nhấn giữ rồi kéo ngang qua cả 3 điểm, vẽ ziczac để xác nhận bạn là người thật.</p>
     </div>
@@ -96,8 +95,18 @@
       <button class="nav-item" data-view="tasks"><span class="ico" data-icon="link"></span><span data-i18n="nav.tasks">Vượt link</span></button>
       <button class="nav-item" data-view="google"><span class="ico" data-icon="checkCircle"></span><span data-i18n="nav.google">Tạo tài khoản Google</span></button>
       <button class="nav-item" data-view="giftcode"><span class="ico" data-icon="gift"></span><span data-i18n="nav.giftcode">Giftcode</span></button>
+      <button class="nav-item" data-view="invite"><span class="ico" data-icon="users"></span><span data-i18n="nav.invite">Invite</span></button>
       <button class="nav-item" data-view="topup"><span class="ico" data-icon="coin"></span><span data-i18n="nav.topup">Nạp coin</span></button>
-      <button class="nav-item" data-view="leaderboard"><span class="ico" data-icon="leaderboard"></span><span data-i18n="nav.leaderboard">Xếp hạng</span></button>
+      <div id="nav-group-leaderboard" class="nav-group">
+        <button id="nav-leaderboard-toggle" class="nav-item nav-group-toggle" type="button" data-nav-group="leaderboard" aria-expanded="false" aria-controls="nav-sub-leaderboard">
+          <span class="ico" data-icon="leaderboard"></span><span data-i18n="nav.leaderboard">Xếp hạng</span><span class="nav-caret" aria-hidden="true"></span>
+        </button>
+        <div id="nav-sub-leaderboard" class="nav-sub hidden">
+          <button class="nav-subitem" type="button" data-view="leaderboard" data-i18n="nav.leaderboardAll">Tổng hợp</button>
+          <button class="nav-subitem" type="button" data-view="topup-leaderboard" data-i18n="nav.topupLeaderboard">Bảng xếp hạng nạp</button>
+          <button class="nav-subitem" type="button" data-view="invite-leaderboard" data-i18n="nav.inviteLeaderboard">Bảng xếp hạng invite</button>
+        </div>
+      </div>
       <button class="nav-item" data-view="transfer"><span class="ico" data-icon="transfer"></span><span data-i18n="nav.transfer">Chuyển tiền</span></button>
       <button class="nav-item" data-view="orders"><span class="ico" data-icon="orders"></span><span data-i18n="nav.orders">Lịch sử đơn hàng</span></button>
       <button class="nav-item" data-view="profile"><span class="ico" data-icon="profile"></span><span data-i18n="nav.profile">Hồ sơ</span></button>
@@ -584,6 +593,11 @@
             <div id="task-period" class="period-box" data-i18n="tasks.period" data-vars='{"period":"—"}'>Kỳ hiện tại: —</div>
           </div>
         </div>
+        <div class="card link-history-card">
+          <div class="card-head"><h3><span class="ico" data-icon="calendar"></span><span data-i18n="tasks.linkHistoryTitle">Lịch sử link hôm nay</span></h3><button id="link-history-refresh" class="btn btn-ghost btn-sm" data-i18n="admin.refresh">Làm mới</button></div>
+          <p class="muted" data-i18n="tasks.linkHistoryDesc">Link vẫn hiện ở đây dù bạn chưa vượt xong, và tự xoá lúc 00:00 giờ VN.</p>
+          <div id="link-history" class="mini-list"></div>
+        </div>
 
       </section>
 
@@ -712,6 +726,20 @@
         </div>
       </section>
 
+      <!-- TOP-UP LEADERBOARD (mục riêng) -->
+      <section id="view-topup-leaderboard" class="view">
+        <div class="card-head"><h3><span class="ico" data-icon="coin"></span><span data-i18n="lb.topup">Top nạp</span></h3></div>
+        <p class="muted" data-i18n="lb.topupNote">Xếp hạng nạp coin, tách riêng nạp ngân hàng và nạp thẻ.</p>
+        <div id="lb-topup-root" class="card"></div>
+      </section>
+
+      <!-- INVITE LEADERBOARD (mục riêng) -->
+      <section id="view-invite-leaderboard" class="view">
+        <div class="card-head"><h3><span class="ico" data-icon="users"></span><span data-i18n="lb.invite">Giới thiệu</span></h3></div>
+        <div id="lb-invite-note" class="card reward-banner hidden"></div>
+        <div class="card"><div id="lb-invite-list" class="lb-list"></div></div>
+      </section>
+
       <!-- TRANSFER -->
       <section id="view-transfer" class="view">
         <div class="grid two-col">
@@ -743,17 +771,6 @@
             <div class="kv"><span data-i18n="profile.discord">Discord</span><b id="profile-discord">Chưa liên kết</b></div>
             <div class="kv"><span data-i18n="profile.balance">Số dư</span><b id="profile-balance">0 xu</b></div>
             <div class="kv"><span data-i18n="profile.role">Vai trò</span><b id="profile-role">Thành viên</b></div>
-          </div>
-          <div class="card invite-card">
-            <div class="card-head"><h3><span class="ico" data-icon="leaderboard"></span><span data-i18n="profile.inviteTitle">Mã mời / Hoa hồng</span></h3><span id="invite-bonus-pill" class="pill hidden">+5%</span></div>
-            <p class="muted" data-i18n="profile.inviteDesc">Bạn nhận 5% xu khi người được mời nạp tiền. Mời hơn 15 người hợp lệ để được +5% xu khi vượt link.</p>
-            <div class="kv"><span data-i18n="profile.inviteCode">Mã của bạn</span><b id="invite-code">—</b></div>
-            <div class="link-box"><code id="invite-link">—</code><button id="copy-invite-link-btn" class="btn btn-soft"><span class="ico" data-icon="copy"></span><span data-i18n="profile.copy">Copy</span></button></div>
-            <div class="kv"><span data-i18n="profile.inviteCount">Invite hợp lệ</span><b id="invite-count">0</b></div>
-            <p id="invite-bonus-note" class="muted"></p>
-            <label><span data-i18n="profile.inviteRedeemLabel">Nhập mã invite</span><input id="invite-redeem-input" data-i18n-placeholder="auth.invitePlaceholder" placeholder="MW-XXXXXXXX" /></label>
-            <button id="invite-redeem-btn" class="btn btn-ghost btn-block"><span class="ico" data-icon="check"></span><span data-i18n="profile.inviteRedeem">Dùng mã mời</span></button>
-            <p id="invite-redeem-note" class="muted"></p>
           </div>
           <div class="card">
             <div class="card-head"><h3><span class="ico" data-icon="link"></span><span data-i18n="profile.linkTitle">Liên kết Discord</span></h3></div>
@@ -807,6 +824,28 @@
               <span class="muted" data-i18n="profile.twofaRotate">Đổi mỗi 15 giây</span>
             </div>
             <button id="twofa-toggle-btn" class="btn btn-primary btn-block" data-i18n="profile.twofaEnable">Bật 2FA</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- INVITE (mục riêng, tách khỏi Hồ sơ) -->
+      <section id="view-invite" class="view">
+        <div class="grid two-col">
+          <div class="card invite-card">
+            <div class="card-head"><h3><span class="ico" data-icon="users"></span><span data-i18n="invite.title">Mời bạn bè / Hoa hồng</span></h3><span id="invite-bonus-pill" class="pill hidden">+5%</span></div>
+            <p class="muted" data-i18n="invite.desc">Bạn nhận 5% xu khi người được mời nạp tiền. Mời hơn 15 người hợp lệ để được +5% xu khi vượt link.</p>
+            <div class="kv"><span data-i18n="profile.inviteCode">Mã của bạn</span><b id="invite-code">—</b></div>
+            <div class="link-box"><code id="invite-link">—</code><button id="copy-invite-link-btn" class="btn btn-soft"><span class="ico" data-icon="copy"></span><span data-i18n="profile.copy">Copy</span></button></div>
+            <div class="kv"><span data-i18n="profile.inviteCount">Invite hợp lệ</span><b id="invite-count">0</b></div>
+            <p id="invite-bonus-note" class="muted"></p>
+            <label><span data-i18n="profile.inviteRedeemLabel">Nhập mã invite</span><input id="invite-redeem-input" data-i18n-placeholder="auth.invitePlaceholder" placeholder="MW-XXXXXXXX" /></label>
+            <button id="invite-redeem-btn" class="btn btn-ghost btn-block"><span class="ico" data-icon="check"></span><span data-i18n="profile.inviteRedeem">Dùng mã mời</span></button>
+            <p id="invite-redeem-note" class="muted"></p>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="leaderboard"></span><span data-i18n="invite.rankTitle">Bảng xếp hạng invite</span></h3><button class="btn btn-ghost btn-sm" data-goto="invite-leaderboard"><span data-i18n="invite.viewRank">Xem bảng xếp hạng</span></button></div>
+            <p class="muted" data-i18n="lb.inviteNote">Invite được tính sau hơn 24 giờ kể từ lúc dùng mã. Mời hơn 15 người để được +5% xu khi vượt link.</p>
+            <div id="invite-mini-leaderboard" class="lb-list"></div>
           </div>
         </div>
       </section>
@@ -1114,8 +1153,8 @@
 <div id="modal-root" class="modal-root hidden"></div>
 <span id="app-version" class="hidden" data-version="0" aria-hidden="true"></span>
 
-<script src="/icons.js?v=20261130l"></script>
-<script src="/i18n.js?v=20261130l"></script>
-<script src="/app.js?v=20261130l"></script>
+<script src="/icons.js?v=20261131m"></script>
+<script src="/i18n.js?v=20261131m"></script>
+<script src="/app.js?v=20261131m"></script>
 </body>
 </html>

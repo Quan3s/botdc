@@ -489,6 +489,32 @@ begin
   end if;
 end $$;
 
+-- Lịch sử link vượt link: ghi ngay khi bấm nút, giữ đến 00:00 giờ VN hôm sau.
+-- Chạy lại an toàn; không xoá dữ liệu cũ.
+create table if not exists public.link_history (
+  id text primary key,
+  sid text not null,
+  user_id text not null default '',
+  user_key text not null default '',
+  username text not null default '',
+  provider text not null default '',
+  provider_name text not null default '',
+  url text not null default '',
+  reward bigint not null default 0,
+  status text not null default 'pending',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  claimed_at timestamptz
+);
+
+create unique index if not exists link_history_sid_idx
+  on public.link_history (sid);
+create index if not exists link_history_user_key_created_idx
+  on public.link_history (user_key, created_at desc);
+create index if not exists link_history_expires_at_idx
+  on public.link_history (expires_at);
+
 -- ---------- Bật RLS (chỉ service_role truy cập) ----------
 alter table user_coins enable row level security;
 alter table sessions enable row level security;
@@ -514,6 +540,7 @@ alter table device_accounts enable row level security;
 alter table card2k_orders enable row level security;
 alter table card2k_deposits enable row level security;
 alter table gmail_tasks enable row level security;
+alter table link_history enable row level security;
 
 -- PostgREST phải nạp lại cache thì API mới thấy bảng/cột vừa tạo (hết PGRST205).
 notify pgrst, 'reload schema';
