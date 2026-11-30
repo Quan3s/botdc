@@ -1354,7 +1354,23 @@ function formatHubResult(group, action, data) {
     return `✅ ${action}\n\`\`\`${compactJson(d)}\`\`\``;
 }
 
-client.on('interactionCreate', async interaction => {
+/** Luôn phản hồi lỗi cho Discord, không để hiện "The application did not respond". */
+async function replyInteractionError(interaction, error) {
+    const label = interaction.commandName || interaction.customId || 'interaction';
+    console.error(`[bot:${label}] lỗi:`, (error && (error.stack || error.message)) || error);
+    const content = `❌ Bot gặp lỗi khi xử lý \`${label}\`. Hãy thử lại; nếu vẫn lỗi báo admin kèm thời điểm ${new Date().toISOString()}.`.slice(0, 1900);
+    try {
+        if (interaction.deferred || interaction.replied) {
+            await interaction.editReply({ content, allowedMentions: { parse: [] } });
+        } else if (!interaction.isRepliable || interaction.isRepliable()) {
+            await interaction.reply({ content, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+        }
+    } catch (replyError) {
+        console.error(`[bot:${label}] không gửi được thông báo lỗi:`, (replyError && replyError.message) || replyError);
+    }
+}
+
+async function handleInteraction(interaction) {
     if (interaction.isModalSubmit() && interaction.customId.startsWith('buycloud:')) return handleBuycloudModal(interaction);
     if (interaction.isButton() && interaction.customId.startsWith('reg:')) return handleRegButton(interaction);
     if (interaction.isButton() && interaction.customId.startsWith('copy:')) return handleCopyButton(interaction);
@@ -2746,7 +2762,11 @@ client.on('interactionCreate', async interaction => {
             return interaction.editReply({ content: `[FAIL] Loi xu ly appeal: ${e.message}`.slice(0, 1900) });
         }
     }
-});
+}
+
+// Bọc toàn bộ handler: lỗi ở bất kỳ lệnh/nút/modal nào cũng được phản hồi cho Discord.
+client.on('interactionCreate', interaction => handleInteraction(interaction)
+    .catch(error => replyInteractionError(interaction, error)));
 
 // Cloud Status: fetch API chính chủ VMOS + VSPhone mỗi 5s, gist vẫn ghi mỗi 5p để fallback.
 // Web và bot lệnh /cloudstatus không gọi Hanami lúc user xem.
@@ -2756,8 +2776,14 @@ if (process.env.DISABLE_CLOUD_STATUS_PROBE !== '1') {
 
 if (process.env.DISABLE_BOT === '1') {
     console.log('[BOT] DISABLE_BOT=1 — bỏ qua đăng nhập Discord (chỉ chạy web).');
+} else if (!process.env.DISCORD_TOKEN) {
+    console.error('[BOT] Thiếu DISCORD_TOKEN — bot không thể đăng nhập. Kiểm tra biến môi trường trên Render.');
 } else {
-    client.login(process.env.DISCORD_TOKEN);
+    // Promise.resolve().then() bắt cả lỗi sync lẫn reject từ client.login().
+    Promise.resolve().then(() => client.login(process.env.DISCORD_TOKEN)).catch(err => {
+        console.error('[BOT] Đăng nhập thất bại:', (err && err.message) || err);
+        safeRelogin(1);
+    });
 }
 
 
