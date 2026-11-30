@@ -875,7 +875,8 @@ router.post('/api/user-shop/:id/buy', requireAuth, ah(async (req, res) => {
         return res.status(404).json({ error: 'Sản phẩm không tồn tại trong shop này.' });
     }
     const quantity = toInt(req.body.quantity, 1);
-    if (quantity < 1 || quantity > 50) return res.status(400).json({ error: 'Số lượng từ 1-50.' });
+    // Không giới hạn số lượng mua; tồn kho là giới hạn thực tế.
+    if (!Number.isSafeInteger(quantity) || quantity < 1) return res.status(400).json({ error: 'Số lượng phải từ 1 trở lên.' });
     const stock = effectiveStock(product);
     if (stock < quantity) return res.status(400).json({ error: `Kho chỉ còn ${stock} sản phẩm.` });
     const total = (Number(product.price_value === undefined ? product.price : product.price_value) || 0) * quantity;

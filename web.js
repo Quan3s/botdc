@@ -895,7 +895,8 @@ router.get('/api/shop', requireAuth, ah(async (req, res) => {
 router.post('/api/shop/buy', requireAuth, ah(async (req, res) => {
     const itemId = String(req.body.itemId || '');
     const quantity = toInt(req.body.quantity, 1);
-    if (quantity < 1 || quantity > 50) return res.status(400).json({ error: 'Số lượng từ 1-50.' });
+    // Không giới hạn số lượng mua; tồn kho là giới hạn thực tế.
+    if (!Number.isSafeInteger(quantity) || quantity < 1) return res.status(400).json({ error: 'Số lượng phải từ 1 trở lên.' });
 
     const item = await db.getShopItem(itemId);
     if (!item || item.active === false) return res.status(404).json({ error: 'Sản phẩm không tồn tại.' });
