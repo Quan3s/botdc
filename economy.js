@@ -24,6 +24,7 @@ const DEFAULTS = Object.freeze({
     }),
     // Phần trăm khấu trừ theo phương thức nạp: 10k -> 9000 xu (bank), 8000 xu (card).
     topupFees: Object.freeze({ bank: 10, card: 20 }),
+    googleReward: 1800,
     coinPerAcoin: 1000,
 });
 
@@ -58,6 +59,7 @@ function normalize(raw = {}) {
     for (const [method, fallback] of Object.entries(DEFAULTS.topupFees)) {
         out.topupFees[method] = feePercent(raw.topupFees && raw.topupFees[method], fallback);
     }
+    if (raw.googleReward != null) out.googleReward = positiveInt(raw.googleReward, DEFAULTS.googleReward);
     if (raw.coinPerAcoin != null) out.coinPerAcoin = positiveInt(raw.coinPerAcoin, DEFAULTS.coinPerAcoin);
     return out;
 }

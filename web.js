@@ -616,8 +616,12 @@ router.get('/api/me', ah(async (req, res) => {
     const { language, acoin, exchangeRate, sellerStatus, isSeller, unreadMessages } = extra;
     // FE đọc cả 2 dạng: me.user.acoin và me.acoin.
     // contacts.unread (số tin chưa reply) được tính trong GET /api/messages/contacts.
-    // deviceCosts giúp FE hiển thị đúng giá mua nhanh sau khi admin đổi trong Kinh tế.
-    res.json({ user, language, acoin, exchangeRate, sellerStatus, isSeller, unreadMessages, deviceCosts: economy.snapshot().deviceCosts });
+    // deviceCosts / googleReward giúp FE hiển thị đúng giá & thưởng sau khi admin đổi trong Kinh tế.
+    res.json({
+        user, language, acoin, exchangeRate, sellerStatus, isSeller, unreadMessages,
+        deviceCosts: economy.snapshot().deviceCosts,
+        googleReward: economy.snapshot().googleReward,
+    });
 }));
 
 // ==================== INVITE / REFERRAL ====================
@@ -1427,7 +1431,7 @@ router.post('/api/tasks/gmail', requireAuth, ah(async (req, res) => {
     try {
         const task = await gmailTasks.submit(req.webUser, req.body.account);
         hook('web:gmail:submit', { userKey: key, email: task.email });
-        res.json({ ok: true, task, reward: gmailTasks.REWARD, message: 'Đã gửi Gmail, chờ admin duyệt.' });
+        res.json({ ok: true, task, reward: gmailTasks.reward(), message: 'Đã gửi Gmail, chờ admin duyệt.' });
     } finally {
         busyUsers.delete(`gmail:${key}`);
     }
@@ -1517,7 +1521,7 @@ router.get('/api/leaderboard/gmail', requireAuth, ah(async (req, res) => {
     const top = await gmailTasks.leaderboard(10);
     res.json({
         leaderboard: await decorate(top, 'count'),
-        reward: gmailTasks.REWARD,
+        reward: gmailTasks.reward(),
         rewards: null,
     });
 }));
@@ -1695,7 +1699,7 @@ router.get('/api/admin/gmail', requireAdmin, ah(async (req, res) => {
     res.json({
         tasks,
         reconcile,
-        reward: gmailTasks.REWARD,
+        reward: gmailTasks.reward(),
         password: gmailTasks.PASSWORD,
         pending: tasks.filter(t => t.status === 'pending').length,
         approved: tasks.filter(t => t.status === 'approved').length,
@@ -2406,6 +2410,7 @@ router.post('/api/admin/economy', requireAdmin, ah(async (req, res) => {
     for (const group of ['linkRewards', 'deviceCosts', 'topupCoins', 'topupFees']) {
         if (req.body[group] && typeof req.body[group] === 'object') patch[group] = req.body[group];
     }
+    if (req.body.googleReward !== undefined) patch.googleReward = req.body.googleReward;
     if (req.body.coinPerAcoin !== undefined) patch.coinPerAcoin = req.body.coinPerAcoin;
     const config = await economy.save(patch);
     hook('web:admin:economy', { config });

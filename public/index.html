@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 <link rel="icon" type="image/png" href="https://i.postimg.cc/gkbfN52c/Logo-asynctas-1x.png" />
-<link rel="stylesheet" href="/styles.css?v=20261131n" />
+<link rel="stylesheet" href="/styles.css?v=20261201a" />
 <script>
   // Áp theme và ngôn ngữ ngay để không bị flash classic / sai ngôn ngữ.
   try { document.documentElement.dataset.theme = localStorage.getItem('asynctas_theme') || 'bubble'; }
@@ -611,7 +611,7 @@
       <!-- GOOGLE ACCOUNT TASK (tách riêng khỏi Vượt link) -->
       <section id="view-google" class="view">
         <div class="card gmail-task-card">
-          <div class="card-head"><h3><span class="ico" data-icon="checkCircle"></span><span data-i18n="gmail.title">Tạo tài khoản Google</span></h3><span class="pill" data-i18n="gmail.reward">+1800 coin / Gmail hợp lệ</span></div>
+          <div class="card-head"><h3><span class="ico" data-icon="checkCircle"></span><span data-i18n="gmail.title">Tạo tài khoản Google</span></h3><span class="pill" id="gmail-reward-pill">+1800 coin / Gmail hợp lệ</span></div>
           <div class="grid two-col">
             <div>
               <p class="muted" data-i18n="gmail.desc">Tạo Gmail mới và gửi cho admin duyệt thủ công. Mỗi Gmail hợp lệ được cộng 1800 coin, không giới hạn số lượng mỗi ngày.</p>
@@ -1061,6 +1061,13 @@
               </div>
             </div>
             <div class="card">
+              <div class="card-head"><h3><span class="ico" data-icon="checkCircle"></span><span data-i18n="admin.googleRewardTitle">Thưởng tạo tài khoản Google</span></h3></div>
+              <p class="muted" data-i18n="admin.googleRewardDesc">Coin cộng cho mỗi Gmail hợp lệ được admin duyệt. Có hiệu lực ngay với web và bot.</p>
+              <div class="form-row">
+                <label class="form-group"><span data-i18n="admin.googleRewardLabel">Coin / Gmail hợp lệ</span><input id="admin-reward-google" type="number" min="1" value="1800" /></label>
+              </div>
+            </div>
+            <div class="card">
               <div class="card-head"><h3><span class="ico" data-icon="device"></span><span data-i18n="admin.devicePricesTitle">Giá tạo tài khoản</span></h3></div>
               <div class="form-row">
                 <label class="form-group"><span>VMOS</span><input id="admin-cost-vm" type="number" min="1" value="60" /></label>
@@ -1158,8 +1165,8 @@
 <div id="modal-root" class="modal-root hidden"></div>
 <span id="app-version" class="hidden" data-version="0" aria-hidden="true"></span>
 
-<script src="/icons.js?v=20261131n"></script>
-<script src="/i18n.js?v=20261131n"></script>
-<script src="/app.js?v=20261131n"></script>
+<script src="/icons.js?v=20261201a"></script>
+<script src="/i18n.js?v=20261201a"></script>
+<script src="/app.js?v=20261201a"></script>
 </body>
 </html>

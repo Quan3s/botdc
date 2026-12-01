@@ -189,7 +189,7 @@ async function todayFreeLinkCount(userId, today) {
 // ==========================================
 // PHẦN 1: WEB SERVER (NHẬN XU)
 // ==========================================
-const REDEEM_ASSET_VERSION = '20261131n';
+const REDEEM_ASSET_VERSION = '20261201a';
 const BROWSER_COOKIE = 'asynctas_browser';
 
 function escapeHtml(value) {
@@ -824,7 +824,7 @@ client.once('ready', async () => {
             .addStringOption(o => o.setName('serial').setDescription('Serial thẻ cào').setRequired(false))
             .addStringOption(o => o.setName('telco').setDescription('Nhà mạng (VIETTEL, MOBIFONE...)').setRequired(false))
             .addIntegerOption(o => o.setName('sotien').setDescription('Mệnh giá VND (tối thiểu 10000)').setRequired(false).setMinValue(10000)),
-        new SlashCommandBuilder().setName('gmail').setDescription('Gửi Gmail duyệt thưởng 1800 xu / xem lịch sử')
+        new SlashCommandBuilder().setName('gmail').setDescription('Gửi Gmail duyệt thưởng / xem lịch sử')
             .addStringOption(o => o.setName('hanhdong').setDescription('Thao tác Gmail').setRequired(true)
                 .addChoices(
                     { name: 'Gửi Gmail | mật khẩu', value: 'gui' },

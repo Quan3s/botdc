@@ -24,6 +24,7 @@ const state = {
   chat: { contacts: [], with: null, withAdmin: false, messages: [], poll: null, unread: 0, open: false },
   adminReviews: [],
   deviceCosts: { VM: 60, VS: 100, VSVIP: 150, UG: 490 },
+  googleReward: 1800,
 };
 
 let cloudStatusTimer = null;
@@ -977,6 +978,7 @@ async function refreshUser() {
   if (!user) { showAuth(); return; }
   state.user = user;
   if (data.deviceCosts) state.deviceCosts = data.deviceCosts;
+  if (data.googleReward) state.googleReward = data.googleReward;
   applyUser();
 }
 
@@ -1713,6 +1715,7 @@ function renderOrders() {
         <div class="order-actions">
           ${/pending/i.test(status) ? `<button class="btn btn-soft btn-sm" data-order-action="complete" data-id="${esc(o.id)}">${icon('check', 14)}<span>${esc(t('orders.complete'))}</span></button>` : ''}
           ${/complete|pending/i.test(status) ? `<button class="btn btn-soft btn-sm" data-order-action="review" data-id="${esc(o.id)}">${icon('star', 14)}<span>${esc(t('orders.review'))}</span></button>` : ''}
+          ${o.sellerId ? `<button class="btn btn-ghost btn-sm" type="button" data-message-seller="${esc(o.sellerId)}" data-message-seller-name="${esc(o.shopName || '')}">${icon('chat', 14)}<span>${esc(t('userShop.messageSeller'))}</span></button>` : ''}
           <button class="btn btn-ghost btn-sm" data-order-action="view" data-id="${esc(o.id)}">${icon('eye', 14)}<span>${esc(t('orders.view'))}</span></button>
           ${/pending/i.test(status) ? `<button class="btn btn-soft btn-sm" data-order-action="complain" data-id="${esc(o.id)}">${icon('complaint', 14)}<span>${esc(t('orders.complain'))}</span></button>` : ''}
           ${/pending/i.test(status) ? `<button class="btn btn-danger btn-sm" data-order-action="return" data-id="${esc(o.id)}">${icon('refund', 14)}<span>${esc(t('orders.return'))}</span></button>` : ''}
@@ -1721,6 +1724,8 @@ function renderOrders() {
       </div>`;
   }).join('');
   $$('[data-order-action]', root).forEach(btn => btn.addEventListener('click', () => handleOrderAction(btn.dataset.orderAction, btn.dataset.id)));
+  $$('[data-message-seller]', root).forEach(btn => btn.addEventListener('click', () =>
+    openChatWith(btn.dataset.messageSeller, btn.dataset.messageSellerName || t('userShop.messageSeller'))));
 }
 
 async function handleOrderAction(action, id) {
@@ -1977,7 +1982,6 @@ const SELLER_STATUS_CLASS = { pending: 'pending', processing: 'processing', comp
 function sellerOrderCard(o) {
   const hold = Number(o.holdDays);
   const holdText = hold > 0 ? t('seller.holdDays', { days: num(hold) }) : '';
-  const params = new URLSearchParams({ orderId: String(o.id || ''), seller: '1' });
   return `<div class="order-card">
     <div class="order-card-header">
       <div class="order-id-group"><span class="order-id">#${esc(String(o.id || '').slice(0, 8))}</span>
@@ -1993,7 +1997,8 @@ function sellerOrderCard(o) {
         <div class="order-info-item"><span class="info-label">${esc(t('seller.gross'))}</span><span class="info-value">${num(o.total)} ${esc(t('topbar.coinShort'))}</span></div>
       </div>
       ${holdText ? `<div class="hold-time-bar"><span class="ico">${icon('pending', 14)}</span>${esc(holdText)}</div>` : ''}
-      <button class="btn btn-ghost btn-sm btn-message" data-message-order="${esc(o.id || '')}" data-message-params="${esc(params.toString())}">
+      <button class="btn btn-ghost btn-sm btn-message" type="button"
+        data-message-order="${esc(o.id || '')}" data-chat-user="${esc(o.buyerId || '')}" data-chat-name="${esc(o.buyer || '')}">
         <span class="ico">${icon('chat', 14)}</span><span>${esc(t('seller.messageBuyer'))}</span>
       </button>
     </div>
@@ -2018,8 +2023,9 @@ function renderSellerOrdersPanel() {
     (!status || o.status === status));
   root.innerHTML = list.length ? list.map(sellerOrderCard).join('') : `<div class="empty">${esc(t('seller.noOrders'))}</div>`;
   $$('[data-message-order]', root).forEach(btn => btn.addEventListener('click', () => {
-    const chat = $('[data-goto="messages"], [data-view="messages"]');
-    if (chat) chat.click();
+    const buyerId = String(btn.dataset.chatUser || '');
+    if (!buyerId) { toast(t('chat.noContacts'), 'error'); return; }
+    openChatWith(buyerId, btn.dataset.chatName || t('seller.buyer'));
   }));
 }
 
@@ -2838,6 +2844,8 @@ function gmailStatusKey(status) {
 }
 
 function renderGmailTasks(gmail, top) {
+  const pill = $('#gmail-reward-pill');
+  if (pill) setText(pill, t('gmail.rewardPill', { reward: num(gmail.reward || state.googleReward || 1800) }));
   const count = $('#gmail-task-count');
   if (count) {
     setText(count, t('gmail.countPill', {
@@ -3198,7 +3206,7 @@ async function loadLeaderboard(view = state.view) {
     if (state.lbTab === 'acoin') { const data = await api('/api/leaderboard/acoin'); renderLb(root, data.leaderboard, t('lb.acoinUnit')); return; }
     if (state.lbTab === 'gmail') {
       const data = await api('/api/leaderboard/gmail');
-      setText(note, t('lb.gmailNote', { reward: num(data.reward || 1800) }));
+      setText(note, t('lb.gmailNote', { reward: num(data.reward || state.googleReward || 1800) }));
       note.classList.remove('hidden');
       renderLb(root, data.leaderboard, t('lb.gmailUnit'));
       return;
@@ -3535,7 +3543,7 @@ function renderAdminGmail() {
 function gmailApproveModal(task) {
   openModal({
     title: t('gmail.approveTitle'),
-    body: `<p class="muted">${esc(t('gmail.approveConfirm', { email: task.email, reward: num(task.reward || 1800) }))}</p>`,
+    body: `<p class="muted">${esc(t('gmail.approveConfirm', { email: task.email, reward: num(task.reward || state.googleReward || 1800) }))}</p>`,
     actions: [
       { label: t('auth.cancel'), onClick: closeModal },
       {
@@ -3544,7 +3552,7 @@ function gmailApproveModal(task) {
           try {
             await api(`/api/admin/gmail/${task.id}/approve`, { method: 'POST' });
             closeModal();
-            toast(t('gmail.approvedToast', { email: task.email, reward: num(task.reward || 1800) }));
+            toast(t('gmail.approvedToast', { email: task.email, reward: num(task.reward || state.googleReward || 1800) }));
             await Promise.all([loadAdminGmail(), loadAdminUsers()]);
           } catch (err) { btn.disabled = false; toast(err.message, 'error'); }
         },
@@ -3655,6 +3663,7 @@ async function loadAdminEconomy() {
     $('#admin-cost-ug').value = c.deviceCosts.UG;
     $('#admin-topup-fee-bank').value = c.topupFees.bank;
     $('#admin-topup-fee-card').value = c.topupFees.card;
+    if ($('#admin-reward-google')) $('#admin-reward-google').value = c.googleReward;
     $('#admin-exchange-rate').value = c.coinPerAcoin;
     const orders = await api('/api/admin/topup/orders?limit=20');
     $('#admin-topup-orders').innerHTML = (orders.orders || []).length
@@ -3687,6 +3696,7 @@ function readEconomyForm() {
       bank: readFee('#admin-topup-fee-bank', economyDefaults.topupFees.bank),
       card: readFee('#admin-topup-fee-card', economyDefaults.topupFees.card),
     },
+    googleReward: Math.max(1, Number($('#admin-reward-google')?.value) || state.googleReward || 1800),
     coinPerAcoin: Math.max(1, Number($('#admin-exchange-rate').value) || 1000),
   };
 }
@@ -3701,6 +3711,7 @@ $('#admin-economy-save').addEventListener('click', async e => {
   try {
     const data = await api('/api/admin/economy', { method: 'POST', body: JSON.stringify(readEconomyForm()) });
     if (state.user) state.user.exchangeRate = data.config.coinPerAcoin;
+    if (data.config.googleReward) state.googleReward = data.config.googleReward;
     applyUser();
     box.className = 'result-box';
     setText(box, t('admin.economySaved'));

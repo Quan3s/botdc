@@ -8,8 +8,19 @@
 const crypto = require('crypto');
 const db = require('./database');
 const gistStore = require('./gist-store');
+const economy = require('./economy');
 
-const REWARD = 1800;
+const REWARD = 1800; // mặc định/ fallback khi chưa đọc được cấu hình admin
+
+/** Mức thưởng hiện hành do admin chỉnh tại Admin → Kinh tế (`economy_config`). */
+function reward() {
+    try {
+        const value = Number(economy.snapshot().googleReward);
+        return Number.isFinite(value) && value > 0 ? Math.floor(value) : REWARD;
+    } catch (e) {
+        return REWARD;
+    }
+}
 const PASSWORD = 'Domixi3667khoga@';
 const PREFIX = 'gmail_task:';
 const SYSTEM_ID = 'system';
@@ -53,7 +64,7 @@ function toTask(row, storage) {
         username: String(row.username || ''),
         email: String(row.email || '').toLowerCase(),
         password: String(row.password || ''),
-        reward: REWARD, // luôn dùng mức thưởng hiện hành, kể cả task pending cũ
+        reward: reward(), // luôn dùng mức thưởng hiện hành, kể cả task pending cũ
         status: row.status === 'approved' || row.status === 'rejected' ? row.status : 'pending',
         pinned: row.pinned === true || row.pinned === 'true',
         rejectReason: row.reject_reason != null ? row.reject_reason : (row.rejectReason || null),
@@ -195,7 +206,7 @@ async function submit(user, raw) {
         username: String(user.username || ''),
         email,
         password,
-        reward: REWARD,
+        reward: reward(),
         status: 'pending',
         pinned: false,
         rejectReason: null,
@@ -294,7 +305,8 @@ async function approve(id, adminKey) {
         const key = await resolveUserKey(task);
         await sweepStrandedCoins(task.userId, [task], true);
         task.userKey = key;
-        task.coinAfter = await db.updateCoins(key, REWARD);
+        task.reward = reward();
+        task.coinAfter = await db.updateCoins(key, task.reward);
         task.status = 'approved';
         task.reviewedAt = new Date().toISOString();
         task.reviewedBy = String(adminKey || '');
@@ -365,7 +377,7 @@ async function leaderboard(limit = 10) {
         counts.set(key, (counts.get(key) || 0) + 1);
     }
     return [...counts.entries()]
-        .map(([user_id, count]) => ({ user_id, count, coins: count * REWARD }))
+        .map(([user_id, count]) => ({ user_id, count, coins: count * reward() }))
         .sort((a, b) => b.count - a.count || String(a.user_id).localeCompare(String(b.user_id)))
         .slice(0, Math.max(1, Math.min(100, Number(limit) || 10)));
 }
@@ -386,7 +398,7 @@ async function summary(userId) {
     await sweepStrandedCoins(userId, rows);
     const count = status => rows.filter(t => t.status === status).length;
     return {
-        reward: REWARD,
+        reward: reward(),
         password: PASSWORD,
         submissions: rows.map(publicTask),
         pending: count('pending'),
@@ -397,6 +409,7 @@ async function summary(userId) {
 
 module.exports = {
     REWARD,
+    reward,
     PASSWORD,
     SYSTEM_ID,
     parseSubmission,
