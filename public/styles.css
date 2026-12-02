@@ -131,6 +131,7 @@ textarea { resize: vertical; }
   place-items: center;
   padding: 24px;
   z-index: 1;
+  overflow-x: hidden;
 }
 .auth-glow {
   position: absolute;
@@ -1588,6 +1589,27 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
 [data-theme="bubble"] .gmail-history-row,
 [data-theme="bubble"] .gmail-admin-row { background: rgba(255,255,255,.06); }
 [data-theme="bubble"] .gmail-admin-row.pinned { background: rgba(255,212,121,.1); }
+
+/* Topbar hẹp: giữ avatar luôn nằm trong màn hình, không bị đẩy ra ngoài. */
+@media (max-width: 560px) {
+  .topbar { padding: 10px 12px; gap: 8px; }
+  .topbar h2 { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .topbar-right { flex: 0 1 auto; min-width: 0; gap: 5px; }
+  .topbar .icon-btn { width: 32px; height: 32px; border-radius: 10px; }
+  .topbar .balance-chip { padding: 6px 8px; font-size: 11.5px; gap: 4px; }
+  .topbar .balance-chip .unit { display: none; }
+  .topbar .lang-btn { display: none; } /* Đổi ngôn ngữ trong Hồ sơ. */
+  .avatar-menu-wrap { flex-shrink: 0; }
+  .topbar .avatar-wrap { width: 30px; height: 30px; }
+  .avatar-dropdown { right: -4px; }
+}
+@media (max-width: 380px) {
+  .topbar { gap: 6px; padding: 10px; }
+  .topbar h2 { font-size: 14px; }
+  .topbar-right { gap: 4px; }
+  .topbar .icon-btn { width: 30px; height: 30px; }
+  .topbar .balance-chip.acoin-chip { display: none; } /* ACOIN vẫn hiện ở trang Tổng quan. */
+}
 
 /* Màn hình nhỏ / lớn: Acapcha, ngăn kéo sidebar và BXH tự co mà không vỡ layout. */
 @media (max-width: 520px) {
