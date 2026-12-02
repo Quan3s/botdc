@@ -9,6 +9,7 @@ const web = require('./web');
 const weekly = require('./weekly');
 const gistStore = require('./gist-store');
 const shop = require('./shop');
+const meowsShop = require('./meows-shop');
 const linkProviders = require('./link-providers');
 const economy = require('./economy');
 const pluginEngine = require('./plugin-engine');
@@ -189,7 +190,7 @@ async function todayFreeLinkCount(userId, today) {
 // ==========================================
 // PHẦN 1: WEB SERVER (NHẬN XU)
 // ==========================================
-const REDEEM_ASSET_VERSION = '20261202b';
+const REDEEM_ASSET_VERSION = '20261202c';
 const BROWSER_COOKIE = 'asynctas_browser';
 
 function escapeHtml(value) {
@@ -1386,7 +1387,12 @@ async function handleInteraction(interaction) {
     if (interaction.commandName === 'shop') {
         await interaction.deferReply();
         try {
-            const items = (await db.getShopItems(true)).filter(i => i.active !== false);
+            let items = (await db.getShopItems(true)).filter(i => i.active !== false);
+            if (!items.some(meowsShop.isApiItem)) {
+                const created = await meowsShop.ensureItem().catch(() => null);
+                if (created && created.active !== false) items = [created, ...items];
+            }
+            items = await Promise.all(items.map(i => meowsShop.withLiveStock(i)));
             const base = (process.env.RENDER_DOMAIN || `http://localhost:${PORT}`).replace(/\/$/, '');
             if (!items.length) {
                 return interaction.editReply({ content: `🛒 Shop hiện chưa có sản phẩm nào. Quay lại sau nhé!\n👉 Mở dashboard: ${base}` });
@@ -1993,9 +1999,20 @@ async function handleInteraction(interaction) {
                 const lines = (summary.submissions || []).slice(0, 10).map(t => `• ${t.email} · ${t.status}${t.rejectReason ? ` (${t.rejectReason})` : ''}`);
                 return interaction.editReply({ content: `📨 **Lịch sử Gmail** — chờ ${summary.pending || 0} · duyệt ${summary.approved || 0} · từ chối ${summary.rejected || 0}\n${lines.join('\n') || '(trống)'}`.slice(0, 1900) });
             }
-            const list = await db.getPurchasesByUser(webUser.id, 10);
+            let list = await db.getPurchasesByUser(webUser.id, 100);
+            const pendingApi = list
+                .filter(p => meowsShop.isApiPurchase(p) && !String(p.accounts || '').trim())
+                .slice(0, 3);
+            if (pendingApi.length) {
+                await Promise.all(pendingApi.map(p => meowsShop.refreshPurchase(p).catch(() => null)));
+                list = await db.getPurchasesByUser(webUser.id, 100);
+            }
+            list = list.slice(0, 10);
             if (!list.length) return interaction.editReply({ content: '📭 Chưa có lịch sử mua hàng nào.' });
-            const lines = list.map(p => `• ${p.item_name || '?'} ×${Number(p.quantity) || 1} — ${Number(p.total_price) || 0} xu · ${String(p.created_at || '').slice(0, 10)}`);
+            const lines = list.map(p => {
+                const pending = !String(p.accounts || '').trim() && !!String(p.api_order_id || '').trim();
+                return `• ${p.item_name || '?'} ×${Number(p.quantity) || 1} — ${Number(p.total_price) || 0} xu · ${String(p.created_at || '').slice(0, 10)}${pending ? ' · đang xử lý' : ''}`;
+            });
             return interaction.editReply({ content: `🛒 **Lịch sử mua hàng**\n${lines.join('\n')}`.slice(0, 1900) });
         } catch (e) {
             return interaction.editReply({ content: `❌ Lỗi tải lịch sử: ${e.message}`.slice(0, 1900) });
@@ -2017,6 +2034,74 @@ async function handleInteraction(interaction) {
         try {
             const item = await db.getShopItem(itemId);
             if (!item || item.active === false) return interaction.editReply({ content: '❌ Sản phẩm không tồn tại.' });
+
+            // Hàng API Meows: tồn kho trực tiếp + mua bằng cookie, chờ history trả mail|pass.
+            if (meowsShop.isApiItem(item)) {
+                let info;
+                try {
+                    info = await meowsShop.getProductInfo(true);
+                } catch (e) {
+                    return interaction.editReply({ content: `❌ Không đọc được tồn kho API Meows: ${e.message}`.slice(0, 1900) });
+                }
+                if (info.stock < quantity) return interaction.editReply({ content: `❌ Kho chỉ còn ${info.stock} sản phẩm.` });
+
+                const total = Number(item.price) * quantity;
+                const balance = await db.getCoins(userId);
+                if (balance < total) {
+                    return interaction.editReply({ content: `❌ Bạn không đủ xu (cần **${total}**). Số dư: **${balance} xu**.` });
+                }
+
+                const webUser = await ensureWebUserForDiscord(userId, interaction.user);
+                const newBalance = await db.updateCoins(userId, -total);
+                let result;
+                try {
+                    result = await meowsShop.startPurchase({
+                        item, quantity, user: webUser, total,
+                        unitPrice: Number(item.price), serviceName: info.name,
+                        timeoutMs: 5000, intervalMs: 1500,
+                    });
+                } catch (e) {
+                    await db.updateCoins(userId, total).catch(() => {});
+                    return interaction.editReply({ content: `❌ Mua hàng thất bại: ${e.message}`.slice(0, 1900) });
+                }
+
+                let record = result.record;
+                const deadline = Date.now() + 20000;
+                while (result.pending && record && record.status !== 'done' && Date.now() < deadline) {
+                    await new Promise(resolve => setTimeout(resolve, 2000));
+                    record = await meowsShop.refreshOrder(result.orderId).catch(() => null);
+                    if (record && record.status === 'done') {
+                        result = { ...result, pending: false, accounts: record.accounts, record };
+                    }
+                }
+                meowsShop.getStock(true).catch(() => null);
+
+                const remaining = Math.max(0, info.stock - quantity);
+                if (result.pending) {
+                    hook('bot:shop:purchase', {
+                        userId, itemId: item.id, itemName: item.name,
+                        quantity, total, remaining, newBalance, pending: true,
+                    });
+                    const webBase = (process.env.RENDER_DOMAIN || `http://localhost:${PORT}`).replace(/\/$/, '');
+                    return interaction.editReply({
+                        content: `⏳ Đã thanh toán **${total} xu**. API chưa trả tài khoản ngay.\n🧾 OrderId: \`${result.orderId}\`\nTài khoản sẽ tự lưu vào **Đồ đã mua** trên web: ${webBase}/#shop`.slice(0, 1900),
+                    });
+                }
+
+                hook('bot:shop:purchase', {
+                    userId, itemId: item.id, itemName: item.name,
+                    quantity, total, remaining, newBalance,
+                });
+                return await sendAccountWithCopy(interaction, {
+                    header: `Mua ${item.name} thành công!`,
+                    copyText: (result.accounts || []).join('\n'),
+                    lines: [
+                        `📦 Số lượng: **${quantity}** · Kho còn: **${remaining}**`,
+                        `💰 Đã trừ: **${total} xu** · Số dư: **${newBalance} xu**`,
+                    ],
+                });
+            }
+
             if (Number(item.stock) < quantity) return interaction.editReply({ content: `❌ Kho chỉ còn ${item.stock} sản phẩm.` });
 
             const total = Number(item.price) * quantity;

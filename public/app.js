@@ -21,6 +21,8 @@ const state = {
   skipLangRefresh: false,
   seller: { revenue: 'week', data: null, products: [] },
   userShop: { q: '', filter: 'recommended', page: 1, detail: null, reviewIntent: null },
+  shopPolling: false,
+  shopResumeChecked: false,
   chat: { contacts: [], with: null, withAdmin: false, messages: [], poll: null, unread: 0, open: false },
   adminReviews: [],
   deviceCosts: { VM: 60, VS: 100, VSVIP: 150, UG: 490 },
@@ -1291,7 +1293,47 @@ $('#exchange-btn').addEventListener('click', async e => {
 });
 
 // ==================== SHOP ====================
+const PENDING_SHOP_ORDER_KEY = 'asynctas_pending_shop_order';
+
+/** Lưu orderId tạm trên client để reload vẫn poll tiếp đơn API. */
+function savePendingShopOrder(orderId, itemName) {
+  if (!orderId) return;
+  try {
+    localStorage.setItem(PENDING_SHOP_ORDER_KEY, JSON.stringify({ orderId, itemName: itemName || '', at: Date.now() }));
+  } catch (e) { /* localStorage bị chặn */ }
+}
+
+function clearPendingShopOrder(orderId) {
+  try {
+    const pending = readPendingShopOrder();
+    if (!pending || !orderId || pending.orderId === orderId) localStorage.removeItem(PENDING_SHOP_ORDER_KEY);
+  } catch (e) { /* ignore */ }
+}
+
+function readPendingShopOrder() {
+  try {
+    const raw = localStorage.getItem(PENDING_SHOP_ORDER_KEY);
+    if (!raw) return null;
+    const pending = JSON.parse(raw);
+    if (!pending || !pending.orderId) return null;
+    // Đơn quá 24h coi như cũ, bỏ để không poll mãi.
+    if (Date.now() - Number(pending.at || 0) > 24 * 60 * 60 * 1000) {
+      localStorage.removeItem(PENDING_SHOP_ORDER_KEY);
+      return null;
+    }
+    return pending;
+  } catch (e) { return null; }
+}
+
 async function loadShop() {
+  if (!state.shopResumeChecked) {
+    state.shopResumeChecked = true;
+    const pending = readPendingShopOrder();
+    if (pending && !state.shopPolling) {
+      toast(t('shop.processing'), 'notice');
+      pollShopOrder(pending.orderId, pending.itemName || '');
+    }
+  }
   try {
     const [shopData, purchases] = await Promise.all([api('/api/shop'), api('/api/purchases')]);
     state.shop = shopData.items;
@@ -1307,6 +1349,7 @@ function renderShop(items) {
     const logo = /^https?:\/\//i.test(item.logoUrl)
       ? `<img class="product-logo" src="${esc(item.logoUrl)}" alt="${esc(item.name)}" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'product-logo placeholder',innerHTML:window.icons.icon('package',42)}))" />`
       : `<div class="product-logo placeholder">${icon('package', 42)}</div>`;
+    const stockText = item.stock >= 9999 ? t('shop.unlimited') : num(item.stock);
     return `
       <div class="product">
         ${logo}
@@ -1315,8 +1358,9 @@ function renderShop(items) {
           <p>${esc(item.description || t('shop.noDescription'))}</p>
           <div class="product-foot">
             <span class="price">${priceLabel(item.price, item.currency, item.priceText)}</span>
-            <span class="stock-badge">${esc(t('shop.stock', { count: num(item.stock) }))}</span>
+            <span class="stock-badge">${esc(t('shop.stock', { count: stockText }))}</span>
           </div>
+          ${item.api ? `<span class="pill shop-api-pill">${icon('refresh', 12)} ${esc(t('shop.autoApi'))}</span>` : ''}
           <button class="btn btn-primary btn-block btn-sm" data-buy="${esc(item.id)}" ${item.stock < 1 ? 'disabled' : ''}>
             ${icon(item.stock < 1 ? 'warning' : 'cart', 15)}<span>${esc(t(item.stock < 1 ? 'shop.outOfStock' : 'shop.buy'))}</span>
           </button>
@@ -1329,17 +1373,24 @@ function renderShop(items) {
 function renderPurchases(list) {
   const root = $('#purchases-list');
   if (!list.length) { root.innerHTML = `<div class="empty">${esc(t('shop.noPurchases'))}</div>`; return; }
-  root.innerHTML = list.map(p => `
+  root.innerHTML = list.map(p => {
+    const accounts = p.accounts || [];
+    const pending = !!p.pending || (!accounts.length && !!p.apiOrderId);
+    return `
     <div class="purchase-card">
       <div class="purchase-head">
         <span>${icon('package', 15)} ${esc(p.itemName)} ×${p.quantity}</span>
         <b>${num(p.totalPrice)} ${t('topbar.coinShort')}</b>
       </div>
-      <div class="accounts-box">${esc((p.accounts || []).join('\n'))}</div>
-      <div class="copy-row">
-        <button class="btn btn-soft btn-sm" data-copy-acc="${esc(p.id)}">${icon('copy', 14)}<span>${esc(t('shop.copyAll'))}</span></button>
-      </div>
-    </div>`).join('');
+      ${pending
+        ? `<div class="accounts-box pending">${esc(t('shop.pendingHint'))}</div>
+           <div class="copy-row"><span class="pill">${icon('refresh', 12)} ${esc(t('shop.pending'))}</span></div>`
+        : `<div class="accounts-box">${esc(accounts.join('\n'))}</div>
+           <div class="copy-row">
+             <button class="btn btn-soft btn-sm" data-copy-acc="${esc(p.id)}">${icon('copy', 14)}<span>${esc(t('shop.copyAll'))}</span></button>
+           </div>`}
+    </div>`;
+  }).join('');
   $$('[data-copy-acc]', root).forEach(btn => btn.addEventListener('click', () => {
     const p = list.find(x => x.id === btn.dataset.copyAcc);
     if (p) copyText((p.accounts || []).join('\n'), btn);
@@ -1375,15 +1426,62 @@ function buyItem(itemId) {
           try {
             const data = await api('/api/shop/buy', { method: 'POST', body: JSON.stringify({ itemId, quantity }) });
             closeModal();
+            await refreshUser();
+            if (data.pending) {
+              savePendingShopOrder(data.orderId, item.name);
+              toast(t('shop.processing'), 'notice');
+              pollShopOrder(data.orderId, item.name);
+              return;
+            }
             toast(t('shop.success', { count: num(quantity) }));
             showAccountsModal(item.name, data.accounts || []);
-            await refreshUser();
             loadShop();
           } catch (err) { btn.disabled = false; toast(err.message, 'error'); }
         },
       },
     ],
   });
+}
+
+/** Đơn API trả tài khoản chậm: poll tới khi có mail|pass rồi mở bảng tài khoản. */
+async function pollShopOrder(orderId, itemName) {
+  if (state.shopPolling) return;
+  state.shopPolling = true;
+  const wrap = document.createElement('div');
+  wrap.innerHTML = `<p class="muted" id="shop-poll-status">${esc(t('shop.processing'))}</p>
+    <p class="muted" style="font-size:12px;margin-top:6px">${esc(t('shop.processingHint'))}</p>`;
+  const statusEl = wrap.querySelector('#shop-poll-status');
+  openModal({
+    title: t('shop.processingTitle'),
+    body: wrap,
+    actions: [{ label: t('shop.close'), onClick: closeModal }],
+  });
+  try {
+    const deadline = Date.now() + 90 * 1000;
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      try {
+        const data = await api(`/api/shop/order/${encodeURIComponent(orderId)}`);
+        if (data.status === 'done') {
+          clearPendingShopOrder(orderId);
+          closeModal();
+          toast(t('shop.success', { count: num(data.quantity || 1) }));
+          showAccountsModal(itemName, data.accounts || []);
+          await refreshUser();
+          loadShop();
+          return;
+        }
+        if (statusEl) setText(statusEl, t('shop.processing'));
+      } catch (err) {
+        if (statusEl) setText(statusEl, err.status === 404 ? t('shop.processingLater') : err.message);
+      }
+    }
+    closeModal();
+    toast(t('shop.processingLater'), 'notice');
+    loadShop();
+  } finally {
+    state.shopPolling = false;
+  }
 }
 
 function showAccountsModal(title, accounts) {

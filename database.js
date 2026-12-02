@@ -723,8 +723,24 @@ module.exports = {
             accounts: purchase.accounts || '',
             created_at: new Date().toISOString(),
         };
+        // Chỉ gửi khi có để DB cũ chưa chạy ALTER vẫn mua hàng thường được.
+        if (purchase.api_order_id !== undefined) record.api_order_id = String(purchase.api_order_id || '');
         if (USE_LOCAL) return insert('purchases', record);
         const res = await supabaseFetch('purchases', 'POST', record);
+        return res && res[0];
+    },
+
+    /** Cập nhật đơn đã tạo (dùng cho đơn API trả tài khoản sau khi mua). */
+    async updatePurchase(id, patch = {}) {
+        const data = {};
+        if (patch.accounts !== undefined) data.accounts = String(patch.accounts || '');
+        if (patch.api_order_id !== undefined) data.api_order_id = String(patch.api_order_id || '');
+        if (!Object.keys(data).length) return null;
+        if (USE_LOCAL) {
+            const rows = patchRows('purchases', { id: String(id) }, data);
+            return rows[0] || null;
+        }
+        const res = await supabaseFetch(`purchases?id=eq.${enc(id)}`, 'PATCH', data);
         return res && res[0];
     },
 

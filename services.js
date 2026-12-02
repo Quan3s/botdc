@@ -2186,6 +2186,7 @@ module.exports = {
     regVsphoneAccount,
     normalizeMeowsCookie,
     getMeowsCookie,
+    requestWithFallback,
     normalizeHanamiWebCookie,
     getHanamiWebCookie,
     fetchHanamiWebStatus,

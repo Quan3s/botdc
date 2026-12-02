@@ -98,6 +98,17 @@ Tạo token GitHub có quyền `gist` và điền `GITHUB_TOKEN`. Khi admin tạ
 
 Nếu chưa có `GITHUB_TOKEN`, kho được lưu tạm trong DB (chế độ local) để test.
 
+### Shop API Meows (Gmail Domain)
+Shop có sẵn mặt hàng hệ thống **Gmail Domain live 1h-2h (có hộp thư/box)** — logo Gmail, giá **300 xu/cái**. Mặt hàng này không dùng Gist:
+
+1. Tồn kho đọc trực tiếp từ `GET https://meows.vn/api/accounts` (product `3673`), cache 15 giây.
+2. Khi mua, server gọi `POST https://meows.vn/api/buy/2` bằng **cookie Meows đã lưu ở Quản trị → Cookie** (giống luồng mua UGPhone/VSPhone). Thiếu cookie sẽ báo lỗi và hoàn coin.
+3. Server lưu `orderId` + tên mặt hàng + user vào KV, tạo đơn tạm rồi gọi `GET https://meows.vn/api/history-order-accounts/<orderId>` đến khi có `account_info` mới lưu `mail|mật khẩu` vào đơn.
+4. Web poll `GET /api/shop/order/:orderId` tới khi xong; nếu user đóng tab, lần sau mở **Đồ đã mua** server tự đồng bộ lại các đơn API còn treo.
+5. Đơn API lưu thêm cột `purchases.api_order_id` (có sẵn trong `supabase_setup.sql`; DB cũ chạy `alter table purchases add column if not exists api_order_id text;`).
+
+Có thể đổi domain API bằng biến môi trường `MEOWS_SHOP_API_BASE` (mặc định `https://meows.vn`).
+
 ### Plugin (thêm logic/API không cần deploy)
 Vào **Quản trị → Plugin**, nhập tên và link raw script (http/https). Server sẽ tải script (tối đa 200KB), lưu vào secret gist, rồi load trong sandbox `vm` và mount route `/plugin/<plugin-id>/...`. Reload luôn đọc từ gist.
 

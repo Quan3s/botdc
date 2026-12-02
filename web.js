@@ -20,6 +20,7 @@ const economy = require('./economy');
 const card2k = require('./card2k');
 const marketplace = require('./marketplace');
 const gmailTasks = require('./gmail-tasks');
+const meowsShop = require('./meows-shop');
 const notifications = require('./notifications');
 const twofa = require('./twofa');
 const invites = require('./invites');
@@ -958,14 +959,21 @@ function publicItem(item) {
         category: item.category || 'shop',
         stock: Number(item.stock) || 0,
         active: item.active !== false,
+        api: meowsShop.isApiItem(item),
     };
 }
 
 router.get('/api/shop', requireAuth, ah(async (req, res) => {
     // Tab Shop chính (#shop-grid) là hàng hệ thống/admin.
     // Hàng seller có shop_id chỉ được phục vụ qua /api/user-shop/:id.
-    const allItems = await db.getShopItems(true);
-    const items = allItems.filter(i => !i.shop_id);
+    let allItems = await db.getShopItems(true);
+    if (!allItems.some(meowsShop.isApiItem)) {
+        const created = await meowsShop.ensureItem().catch(() => null);
+        if (created && created.active !== false) allItems = [created, ...allItems];
+    }
+    const items = await Promise.all(allItems
+        .filter(i => !i.shop_id)
+        .map(i => meowsShop.withLiveStock(i)));
     res.json({ items: items.map(publicItem), gistEnabled: shop.useGist() });
 }));
 
@@ -979,6 +987,60 @@ router.post('/api/shop/buy', requireAuth, ah(async (req, res) => {
     if (!item || item.active === false) return res.status(404).json({ error: 'Sản phẩm không tồn tại.' });
     // Không cho mua hàng user-shop qua luồng Shop hệ thống.
     if (item.shop_id) return res.status(400).json({ error: 'Sản phẩm/user-shop chỉ mua tại User Shop.' });
+
+    // ===== Hàng API Meows: tồn kho đọc trực tiếp, mua xong chờ history trả tài khoản =====
+    if (meowsShop.isApiItem(item)) {
+        let info;
+        try {
+            info = await meowsShop.getProductInfo(true);
+        } catch (e) {
+            return res.status(503).json({ error: `Không đọc được tồn kho API Meows: ${e.message}` });
+        }
+        if (info.stock < quantity) return res.status(400).json({ error: `Kho chỉ còn ${info.stock} sản phẩm.` });
+
+        const total = Number(item.price) * quantity;
+        const key = balanceKey(req.webUser);
+        const useAcoin = item.currency === 'acoin';
+        const readBalance = useAcoin ? db.getAcoin : db.getCoins;
+        const writeBalance = useAcoin ? db.updateAcoin : db.updateCoins;
+        const unit = useAcoin ? 'ACOIN' : 'coin';
+        const balance = await readBalance(key);
+        if (balance < total) return res.status(400).json({ error: `Bạn không đủ ${unit} (cần ${total}). Số dư: ${balance}.` });
+
+        const newBalance = await writeBalance(key, -total);
+        try {
+            // Chỉ chờ ngắn; nếu API chưa trả thì client poll /api/shop/order/:orderId.
+            const result = await meowsShop.startPurchase({
+                item, quantity, user: req.webUser, total,
+                unitPrice: Number(item.price), serviceName: info.name,
+                timeoutMs: 4000, intervalMs: 1200,
+            });
+            hook('web:shop:purchase', {
+                purchaseId: result.record && result.record.purchaseId,
+                userId: req.webUser.id, itemId: item.id,
+                itemName: item.name, quantity, total, pending: !!result.pending,
+            });
+            // Tồn kho giảm ngay trên API, đồng bộ nền để lần load sau hiển thị đúng.
+            meowsShop.getStock(true).catch(() => null);
+            return res.json({
+                ok: true,
+                pending: !!result.pending,
+                orderId: result.orderId,
+                purchaseId: result.record && result.record.purchaseId,
+                accounts: result.accounts || [],
+                remaining: Math.max(0, info.stock - quantity),
+                total,
+                newBalance,
+                quantity,
+                itemName: item.name,
+            });
+        } catch (e) {
+            // Chưa đặt được đơn (không có orderId) mới hoàn coin.
+            await writeBalance(key, total).catch(() => {});
+            return res.status(502).json({ error: `Mua hàng thất bại: ${e.message}` });
+        }
+    }
+
     if (Number(item.stock) < quantity) return res.status(400).json({ error: `Kho chỉ còn ${item.stock} sản phẩm.` });
 
     const total = Number(item.price) * quantity;
@@ -1024,17 +1086,53 @@ router.post('/api/shop/buy', requireAuth, ah(async (req, res) => {
 }));
 
 router.get('/api/purchases', requireAuth, ah(async (req, res) => {
-    const purchases = await db.getPurchasesByUser(req.webUser.id, 100);
+    let purchases = await db.getPurchasesByUser(req.webUser.id, 100);
+    // Đơn API còn treo: thử lấy history để cập nhật mail|pass, kể cả user đã đóng tab.
+    const pendingApi = purchases
+        .filter(p => meowsShop.isApiPurchase(p) && !String(p.accounts || '').trim())
+        .slice(0, 3);
+    if (pendingApi.length) {
+        await Promise.all(pendingApi.map(p => meowsShop.refreshPurchase(p).catch(() => null)));
+        purchases = await db.getPurchasesByUser(req.webUser.id, 100);
+    }
     res.json({
-        purchases: purchases.map(p => ({
-            id: p.id,
-            itemName: p.item_name,
-            quantity: Number(p.quantity) || 0,
-            unitPrice: Number(p.unit_price) || 0,
-            totalPrice: Number(p.total_price) || 0,
-            accounts: String(p.accounts || '').split('\n').filter(Boolean),
-            createdAt: p.created_at,
-        })),
+        purchases: purchases.map(p => {
+            const accounts = String(p.accounts || '').split('\n').filter(Boolean);
+            return {
+                id: p.id,
+                itemName: p.item_name,
+                quantity: Number(p.quantity) || 0,
+                unitPrice: Number(p.unit_price) || 0,
+                totalPrice: Number(p.total_price) || 0,
+                accounts,
+                pending: !accounts.length && !!String(p.api_order_id || '').trim(),
+                apiOrderId: p.api_order_id ? String(p.api_order_id) : '',
+                createdAt: p.created_at,
+            };
+        }),
+    });
+}));
+
+/** Client poll sau khi mua hàng API: chỉ trả đơn của chính user đang đăng nhập. */
+router.get('/api/shop/order/:orderId', requireAuth, ah(async (req, res) => {
+    const orderId = String(req.params.orderId || '').trim();
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(orderId)) return res.status(400).json({ error: 'Mã đơn không hợp lệ.' });
+    let record = await meowsShop.getOrder(orderId);
+    if (!record) return res.status(404).json({ error: 'Không tìm thấy đơn hàng.' });
+    if (String(record.userId) !== String(req.webUser.id)) return res.status(403).json({ error: 'Đây không phải đơn hàng của bạn.' });
+    record = await meowsShop.refreshOrder(orderId);
+    if (!record) return res.status(404).json({ error: 'Không tìm thấy đơn hàng.' });
+    res.json({
+        ok: true,
+        status: record.status === 'done' ? 'done' : 'pending',
+        orderId,
+        purchaseId: record.purchaseId,
+        itemName: record.itemName,
+        quantity: record.quantity,
+        unitPrice: record.unitPrice,
+        total: record.totalPrice,
+        accounts: record.status === 'done' ? (record.accounts || []) : [],
+        message: record.lastError || '',
     });
 }));
 
@@ -1638,8 +1736,12 @@ router.get('/api/admin/items', requireAdmin, ah(async (req, res) => {
     // Admin chỉ quản lý hàng hệ thống ở bảng chính; hàng của user-shop tách riêng
     // để không lẫn vào danh sách tạo từ admin.
     const [allItems, shops] = await Promise.all([db.getShopItems(false), db.listShops()]);
+    if (!allItems.some(meowsShop.isApiItem)) {
+        const created = await meowsShop.ensureItem().catch(() => null);
+        if (created) allItems.push(created);
+    }
     const shopNames = new Map(shops.map(s => [String(s.id), s.name]));
-    const system = allItems.filter(i => !i.shop_id);
+    const system = await Promise.all(allItems.filter(i => !i.shop_id).map(i => meowsShop.withLiveStock(i)));
     const userItems = allItems.filter(i => !!i.shop_id).map(i => ({
         ...publicItem(i),
         shopId: String(i.shop_id),
@@ -1684,6 +1786,9 @@ router.post('/api/admin/items', requireAdmin, ah(async (req, res) => {
 router.post('/api/admin/items/:id/stock', requireAdmin, ah(async (req, res) => {
     const item = await db.getShopItem(req.params.id);
     if (!item) return res.status(404).json({ error: 'Không tìm thấy sản phẩm.' });
+    if (meowsShop.isApiItem(item)) {
+        return res.status(400).json({ error: 'Hàng API Meows tự lấy tồn kho, không nhập tay được. Chỉ cần lưu cookie Meows.' });
+    }
     const accounts = String(req.body.accounts || '');
     const info = await shop.addStock(item, accounts);
     const updated = await db.updateShopItem(item.id, info);
@@ -1715,6 +1820,9 @@ router.patch('/api/admin/items/:id', requireAdmin, ah(async (req, res) => {
 }));
 
 router.delete('/api/admin/items/:id', requireAdmin, ah(async (req, res) => {
+    if (meowsShop.isApiItemId(req.params.id)) {
+        return res.status(400).json({ error: 'Hàng API Meows là hàng hệ thống, chỉ có thể tắt bán (active=false).' });
+    }
     await db.deleteShopItem(req.params.id);
     res.json({ ok: true });
 }));

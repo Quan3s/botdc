@@ -114,9 +114,13 @@ create table if not exists purchases (
   unit_price bigint not null default 0,
   total_price bigint not null default 0,
   accounts text,
+  api_order_id text,
   created_at timestamptz default now()
 );
 create index if not exists purchases_user_idx on purchases (web_user_id, created_at desc);
+-- Đơn shop API Meows: lưu orderId để đối soát và lấy lại tài khoản khi API trả chậm.
+alter table purchases add column if not exists api_order_id text;
+create index if not exists purchases_api_order_idx on purchases (api_order_id);
 
 -- ---------- Chuyển coin ----------
 create table if not exists transfers (
