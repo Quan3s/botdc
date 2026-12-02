@@ -22,6 +22,19 @@ const PRODUCT_ID = '3673';
 // subType của API phải giữ nguyên service_name gốc (có emoji).
 const SERVICE_NAME = 'Gmail Domain live 1h-2h✔️có hộp thư/box/gmail✔️';
 const ITEM_NAME = 'Gmail Domain live 1h-2h (có hộp thư/box)';
+// Mô tả hiển thị trong Shop (chỉ là text, không ảnh hưởng luồng mua).
+const ITEM_DESCRIPTION = [
+    'Tài khoản Google Workspace.',
+    'Định dạng: Email|Mật khẩu.',
+    'Sau khi thanh toán, hệ thống chờ API trả tài khoản rồi lưu vào Lịch sử đơn hàng.',
+].join('\n');
+const LEGACY_DESCRIPTIONS = [
+    [
+        'Hàng tự động lấy từ API Meows.',
+        'Tài khoản trả về theo định dạng: Email|Mật khẩu.',
+        'Sau khi thanh toán, hệ thống chờ API trả tài khoản rồi lưu vào Lịch sử đơn hàng.',
+    ].join('\n'),
+];
 const PRICE = 300;
 const LOGO_URL = 'https://www.gstatic.com/images/branding/product/2x/gmail_2020q4_48dp.png';
 const ORDER_PREFIX = 'meows_api_order:';
@@ -133,9 +146,19 @@ async function getStock(force = false) {
     return info.stock;
 }
 
+/** Đổi mô tả cũ sang mô tả mới; giữ nguyên nếu admin đã sửa thành text khác. */
+async function syncDescription(item) {
+    if (!isApiItem(item)) return item;
+    const current = String(item.description || '').trim();
+    if (current && !LEGACY_DESCRIPTIONS.includes(current)) return item;
+    const updated = await db.updateShopItem(ITEM_ID, { description: ITEM_DESCRIPTION }).catch(() => null);
+    return { ...item, ...(updated || {}), description: ITEM_DESCRIPTION };
+}
+
 /** Đọc tồn kho mới nhất rồi trả về bản copy item để trang shop hiển thị đúng. */
 async function withLiveStock(item, { force = false } = {}) {
     if (!isApiItem(item)) return item;
+    item = await syncDescription(item);
     try {
         const info = await getProductInfo(force);
         await db.updateShopItem(ITEM_ID, { stock: info.stock }).catch(() => null);
@@ -148,13 +171,9 @@ async function withLiveStock(item, { force = false } = {}) {
 /** Tạo item hệ thống nếu chưa có; không ghi đè giá/tên admin đã sửa. */
 async function ensureItem() {
     let item = await db.getShopItem(ITEM_ID).catch(() => null);
-    if (item) return item;
+    if (item) return syncDescription(item);
 
-    const description = [
-        'Hàng tự động lấy từ API Meows.',
-        'Tài khoản trả về theo định dạng: Email|Mật khẩu.',
-        'Sau khi thanh toán, hệ thống chờ API trả tài khoản rồi lưu vào Lịch sử đơn hàng.',
-    ].join('\n');
+    const description = ITEM_DESCRIPTION;
 
     const record = {
         id: ITEM_ID,
@@ -454,6 +473,7 @@ module.exports = {
     PRODUCT_ID,
     SERVICE_NAME,
     ITEM_NAME,
+    ITEM_DESCRIPTION,
     PRICE,
     LOGO_URL,
     ORDER_PREFIX,
