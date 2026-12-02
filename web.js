@@ -149,13 +149,13 @@ function clientFingerprint(req) {
     return String(req.body && req.body.fingerprint || req.get('x-browser-fingerprint') || '').trim();
 }
 
-/** Acapcha: challenge dùng 1 lần, gắn IP + mục đích (register/login). */
+/** Acapcha: challenge dùng 1 lần, gắn IP + thiết bị + mục đích (register/login). */
 async function enforceAcapcha(req, res, purpose) {
     const result = await acapcha.verifyChallenge({
         token: (req.body && req.body.captchaToken) || '',
         purpose,
         ip: req.ip || 'unknown',
-        signals: (req.body && req.body.captchaSignals) || {},
+        deviceId: String(req.body.deviceId || req.get('x-device-id') || '').trim(),
         trace: (req.body && req.body.captchaTrace) || [],
     });
     if (result.ok) return true;

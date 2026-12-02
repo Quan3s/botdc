@@ -4,6 +4,7 @@
  */
 'use strict';
 const crypto = require('crypto');
+const zlib = require('zlib');
 const db = require('./database');
 
 const KV_PREFIX = 'acapcha:';
@@ -14,10 +15,73 @@ const BOARD_WIDTH = 300;
 const BOARD_HEIGHT = 120;
 const TARGET_COUNT = 3;
 const HIT_RADIUS = 26;
-const AUTOMATION_UA_RE = /HeadlessChrome|PhantomJS|Playwright|Puppeteer|SlimerJS/i;
 
 function sha256(value) {
     return crypto.createHash('sha256').update(String(value == null ? '' : value)).digest('hex');
+}
+
+const CRC_TABLE = Array.from({ length: 256 }, (_, value) => {
+    let crc = value;
+    for (let bit = 0; bit < 8; bit++) crc = (crc & 1) ? (0xedb88320 ^ (crc >>> 1)) : (crc >>> 1);
+    return crc >>> 0;
+});
+
+function pngChunk(type, data) {
+    const name = Buffer.from(type, 'ascii');
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    let crc = 0xffffffff;
+    for (const byte of Buffer.concat([name, data])) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+    const checksum = Buffer.alloc(4);
+    checksum.writeUInt32BE((crc ^ 0xffffffff) >>> 0);
+    return Buffer.concat([length, name, data, checksum]);
+}
+
+/** Render target locations into pixels so the challenge response contains no coordinate data. */
+function renderTargets(targets) {
+    const pixels = Buffer.alloc(BOARD_WIDTH * BOARD_HEIGHT * 4);
+    const setPixel = (x, y, color) => {
+        if (x < 0 || x >= BOARD_WIDTH || y < 0 || y >= BOARD_HEIGHT) return;
+        const offset = (y * BOARD_WIDTH + x) * 4;
+        pixels[offset] = color[0];
+        pixels[offset + 1] = color[1];
+        pixels[offset + 2] = color[2];
+        pixels[offset + 3] = color[3];
+    };
+    const digit = [
+        [[0, 0], [1, 0], [2, 0], [2, 1], [2, 2], [2, 3], [2, 4], [1, 4], [0, 4], [0, 3], [0, 2], [0, 1]],
+        [[1, 0], [0, 1], [1, 1], [1, 2], [1, 3], [1, 4], [0, 4], [2, 4]],
+        [[0, 0], [1, 0], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2], [0, 3], [0, 4], [1, 4], [2, 4]],
+    ];
+    for (let index = 0; index < targets.length; index++) {
+        const { x, y } = targets[index];
+        for (let py = Math.floor(y) - 13; py <= Math.ceil(y) + 13; py++) {
+            for (let px = Math.floor(x) - 13; px <= Math.ceil(x) + 13; px++) {
+                const distance = Math.hypot(px - x, py - y);
+                if (distance <= 12 && distance >= 10) setPixel(px, py, [57, 245, 138, 255]);
+                else if (distance < 9) setPixel(px, py, [57, 245, 138, 38]);
+            }
+        }
+        const glyph = digit[index];
+        for (const [gx, gy] of glyph) setPixel(Math.round(x) + gx - 1, Math.round(y) + gy - 2, [57, 245, 138, 255]);
+    }
+
+    const scanlines = Buffer.alloc((BOARD_WIDTH * 4 + 1) * BOARD_HEIGHT);
+    for (let y = 0; y < BOARD_HEIGHT; y++) {
+        const row = y * (BOARD_WIDTH * 4 + 1);
+        pixels.copy(scanlines, row + 1, y * BOARD_WIDTH * 4, (y + 1) * BOARD_WIDTH * 4);
+    }
+    const header = Buffer.alloc(13);
+    header.writeUInt32BE(BOARD_WIDTH, 0);
+    header.writeUInt32BE(BOARD_HEIGHT, 4);
+    header[8] = 8;
+    header[9] = 6;
+    return Buffer.concat([
+        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+        pngChunk('IHDR', header),
+        pngChunk('IDAT', zlib.deflateSync(scanlines)),
+        pngChunk('IEND', Buffer.alloc(0)),
+    ]).toString('base64');
 }
 
 /** Sinh 3 mục tiêu có x tăng dần (các dải không chồng nhau để tránh nhầm khi xác minh). */
@@ -35,7 +99,7 @@ function makeTargets() {
     }));
 }
 
-/** Tạo challenge mới; trả về token + các field công khai (không trả hash hay deviceId). */
+/** Tạo challenge mới; mục tiêu chỉ được lưu server-side và hiển thị dưới dạng ảnh raster. */
 async function createChallenge(options = {}) {
     const opts = options && typeof options === 'object' ? options : {};
     const purpose = opts.purpose == null ? 'login' : String(opts.purpose);
@@ -46,7 +110,7 @@ async function createChallenge(options = {}) {
     const record = {
         purpose,
         ipHash: sha256(ip),
-        deviceId,
+        deviceIdHash: sha256(deviceId),
         targets: makeTargets(),
         mode: 'trace',
         createdAt: now,
@@ -57,7 +121,7 @@ async function createChallenge(options = {}) {
     return {
         token,
         expiresAt: record.expiresAt,
-        targets: record.targets,
+        image: `data:image/png;base64,${renderTargets(record.targets)}`,
         mode: record.mode,
     };
 }
@@ -66,33 +130,24 @@ function fail(reason) {
     return { ok: false, reason: reason || 'Captcha không hợp lệ' };
 }
 
-/** Chặn headless/automation; chỉ dùng tổ hợp tín hiệu khi xét plugins (tránh từ chối nhầm). */
-function signalReason(signals) {
-    const s = signals && typeof signals === 'object' ? signals : {};
-    if (s.webdriver === true) return 'Trình duyệt tự động bị từ chối';
-    if (AUTOMATION_UA_RE.test(String(s.userAgent || ''))) return 'Trình duyệt tự động bị từ chối';
-    if (s.headless === true) return 'Trình duyệt headless bị từ chối';
-    const languages = Array.isArray(s.languages) ? s.languages : [];
-    if (s.plugins === 0 && languages.length <= 1 && !s.chrome && !s.firefox) return 'Thiếu dấu hiệu trình duyệt thật';
-    return null;
-}
-
 /** Kiểm tra hình dạng đường vẽ và thứ tự đi qua 3 mục tiêu. */
 function traceReason(trace, targets) {
-    if (!Array.isArray(trace)) return 'Dữ liệu đường vẽ không hợp lệ';
+    if (!Array.isArray(trace) || trace.length > 300) return 'Dữ liệu đường vẽ không hợp lệ';
     const points = [];
     for (const item of trace) {
-        if (!item || typeof item !== 'object') continue;
-        const x = Number(item.x);
-        const y = Number(item.y);
-        const t = Number(item.t);
-        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(t)) continue;
+        if (!item || typeof item !== 'object'
+            || !Number.isFinite(item.x) || !Number.isFinite(item.y) || !Number.isFinite(item.t)
+            || item.x < 0 || item.x > BOARD_WIDTH || item.y < 0 || item.y > BOARD_HEIGHT) {
+            return 'Dữ liệu đường vẽ không hợp lệ';
+        }
+        const { x, y, t } = item;
         points.push({ x, y, t });
     }
     if (points.length < 10) return 'Đường vẽ quá ngắn';
 
     const xs = new Set();
     const ys = new Set();
+    const stepLengths = [];
     let minT = Infinity;
     let maxT = -Infinity;
     for (const p of points) {
@@ -102,7 +157,7 @@ function traceReason(trace, targets) {
         if (p.t > maxT) maxT = p.t;
     }
     const duration = maxT - minT;
-    if (duration < 500 || duration > 20000) return 'Thời gian vẽ không hợp lệ';
+    if (duration < 700 || duration > 20000) return 'Thời gian vẽ không hợp lệ';
     if (xs.size < 6 || ys.size < 4) return 'Đường vẽ không đa dạng';
 
     let total = 0;
@@ -112,7 +167,12 @@ function traceReason(trace, targets) {
         const dx = points[i].x - points[i - 1].x;
         const dy = points[i].y - points[i - 1].y;
         const step = Math.hypot(dx, dy);
-        if (step > 250) return 'Đường vẽ có đoạn nhảy quá lớn';
+        const elapsed = points[i].t - points[i - 1].t;
+        if (elapsed < 4 || elapsed > 2000 || (step / elapsed) * 1000 > 2500) {
+            return 'Thời gian giữa các điểm không hợp lệ';
+        }
+        if (step > 100) return 'Đường vẽ có đoạn nhảy quá lớn';
+        if (step > 0) stepLengths.push(step);
         total += step;
         const sign = dy > 0 ? 1 : dy < 0 ? -1 : 0;
         if (sign !== 0) {
@@ -124,6 +184,9 @@ function traceReason(trace, targets) {
     const averageStep = total / (points.length - 1);
     if (averageStep < 3 || averageStep > 120) return 'Tốc độ vẽ bất thường';
     if (directionChanges < 3) return 'Đường vẽ quá thẳng';
+    const meanStep = stepLengths.reduce((sum, step) => sum + step, 0) / stepLengths.length;
+    const variance = stepLengths.reduce((sum, step) => sum + ((step - meanStep) ** 2), 0) / stepLengths.length;
+    if (!meanStep || Math.sqrt(variance) / meanStep < 0.15) return 'Đường vẽ quá đều';
 
     if (!Array.isArray(targets) || targets.length !== TARGET_COUNT) return 'Captcha không hợp lệ';
     let previousHit = -1;
@@ -170,11 +233,11 @@ async function verifyChallenge(options = {}) {
         if (String(record.purpose) !== purpose) return fail('Sai mục đích captcha');
         const ip = opts.ip == null ? '' : String(opts.ip);
         if (record.ipHash !== sha256(ip)) return fail('Sai địa chỉ IP');
+        const deviceId = opts.deviceId == null ? '' : String(opts.deviceId);
+        if (!deviceId || record.deviceIdHash !== sha256(deviceId)) return fail('Sai thiết bị captcha');
         const expiresAt = Number(record.expiresAt);
         if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return fail('Mã captcha đã hết hạn');
 
-        const automation = signalReason(opts.signals);
-        if (automation) return fail(automation);
         const invalidTrace = traceReason(opts.trace, record.targets);
         if (invalidTrace) return fail(invalidTrace);
 

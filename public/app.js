@@ -162,20 +162,7 @@ function getBrowserFingerprint() {
 }
 
 // ==================== ACAPCHA ====================
-const acapchaState = { purpose: 'login', challenge: null, trace: [], drawing: false, done: false };
-
-function acapchaSignals() {
-  const ua = navigator.userAgent || '';
-  return {
-    webdriver: navigator.webdriver === true,
-    headless: /HeadlessChrome|PhantomJS|Playwright|Puppeteer|SlimerJS/i.test(ua),
-    userAgent: ua,
-    plugins: navigator.plugins ? navigator.plugins.length : 0,
-    languages: navigator.languages || (navigator.language ? [navigator.language] : []),
-    chrome: !!window.chrome,
-    firefox: /Firefox\//i.test(ua),
-  };
-}
+const acapchaState = { purpose: 'login', challenge: null, image: null, trace: [], drawing: false, done: false };
 
 function setAcapchaStatus(message, error = false) {
   const el = $('#acapcha-status');
@@ -215,29 +202,12 @@ function drawAcapcha() {
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
   }
 
-  const toPx = point => ({ x: (Number(point.x) / 300) * w, y: (Number(point.y) / 120) * h });
-  const radius = Math.max(9, Math.min(16, Math.min(w, h) * 0.12));
-  const targets = (acapchaState.challenge && acapchaState.challenge.targets) || [];
-  targets.forEach((target, i) => {
-    const p = toPx(target);
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(57,245,138,0.16)';
-    ctx.fill();
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.fillStyle = accent;
-    ctx.font = `700 ${Math.max(10, Math.round(radius))}px Inter, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(String(i + 1), p.x, p.y + 0.5);
-  });
+  if (acapchaState.image) ctx.drawImage(acapchaState.image, 0, 0, w, h);
 
   if (acapchaState.trace.length > 1) {
     ctx.beginPath();
     acapchaState.trace.forEach((point, i) => {
-      const p = toPx(point);
+      const p = { x: (Number(point.x) / 300) * w, y: (Number(point.y) / 120) * h };
       if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
     });
     ctx.strokeStyle = accent;
@@ -260,6 +230,7 @@ async function prepareAcapcha(purpose) {
   if (!box || box.classList.contains('hidden')) return;
   acapchaState.purpose = purpose === 'register' ? 'register' : 'login';
   acapchaState.challenge = null;
+  acapchaState.image = null;
   acapchaState.trace = [];
   acapchaState.drawing = false;
   acapchaState.done = false;
@@ -270,7 +241,14 @@ async function prepareAcapcha(purpose) {
       method: 'POST',
       body: JSON.stringify({ purpose: acapchaState.purpose, deviceId: getDeviceId() }),
     });
+    const image = new Image();
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = reject;
+      image.src = data.image;
+    });
     acapchaState.challenge = data;
+    acapchaState.image = image;
     renderAcapchaTargets();
   } catch (e) { setAcapchaStatus(e.message || t('acapcha.error'), true); }
 }
@@ -304,14 +282,6 @@ function appendAcapchaPoint(point) {
 }
 
 function acapchaComplete() {
-  const targets = (acapchaState.challenge && acapchaState.challenge.targets) || [];
-  if (!targets.length) return false;
-  let previous = -1;
-  for (const target of targets) {
-    const index = acapchaState.trace.findIndex(p => Math.hypot(p.x - target.x, p.y - target.y) <= 26);
-    if (index < 0 || index <= previous) return false;
-    previous = index;
-  }
   if (acapchaState.trace.length < 10) return false;
   let total = 0;
   for (let i = 1; i < acapchaState.trace.length; i++) {
@@ -328,8 +298,8 @@ async function acapchaPayload() {
   }
   return {
     captchaToken: acapchaState.challenge.token,
-    captchaSignals: acapchaSignals(),
     captchaTrace: acapchaState.trace,
+    deviceId: getDeviceId(),
   };
 }
 
