@@ -114,6 +114,35 @@ function balanceKey(user) {
     return user.discord_id ? String(user.discord_id) : `web_${user.id}`;
 }
 
+/**
+ * Chuyển toàn bộ ví (coin + ACOIN) khi đổi key sở hữu, ví dụ hủy liên kết Discord.
+ * Cộng vào key mới trước rồi mới trừ key cũ; nếu bước sau lỗi thì hoàn lại key mới.
+ */
+async function moveWallet(fromKey, toKey) {
+    if (String(fromKey) === String(toKey)) return { coins: 0, acoin: 0 };
+    const coins = await db.getCoins(fromKey);
+    const acoin = await db.getAcoin(fromKey);
+    if (!coins && !acoin) return { coins: 0, acoin: 0 };
+    let addedCoins = 0;
+    let addedAcoin = 0;
+    let removedCoins = 0;
+    let removedAcoin = 0;
+    try {
+        if (coins) { await db.updateCoins(toKey, coins); addedCoins = coins; }
+        if (acoin) { await db.updateAcoin(toKey, acoin); addedAcoin = acoin; }
+        if (coins) { await db.updateCoins(fromKey, -coins); removedCoins = coins; }
+        if (acoin) { await db.updateAcoin(fromKey, -acoin); removedAcoin = acoin; }
+    } catch (e) {
+        // Hoàn tác từng bước đã chạy để không nhân đôi hoặc mất số dư.
+        if (removedAcoin) await db.updateAcoin(fromKey, removedAcoin).catch(() => {});
+        if (removedCoins) await db.updateCoins(fromKey, removedCoins).catch(() => {});
+        if (addedAcoin) await db.updateAcoin(toKey, -addedAcoin).catch(() => {});
+        if (addedCoins) await db.updateCoins(toKey, -addedCoins).catch(() => {});
+        throw e;
+    }
+    return { coins, acoin };
+}
+
 /** Browser fingerprint do client gửi lên; chỉ lưu hash phía invite module. */
 function clientFingerprint(req) {
     return String(req.body && req.body.fingerprint || req.get('x-browser-fingerprint') || '').trim();
@@ -670,6 +699,50 @@ router.post('/api/profile/token', requireAuth, ah(async (req, res) => {
     const { token, expiresAt } = await db.rotateLinkToken(req.webUser.id);
     hook('web:profile:token', { id: req.webUser.id });
     res.json({ linkToken: token, expiresAt });
+}));
+
+/**
+ * Hủy liên kết Discord để có thể /connect sang tài khoản Discord khác.
+ * Bắt buộc nhập mật khẩu web. Coin + ACOIN được giữ lại trong ví web_<id>
+ * để lần /connect tiếp theo chuyển sang Discord mới, không bị mất số dư.
+ */
+router.post('/api/profile/unlink-discord', requireAuth, ah(async (req, res) => {
+    const user = req.webUser;
+    if (!user.discord_id) return res.status(400).json({ error: 'Tài khoản chưa liên kết Discord.' });
+    if (!rateLimit(`unlink:${user.id}`, 5, 15 * 60 * 1000)) {
+        return res.status(429).json({ error: 'Hủy liên kết quá nhiều lần, vui lòng đợi 15 phút.' });
+    }
+    const password = String(req.body.password || '');
+    if (!password) return res.status(400).json({ error: 'Nhập mật khẩu hiện tại để hủy liên kết.' });
+    if (!verifyPassword(password, user.password_hash)) {
+        return res.status(400).json({ error: 'Mật khẩu hiện tại không đúng.' });
+    }
+
+    const oldKey = String(user.discord_id);
+    const webKey = `web_${user.id}`;
+    const moved = await moveWallet(oldKey, webKey);
+    try {
+        await db.updateWebUser(user.id, { discord_id: null });
+    } catch (e) {
+        // Không đổi được liên kết thì trả ví về Discord cũ để tránh mất số dư.
+        await moveWallet(webKey, oldKey).catch(err =>
+            console.error('[unlink] hoàn ví thất bại:', err.message));
+        throw e;
+    }
+    user.discord_id = null;
+
+    // Giữ số link tuần hiện tại; lần /connect sau sẽ gộp tiếp vào Discord mới.
+    try {
+        const period = await weekly.getLinkPeriod();
+        await db.mergeLinkStats(oldKey, webKey, period);
+    } catch (e) {
+        console.error('[unlink] không gộp được BXH vượt link:', e.message);
+    }
+
+    hook('web:profile:unlink-discord', {
+        id: user.id, discordId: oldKey, movedCoins: moved.coins, movedAcoin: moved.acoin,
+    });
+    res.json({ ok: true, moved, user: await publicUser(user) });
 }));
 
 // ==================== 2FA ====================

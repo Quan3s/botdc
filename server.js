@@ -189,7 +189,7 @@ async function todayFreeLinkCount(userId, today) {
 // ==========================================
 // PHẦN 1: WEB SERVER (NHẬN XU)
 // ==========================================
-const REDEEM_ASSET_VERSION = '20261201a';
+const REDEEM_ASSET_VERSION = '20261202a';
 const BROWSER_COOKIE = 'asynctas_browser';
 
 function escapeHtml(value) {
@@ -1433,13 +1433,19 @@ async function handleInteraction(interaction) {
                 return interaction.editReply({ content: `✅ Tài khoản web **${webUser.username}** đã liên kết với Discord này rồi.` });
             }
 
-            // Gộp coin: coin web (web_<id>) + coin Discord -> coin Discord
+            // Gộp coin + ACOIN: ví web (web_<id>) + Discord -> Discord
             const webKey = `web_${webUser.id}`;
             const webBalance = await db.getCoins(webKey);
             let newBalance = await db.getCoins(userId);
             if (webBalance > 0) {
                 newBalance = await db.updateCoins(userId, webBalance);
                 await db.updateCoins(webKey, -webBalance);
+            }
+            const webAcoin = await db.getAcoin(webKey);
+            let newAcoin = await db.getAcoin(userId);
+            if (webAcoin > 0) {
+                newAcoin = await db.updateAcoin(userId, webAcoin);
+                await db.updateAcoin(webKey, -webAcoin);
             }
             await db.updateWebUser(webUser.id, { discord_id: userId });
             await saveDiscordProfile(interaction.user);

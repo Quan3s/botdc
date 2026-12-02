@@ -802,6 +802,7 @@ function applyUser() {
   // Token vẫn hiển thị sau khi liên kết; linked-note chỉ là thông tin bổ sung.
   ['#link-box', '#copy-token-btn', '#regen-token-btn'].forEach(sel => $(sel)?.classList.remove('hidden'));
   $('#linked-note').classList.toggle('hidden', !u.linked);
+  $('#unlink-discord-btn')?.classList.toggle('hidden', !u.linked);
   syncTwofaChrome();
   loadTwofaInfo().catch(() => {});
   setUnreadCount(u.unreadMessages != null ? u.unreadMessages : state.chat.unread);
@@ -3329,6 +3330,30 @@ $('#regen-token-btn').addEventListener('click', () => {
     ],
   });
 });
+$('#unlink-discord-btn')?.addEventListener('click', () => {
+  if (!state.user || !state.user.linked) return;
+  openModal({
+    title: t('profile.unlinkTitle'),
+    body: `<p class="muted">${esc(t('profile.unlinkDesc'))}</p>
+      <label>${esc(t('profile.unlinkPassword'))}<input data-unlink-password type="password" autocomplete="current-password" placeholder="${esc(t('profile.unlinkPasswordPlaceholder'))}" /></label>`,
+    actions: [
+      { label: t('common.cancel'), className: 'btn-ghost', onClick: closeModal },
+      {
+        label: t('profile.unlinkConfirm'), className: 'btn-danger', onClick: async btn => {
+          const password = document.querySelector('#modal-root [data-unlink-password]')?.value || '';
+          if (!password) { toast(t('profile.unlinkPasswordRequired'), 'error'); return; }
+          btn.disabled = true;
+          try {
+            await api('/api/profile/unlink-discord', { method: 'POST', body: JSON.stringify({ password }) });
+            closeModal();
+            await refreshUser();
+            toast(t('profile.unlinkDone'));
+          } catch (err) { toast(err.message, 'error'); btn.disabled = false; }
+        },
+      },
+    ],
+  });
+});
 $('#twofa-toggle-btn').addEventListener('click', async e => {
   const enabled = !!(state.user && state.user.twofaEnabled);
   if (enabled) {
@@ -3664,6 +3689,11 @@ async function loadAdminEconomy() {
     $('#admin-topup-fee-bank').value = c.topupFees.bank;
     $('#admin-topup-fee-card').value = c.topupFees.card;
     if ($('#admin-reward-google')) $('#admin-reward-google').value = c.googleReward;
+    if (c.googleReward) {
+      state.googleReward = c.googleReward;
+      const pill = $('#gmail-reward-pill');
+      if (pill) setText(pill, t('gmail.rewardPill', { reward: num(c.googleReward) }));
+    }
     $('#admin-exchange-rate').value = c.coinPerAcoin;
     const orders = await api('/api/admin/topup/orders?limit=20');
     $('#admin-topup-orders').innerHTML = (orders.orders || []).length
