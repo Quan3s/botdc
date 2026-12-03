@@ -3037,3 +3037,22 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
   #view-cloud-manager .cm-device-actions { gap: 5px; margin: 0 0 7px; }
   #view-cloud-manager .cm-device-actions .btn { flex: 0 0 auto; min-height: 30px; padding: 5px 7px; font-size: 9px; }
 }
+
+#view-cloud-manager #cookieModal {
+  align-items: center;
+  justify-items: center;
+  padding: 16px;
+  background: rgba(2, 7, 12, 0.84);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+#view-cloud-manager #cookieModal .cookie-modal {
+  width: min(500px, 100%);
+  max-height: min(88vh, 760px);
+  margin: auto;
+}
+@media (max-width: 760px) {
+  #view-cloud-manager #cookieModal { align-items: center; padding: 12px; }
+  #view-cloud-manager #cookieModal .cookie-modal { max-height: 86vh; padding: 15px; }
+  #view-cloud-manager #cookieModal .field textarea { min-height: 112px; }
+}
