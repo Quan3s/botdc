@@ -434,18 +434,18 @@
       for (const device of session.devices) cards.push(deviceCardHtml(cookie, device));
     }
 
-    const addCard = cards.length ? `
+    const addCard = `
       <button class="device-add-card" id="deviceAddCard" type="button" aria-label="Thêm cookie UGPhone">
         <span class="device-add-phone" aria-hidden="true">
           ${icon('i-smartphone')}
           <span>${icon('i-plus')}</span>
         </span>
         <b>Thêm máy</b>
-      </button>` : '';
+      </button>`;
     grid.innerHTML = cards.join('') + addCard;
     grid.classList.toggle('list-mode', viewMode === 'list');
-    grid.style.display = cards.length ? 'grid' : 'none';
-    empty.classList.toggle('hidden', !!cards.length);
+    grid.style.display = 'grid';
+    empty.classList.add('hidden');
     isLoading = false;
     bindCards();
     applySort();
@@ -688,14 +688,14 @@
       if (show) visible += 1;
     }
 
-    grid.style.display = visible ? 'grid' : 'none';
+    grid.style.display = 'grid';
     updateEmptyState(visible, allDevices.length, Boolean(query), filter);
     updateCookieFilterBar();
     updateSelectionUI();
   }
 
   function updateEmptyState(visible, totalDevices, hasQuery, filter) {
-    if (visible > 0) { empty.classList.add('hidden'); return; }
+    if (visible > 0 || totalDevices === 0) { empty.classList.add('hidden'); return; }
 
     const title = $('#emptyTitle');
     const text = $('#emptyText');
@@ -773,8 +773,7 @@
   function setViewMode(mode) {
     viewMode = mode === 'list' ? 'list' : 'grid';
     grid.classList.toggle('list-mode', viewMode === 'list');
-    const visible = $$('.device-card[data-key]', grid).some((card) => !card.classList.contains('is-hidden'));
-    grid.style.display = visible ? 'grid' : 'none';
+    grid.style.display = 'grid';
     const button = $('#viewModeBtn');
     button.setAttribute('aria-pressed', String(viewMode === 'list'));
     button.querySelector('span').textContent = `View mode: ${viewMode === 'list' ? 'Danh sách' : 'Lưới'}`;
@@ -1534,7 +1533,6 @@
   grid.addEventListener('click', (event) => {
     if (event.target.closest?.('#deviceAddCard')) openCookieModal({ tab: 'add' });
   });
-  $('#emptyAddBtn').addEventListener('click', () => openCookieModal({ tab: 'add' }));
   $('#addAnotherBtn').addEventListener('click', () => openCookieModal({ tab: 'add' }));
   $('#emptyTrialBtn').addEventListener('click', () => { renderTrialList(); openModal('trialModal'); });
   $('#emptyClearBtn').addEventListener('click', () => {

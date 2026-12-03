@@ -2904,9 +2904,10 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
 #view-cloud-manager .card-list-info { display: none; }
 #view-cloud-manager .device-grid.list-mode {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 190px));
   align-items: start;
-  gap: 16px;
+  justify-content: start;
+  gap: 12px;
 }
 #view-cloud-manager .device-grid.list-mode .device-card {
   display: flex;
@@ -2979,6 +2980,6 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
   #view-cloud-manager .cm-main-tab { flex: 1; justify-content: center; padding: 8px 9px; font-size: 10.5px; }
   #view-cloud-manager .cm-device-actions { gap: 6px; }
   #view-cloud-manager .cm-device-actions .btn { flex: 1 1 auto; justify-content: center; padding: 7px 9px; font-size: 10px; }
-  #view-cloud-manager .device-grid.list-mode { grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 10px; }
+  #view-cloud-manager .device-grid.list-mode { grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 190px)); gap: 10px; }
   #view-cloud-manager .device-add-card { width: min(100%, 145px); padding: 10px; }
 }
