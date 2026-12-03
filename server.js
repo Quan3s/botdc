@@ -45,6 +45,11 @@ const STAR_DAILY_MAX = 3;
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+// Render/Cloudflare gửi IP thật của client trong X-Forwarded-For. Nếu không bật
+// trust proxy, req.ip là IP của proxy nên rate limit login/Acapcha và whitelist
+// IP sẽ thành giới hạn dùng chung cho toàn site.
+app.set('trust proxy', true);
+
 // Dashboard web + API
 app.use(express.static(path.join(__dirname, 'public')));
 app.use(cloudManager);
