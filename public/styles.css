@@ -2845,6 +2845,15 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
   font-size: 10px;
   text-align: center;
 }
+#view-cloud-manager .cookie-manage-btn .count-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  font-size: 9px;
+}
 #view-cloud-manager #selectAllBtn[aria-pressed="true"] {
   border-color: rgba(125, 255, 196, 0.3);
   color: var(--accent);
@@ -2894,65 +2903,63 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
 }
 #view-cloud-manager .card-list-info { display: none; }
 #view-cloud-manager .device-grid.list-mode {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  align-items: start;
+  gap: 16px;
 }
 #view-cloud-manager .device-grid.list-mode .device-card {
-  display: grid;
-  grid-template-columns: minmax(112px, 150px) minmax(0, 1fr);
-  min-height: 132px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 #view-cloud-manager .device-grid.list-mode .card-screen {
-  grid-column: 1;
-  grid-row: 1;
-  min-height: 132px;
-  height: 100%;
-  aspect-ratio: auto;
+  height: auto;
+  min-height: 0;
+  aspect-ratio: 9 / 16;
 }
-#view-cloud-manager .device-grid.list-mode .screen-bottom { display: none; }
-#view-cloud-manager .device-grid.list-mode .card-foot {
-  grid-column: 2;
-  grid-row: 1;
+#view-cloud-manager .device-add-card {
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: center;
-  gap: 10px;
-  padding: 12px 15px;
-  border-top: 0;
-  border-left: 1px solid var(--panel-border);
-}
-#view-cloud-manager .device-grid.list-mode .card-list-info {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
   min-width: 0;
-}
-#view-cloud-manager .device-grid.list-mode .card-list-info b {
-  overflow: hidden;
+  min-height: 390px;
+  aspect-ratio: 9 / 16;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  border: 1px dashed rgba(125, 255, 196, 0.35);
+  border-radius: var(--radius);
+  background: linear-gradient(160deg, rgba(125, 255, 196, 0.07), rgba(111, 214, 255, 0.025));
   color: var(--text);
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease, transform 0.18s ease;
 }
-#view-cloud-manager .device-grid.list-mode .card-list-info span {
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 10.5px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+#view-cloud-manager .device-add-card:hover {
+  transform: translateY(-3px);
+  border-color: var(--accent);
+  background: linear-gradient(160deg, rgba(125, 255, 196, 0.13), rgba(111, 214, 255, 0.06));
 }
-#view-cloud-manager .device-grid.list-mode .cookie-chip { max-width: 100%; }
-#view-cloud-manager .device-grid.list-mode .foot-actions { justify-content: flex-start; }
+#view-cloud-manager .device-add-icon {
+  display: grid;
+  width: 54px;
+  height: 54px;
+  place-items: center;
+  border: 1px solid rgba(125, 255, 196, 0.32);
+  border-radius: 18px;
+  background: rgba(125, 255, 196, 0.1);
+  color: var(--accent);
+}
+#view-cloud-manager .device-add-card b { font-size: 13px; }
+#view-cloud-manager .device-add-card small { color: var(--muted); font-size: 11px; }
 
 @media (max-width: 760px) {
   #view-cloud-manager .cm-main-tabs { width: 100%; }
   #view-cloud-manager .cm-main-tab { flex: 1; justify-content: center; padding: 8px 9px; font-size: 10.5px; }
   #view-cloud-manager .cm-device-actions { gap: 6px; }
   #view-cloud-manager .cm-device-actions .btn { flex: 1 1 auto; justify-content: center; padding: 7px 9px; font-size: 10px; }
-  #view-cloud-manager .device-grid.list-mode .device-card { grid-template-columns: 90px minmax(0, 1fr); min-height: 118px; }
-  #view-cloud-manager .device-grid.list-mode .card-screen { min-height: 118px; }
-  #view-cloud-manager .device-grid.list-mode .card-foot { gap: 7px; padding: 8px 9px; }
-  #view-cloud-manager .device-grid.list-mode .foot-actions { flex-wrap: wrap; }
+  #view-cloud-manager .device-grid.list-mode { grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 10px; }
+  #view-cloud-manager .device-add-card { min-height: 330px; padding: 16px; }
 }
