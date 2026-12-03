@@ -20,6 +20,8 @@
   let appConfig = { hanami: false, defaultServer: 'SG' };
   let sessions = new Map();       // cookieId -> { devices, error, loadedAt }
   let cardMeta = new Map();       // deviceKey -> { card, cookieId, cookie, device, key, sid }
+  let selectedKeys = new Set();
+  let viewMode = 'grid';
   let frames = new Map();         // deviceKey -> player record
   let liveKeys = new Set();
   let sessionCache = new Map();   // deviceKey -> { session, at, promise }
@@ -408,18 +410,21 @@
     lastGridSignature = '';
     destroyFrames();
     cardMeta.clear();
+    selectedKeys.clear();
     grid.innerHTML = Array.from({ length: Math.max(1, Math.min(8, count)) }).map(() => `
       <div class="skeleton-card" aria-hidden="true">
         <div class="skeleton-screen"></div>
         <div class="skeleton-foot"></div>
       </div>`).join('');
-    grid.style.display = 'grid';
+    grid.classList.toggle('list-mode', viewMode === 'list');
+    grid.style.display = viewMode === 'list' ? 'flex' : 'grid';
     empty.classList.add('hidden');
   }
 
   function rebuildGrid() {
     destroyFrames();
     cardMeta.clear();
+    selectedKeys.clear();
     lastGridSignature = gridSignature();
 
     const cards = [];
@@ -430,7 +435,8 @@
     }
 
     grid.innerHTML = cards.join('');
-    grid.style.display = cards.length ? 'grid' : 'none';
+    grid.classList.toggle('list-mode', viewMode === 'list');
+    grid.style.display = cards.length ? (viewMode === 'list' ? 'flex' : 'grid') : 'none';
     empty.classList.toggle('hidden', !!cards.length);
     isLoading = false;
     bindCards();
@@ -455,7 +461,7 @@
     const name = device.alias_name || device.device_id || 'Cloud phone';
     const sub = [device.config_name, device.network_name, device.device_id].filter(Boolean).join(' · ');
 
-    return `<article class="device-card ${liveKeys.has(k) ? 'live' : ''} ${online ? '' : 'offline'}"
+    return `<article class="device-card ${liveKeys.has(k) ? 'live' : ''} ${online ? '' : 'offline'} ${selectedKeys.has(k) ? 'selected' : ''}"
       data-key="${esc(k)}" data-sid="${esc(device.service_id)}" data-cookie="${esc(cookie.id)}"
       data-search="${esc(search)}" data-online="${online ? '1' : '0'}">
       <div class="card-screen" data-screen>
@@ -471,12 +477,20 @@
           <div class="device-name">${esc(name)}</div>
           <div class="device-sub">${esc(sub || cookie.name)}</div>
         </div>
+        <label class="card-select" title="Chọn máy">
+          <input type="checkbox" data-select aria-label="Chọn ${esc(name)}" ${selectedKeys.has(k) ? 'checked' : ''}>
+          <span></span>
+        </label>
         <button class="screen-play" type="button" data-live aria-label="${liveKeys.has(k) ? 'Tắt stream' : 'Bật stream'}">
           ${icon(liveKeys.has(k) ? 'i-stop' : 'i-play', 22)}
         </button>
         <div class="player-overlay hidden" data-overlay></div>
       </div>
       <div class="card-foot">
+        <div class="card-list-info">
+          <b>${esc(name)}</b>
+          <span>${esc(sub || cookie.name)}</span>
+        </div>
         <div class="cookie-chip"><span class="dot"></span><span>${esc(cookie.name)}</span></div>
         <div class="foot-actions">
           <button class="foot-btn" type="button" data-live title="Bật/tắt stream">
@@ -508,6 +522,14 @@
       const screen = card.querySelector('[data-screen]');
       const img = card.querySelector('.snapshot');
       const shimmer = card.querySelector('.screen-shimmer');
+      const select = card.querySelector('[data-select]');
+      select?.closest('.card-select')?.addEventListener('click', (event) => event.stopPropagation());
+      select?.addEventListener('change', () => {
+        if (select.checked) selectedKeys.add(k);
+        else selectedKeys.delete(k);
+        card.classList.toggle('selected', select.checked);
+        updateSelectionUI();
+      });
       if (img) {
         img.addEventListener('load', () => shimmer?.remove());
         img.addEventListener('error', () => {
@@ -650,12 +672,18 @@
       if (show && filter === 'expiring') show = expiring;
 
       card.classList.toggle('is-hidden', !show);
+      if (!show && selectedKeys.delete(k)) {
+        card.classList.remove('selected');
+        const select = card.querySelector('[data-select]');
+        if (select) select.checked = false;
+      }
       if (show) visible += 1;
     }
 
-    grid.style.display = visible ? 'grid' : 'none';
+    grid.style.display = visible ? (viewMode === 'list' ? 'flex' : 'grid') : 'none';
     updateEmptyState(visible, allDevices.length, Boolean(query), filter);
     updateCookieFilterBar();
+    updateSelectionUI();
   }
 
   function updateEmptyState(visible, totalDevices, hasQuery, filter) {
@@ -716,6 +744,33 @@
     $('#kpiStream').textContent = String(frames.size);
     $('#kpiSoon').textContent = String(soon);
     $('#cookieCount').textContent = String(cookies.length);
+    $('#cloudPhoneCount').textContent = String(devices.length);
+  }
+
+  function updateSelectionUI() {
+    const visibleCards = $$('.device-card[data-key]', grid).filter((card) => !card.classList.contains('is-hidden'));
+    const selectedVisible = visibleCards.filter((card) => selectedKeys.has(card.dataset.key)).length;
+    const selectAll = $('#selectAllBtn');
+    const share = $('#shareSelectedBtn');
+    if (selectAll) {
+      const allSelected = visibleCards.length > 0 && selectedVisible === visibleCards.length;
+      selectAll.setAttribute('aria-pressed', String(allSelected));
+      selectAll.querySelector('span').textContent = allSelected ? 'Bỏ chọn' : 'Chọn tất cả';
+      selectAll.disabled = visibleCards.length === 0;
+    }
+    if (share) share.disabled = selectedKeys.size === 0;
+    $('#selectedCount').textContent = String(selectedKeys.size);
+  }
+
+  function setViewMode(mode) {
+    viewMode = mode === 'list' ? 'list' : 'grid';
+    grid.classList.toggle('list-mode', viewMode === 'list');
+    const visible = $$('.device-card[data-key]', grid).some((card) => !card.classList.contains('is-hidden'));
+    grid.style.display = visible ? (viewMode === 'list' ? 'flex' : 'grid') : 'none';
+    const button = $('#viewModeBtn');
+    button.setAttribute('aria-pressed', String(viewMode === 'list'));
+    button.querySelector('span').textContent = `View mode: ${viewMode === 'list' ? 'Danh sách' : 'Lưới'}`;
+    button.querySelector('use').setAttribute('href', `/cloud-manager/icons.svg#${viewMode === 'list' ? 'i-layers' : 'i-grid'}`);
   }
 
   function updateFooter() {
@@ -1295,6 +1350,37 @@
     return promise;
   }
 
+  async function shareSelectedDevices() {
+    const metas = [...selectedKeys].map((key) => cardMeta.get(key)).filter(Boolean);
+    if (!metas.length) {
+      toast('Chọn ít nhất một máy để tạo link chia sẻ.', 'warn');
+      return;
+    }
+
+    const button = $('#shareSelectedBtn');
+    button.disabled = true;
+    try {
+      const links = await Promise.all(metas.map(async (meta) => {
+        const { token } = await shareFor(meta);
+        return new URL(`/cloud-manager/ug?token=${encodeURIComponent(token)}`, window.location.origin).href;
+      }));
+      $('#shareLinksValue').value = links.join('\n');
+      openModal('shareLinksModal');
+      try {
+        await navigator.clipboard.writeText(links.join('\n'));
+        toast(`Đã tạo và sao chép ${links.length} link chia sẻ.`, 'ok');
+      } catch {
+        $('#shareLinksValue').focus();
+        $('#shareLinksValue').select();
+        toast(`Đã tạo ${links.length} link. Chọn nội dung để sao chép thủ công.`, 'info');
+      }
+    } catch (error) {
+      toast(error.message || 'Không tạo được link chia sẻ.', 'error');
+    } finally {
+      updateSelectionUI();
+    }
+  }
+
   function openFullscreen(meta) {
     const win = window.open('', '_blank');
     if (!win) {
@@ -1400,6 +1486,32 @@
   }
 
   /* ============================== events ============================== */
+
+  $('#selectAllBtn').addEventListener('click', () => {
+    const cards = $$('.device-card[data-key]', grid).filter((card) => !card.classList.contains('is-hidden'));
+    const selectAll = cards.length > 0 && !cards.every((card) => selectedKeys.has(card.dataset.key));
+    for (const card of cards) {
+      const k = card.dataset.key;
+      const select = card.querySelector('[data-select]');
+      if (selectAll) selectedKeys.add(k);
+      else selectedKeys.delete(k);
+      if (select) select.checked = selectAll;
+      card.classList.toggle('selected', selectAll);
+    }
+    updateSelectionUI();
+  });
+  $('#shareSelectedBtn').addEventListener('click', shareSelectedDevices);
+  $('#viewModeBtn').addEventListener('click', () => setViewMode(viewMode === 'grid' ? 'list' : 'grid'));
+  $('#copyShareLinksBtn').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText($('#shareLinksValue').value);
+      toast('Đã sao chép danh sách link.', 'ok');
+    } catch (error) {
+      toast('Không sao chép được. Hãy chọn và sao chép link thủ công.', 'warn');
+      $('#shareLinksValue').focus();
+      $('#shareLinksValue').select();
+    }
+  });
 
   $('#refreshBtn').addEventListener('click', async () => {
     const button = $('#refreshBtn');

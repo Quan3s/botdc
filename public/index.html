@@ -612,7 +612,7 @@
 <section class="workspace-head">
       <div class="workspace-title">
         <span class="eyebrow"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-cloud"></use></svg> CLOUD MANAGER</span>
-        <h1>Lưới máy ảo</h1>
+        <h1>Quản lý Cloud Phone</h1>
         <p>Dán cookie UGPhone để máy xuất hiện ngay trong lưới. Bấm vào màn hình để stream, hoặc mở toàn màn hình.</p>
       </div>
       <div class="kpis">
@@ -634,6 +634,13 @@
         </div>
       </div>
     </section>
+
+    <nav class="cm-main-tabs" aria-label="Cloud Phone">
+      <button class="cm-main-tab active" type="button" aria-current="page">
+        <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-cloud"></use></svg>
+        <span>Cloud Phone</span><b id="cloudPhoneCount">0</b>
+      </button>
+    </nav>
 
     <section class="toolbar glass" aria-label="Bộ lọc">
       <div class="search-box">
@@ -671,6 +678,21 @@
       </div>
     </section>
 
+    <div class="cm-device-actions" aria-label="Thao tác danh sách máy">
+      <button class="btn btn-soft" id="selectAllBtn" type="button" aria-pressed="false">
+        <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-check"></use></svg>
+        <span>Chọn tất cả</span>
+      </button>
+      <button class="btn btn-soft" id="shareSelectedBtn" type="button" disabled>
+        <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-send"></use></svg>
+        <span>Link chia sẻ</span><b id="selectedCount">0</b>
+      </button>
+      <button class="btn btn-ghost" id="viewModeBtn" type="button" aria-pressed="false">
+        <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-grid"></use></svg>
+        <span>View mode: Lưới</span>
+      </button>
+    </div>
+
     <div class="filter-bar hidden" id="cookieFilterBar">
       <span class="filter-bar-label"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-cookie"></use></svg> Đang xem</span>
       <span class="filter-chip" id="cookieFilterName"></span>
@@ -698,6 +720,25 @@
       <span>Cookie chỉ lưu trong <b>localStorage</b> của trình duyệt này.</span>
       <span id="footerStats">0 máy · 0 online</span>
     </footer>
+
+<div class="modal hidden" id="shareLinksModal" role="dialog" aria-modal="true" aria-labelledby="shareLinksTitle">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div class="modal-title">
+        <span class="modal-icon"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-send"></use></svg></span>
+        <div><h3 id="shareLinksTitle">Link chia sẻ Cloud Phone</h3><p>Mỗi link chỉ chia sẻ một máy và hết hạn sau thời gian giới hạn.</p></div>
+      </div>
+      <button class="icon-btn" type="button" data-close="shareLinksModal" aria-label="Đóng">
+        <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-x"></use></svg>
+      </button>
+    </div>
+    <textarea id="shareLinksValue" class="input textarea" readonly rows="5" aria-label="Danh sách link chia sẻ"></textarea>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" type="button" data-close="shareLinksModal">Đóng</button>
+      <button class="btn btn-primary" id="copyShareLinksBtn" type="button"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-copy"></use></svg> Sao chép</button>
+    </div>
+  </div>
+</div>
 
 <!-- ============ COOKIE MODAL ============ -->
 <div class="modal hidden" id="cookieModal" role="dialog" aria-modal="true" aria-labelledby="cookieModalTitle">
