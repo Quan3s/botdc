@@ -672,8 +672,15 @@ a.nav-item { text-decoration: none; }
     radial-gradient(760px 520px at 105% 5%, rgba(111,214,255,.16), transparent 58%),
     radial-gradient(700px 620px at 55% 115%, rgba(255,215,106,.06), transparent 60%);
 }
-/* Classic giữ nền cũ: không dùng ảnh nền dashboard. */
-[data-theme="classic"] body { background-image: none; }
+/* Wallpaper do admin cấu hình áp dụng cả ở theme Classic và màn hình đăng nhập. */
+[data-theme="classic"] body {
+  background-image:
+    linear-gradient(180deg, rgba(3, 10, 16, 0.28), rgba(3, 10, 16, 0.62)),
+    var(--wallpaper);
+  background-size: cover, cover;
+  background-position: center, center;
+  background-attachment: fixed, fixed;
+}
 
 [data-theme="bubble"] .auth-glow { background: radial-gradient(circle, rgba(125,255,196,.3), transparent 65%); }
 [data-theme="bubble"] .card,
@@ -2057,7 +2064,7 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
 #view-cloud-manager .alert-actions { display: flex; gap: 6px; margin-left: auto; }
 #view-cloud-manager .device-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(238px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
   gap: 18px;
   align-items: start;
 }
@@ -2680,7 +2687,7 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
 #view-cloud-manager .content { padding: 18px 16px 30px; }
 #view-cloud-manager .topbar-inner { padding: 10px 16px; gap: 10px; }
 #view-cloud-manager .topbar-actions .btn { padding: 9px 12px; }
-#view-cloud-manager .device-grid { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px; }
+#view-cloud-manager .device-grid { grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 14px; }
 #view-cloud-manager .kpi { padding: 10px 11px; }
 #view-cloud-manager .kpi b { font-size: 18px; }
 #view-cloud-manager .kpi-icon { width: 32px; height: 32px; flex-basis: 32px; border-radius: 10px; }
@@ -2705,7 +2712,7 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
 #view-cloud-manager .toolbar-right { width: 100%; }
 #view-cloud-manager .toolbar-right .select-wrap { flex: 1; }
 #view-cloud-manager .toolbar-right .select-wrap.compact select { width: 100%; }
-#view-cloud-manager .device-grid { grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); gap: 11px; }
+#view-cloud-manager .device-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 14px; }
 #view-cloud-manager .card-foot { padding: 8px 9px; }
 #view-cloud-manager .cookie-chip { max-width: 48%; font-size: 9.5px; }
 #view-cloud-manager .foot-btn { padding: 4px 7px; font-size: 9.5px; }
@@ -2741,11 +2748,11 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
 #view-cloud-manager .kpi-icon .ico { width: 15px; height: 15px; }
 #view-cloud-manager .kpi b { font-size: 17px; }
 #view-cloud-manager .kpi span:not(.kpi-icon) { font-size: 8px; }
-#view-cloud-manager .device-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
-#view-cloud-manager .card-foot { gap: 5px; }
-#view-cloud-manager .cookie-chip { max-width: 42%; }
-#view-cloud-manager .foot-btn span { display: none; }
-#view-cloud-manager .foot-btn { padding: 5px 6px; }
+#view-cloud-manager .device-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 12px; }
+#view-cloud-manager .card-foot { flex-wrap: wrap; gap: 7px; }
+#view-cloud-manager .cookie-chip { flex: 1 1 100%; max-width: 100%; }
+#view-cloud-manager .foot-actions { width: 100%; justify-content: flex-end; }
+#view-cloud-manager .foot-btn { padding: 6px 8px; font-size: 10.5px; }
 #view-cloud-manager .modal-card { padding: 15px; border-radius: 21px; }
 #view-cloud-manager .modal-head { gap: 8px; }
 #view-cloud-manager .modal-title { gap: 9px; }

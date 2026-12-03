@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 <link rel="icon" type="image/png" href="https://i.postimg.cc/gkbfN52c/Logo-asynctas-1x.png" />
-<link rel="stylesheet" href="/styles.css?v=20261203a" />
+<link rel="stylesheet" href="/styles.css?v=20261203b" />
 <script>
   // Áp theme và ngôn ngữ ngay để không bị flash classic / sai ngôn ngữ.
   try { document.documentElement.dataset.theme = localStorage.getItem('asynctas_theme') || 'bubble'; }
@@ -590,19 +590,19 @@
           <span class="status-pill muted-pill" id="lastUpdated">--</span>
           <div class="cm-actions">
             <button class="icon-btn" id="refreshBtn" type="button" title="Tải lại danh sách" aria-label="Tải lại danh sách">
-          <svg class="ico" aria-hidden="true"><use href="/icons.svg#i-refresh"></use></svg>
+          <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-refresh"></use></svg>
         </button>
-            <button class="btn btn-soft" id="trialBtn" type="button" title="Mua trial qua Hanami">
-          <svg class="ico" aria-hidden="true"><use href="/icons.svg#i-gift"></use></svg>
+            <button class="btn btn-soft" id="trialBtn" type="button" title="Mua trial qua Hanami" aria-label="Mua trial qua Hanami">
+          <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-gift"></use></svg>
           <span class="btn-label">Auto trial</span>
           <span class="pulse-dot hidden" id="trialOnDot"></span>
         </button>
-            <button class="btn btn-soft" id="streamAllBtn" type="button" title="Bật/tắt stream mọi máy online">
-          <svg class="ico" aria-hidden="true"><use href="/icons.svg#i-play"></use></svg>
+            <button class="btn btn-soft" id="streamAllBtn" type="button" title="Bật/tắt stream mọi máy online" aria-label="Bật stream mọi máy online">
+          <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-play"></use></svg>
           <span class="btn-label">Stream tất cả</span>
         </button>
-            <button class="btn btn-primary" id="cookieBtn" type="button" title="Quản lý cookie">
-          <svg class="ico" aria-hidden="true"><use href="/icons.svg#i-cookie"></use></svg>
+            <button class="btn btn-primary" id="cookieBtn" type="button" title="Quản lý cookie" aria-label="Quản lý cookie">
+          <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-cookie"></use></svg>
           <span class="btn-label">Cookie</span>
           <span class="count-badge" id="cookieCount">0</span>
         </button>
@@ -611,25 +611,25 @@
 
 <section class="workspace-head">
       <div class="workspace-title">
-        <span class="eyebrow"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-cloud"></use></svg> CLOUD MANAGER</span>
+        <span class="eyebrow"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-cloud"></use></svg> CLOUD MANAGER</span>
         <h1>Lưới máy ảo</h1>
         <p>Dán cookie UGPhone để máy xuất hiện ngay trong lưới. Bấm vào màn hình để stream, hoặc mở toàn màn hình.</p>
       </div>
       <div class="kpis">
         <div class="kpi glass">
-          <span class="kpi-icon"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-smartphone"></use></svg></span>
+          <span class="kpi-icon"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-smartphone"></use></svg></span>
           <div><b id="kpiDevices">0</b><span>Máy ảo</span></div>
         </div>
         <div class="kpi glass">
-          <span class="kpi-icon"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-wifi"></use></svg></span>
+          <span class="kpi-icon"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-wifi"></use></svg></span>
           <div><b id="kpiOnline">0</b><span>Online</span></div>
         </div>
         <div class="kpi glass">
-          <span class="kpi-icon"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-play"></use></svg></span>
+          <span class="kpi-icon"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-play"></use></svg></span>
           <div><b id="kpiStream">0</b><span>Đang stream</span></div>
         </div>
         <div class="kpi glass">
-          <span class="kpi-icon"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-clock"></use></svg></span>
+          <span class="kpi-icon"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-clock"></use></svg></span>
           <div><b id="kpiSoon">0</b><span>Sắp hết hạn</span></div>
         </div>
       </div>
@@ -637,8 +637,8 @@
 
     <section class="toolbar glass" aria-label="Bộ lọc">
       <div class="search-box">
-        <svg class="ico" aria-hidden="true"><use href="/icons.svg#i-search"></use></svg>
-        <input id="search" type="search" placeholder="Tìm tên máy, device id, cookie…" autocomplete="off" spellcheck="false">
+        <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-search"></use></svg>
+        <input id="search" type="search" aria-label="Tìm máy ảo" placeholder="Tìm tên máy, device id, cookie…" autocomplete="off" spellcheck="false">
       </div>
 
       <div class="filter-tabs" id="filterTabs" role="tablist" aria-label="Lọc máy">
@@ -650,7 +650,7 @@
 
       <div class="toolbar-right">
         <label class="select-wrap compact" title="Sắp xếp">
-          <svg class="ico select-ico" aria-hidden="true"><use href="/icons.svg#i-sliders"></use></svg>
+          <svg class="ico select-ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-sliders"></use></svg>
           <select id="sortSelect" aria-label="Sắp xếp">
             <option value="default">Mặc định</option>
             <option value="name">Tên A-Z</option>
@@ -659,7 +659,7 @@
           </select>
         </label>
         <label class="select-wrap compact" title="Tự làm mới">
-          <svg class="ico select-ico" aria-hidden="true"><use href="/icons.svg#i-refresh"></use></svg>
+          <svg class="ico select-ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-refresh"></use></svg>
           <select id="refreshSelect" aria-label="Tự làm mới">
             <option value="0">Không tự làm mới</option>
             <option value="15">15 giây</option>
@@ -672,10 +672,10 @@
     </section>
 
     <div class="filter-bar hidden" id="cookieFilterBar">
-      <span class="filter-bar-label"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-cookie"></use></svg> Đang xem</span>
+      <span class="filter-bar-label"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-cookie"></use></svg> Đang xem</span>
       <span class="filter-chip" id="cookieFilterName"></span>
       <button class="icon-btn tiny" id="clearCookieFilter" type="button" title="Bỏ lọc cookie" aria-label="Bỏ lọc cookie">
-        <svg class="ico" aria-hidden="true"><use href="/icons.svg#i-x"></use></svg>
+        <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-x"></use></svg>
       </button>
     </div>
 
@@ -684,13 +684,13 @@
     <div class="device-grid" id="grid" aria-live="polite"></div>
 
     <div class="empty glass hidden" id="empty">
-      <div class="empty-icon" id="emptyIcon"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-smartphone"></use></svg></div>
+      <div class="empty-icon" id="emptyIcon"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-smartphone"></use></svg></div>
       <h2 id="emptyTitle">Chưa có máy ảo</h2>
       <p id="emptyText">Thêm cookie UGPhone để bắt đầu. Máy sẽ hiện ngay trong lưới, không cần mở trang điều khiển riêng.</p>
       <div class="empty-actions">
-        <button class="btn btn-primary" id="emptyAddBtn" type="button"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-plus"></use></svg> Thêm cookie</button>
-        <button class="btn btn-soft" id="emptyTrialBtn" type="button"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-gift"></use></svg> Mua trial</button>
-        <button class="btn btn-ghost hidden" id="emptyClearBtn" type="button"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-x"></use></svg> Bỏ lọc</button>
+        <button class="btn btn-primary" id="emptyAddBtn" type="button" aria-label="Thêm cookie"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-plus"></use></svg> Thêm cookie</button>
+        <button class="btn btn-soft" id="emptyTrialBtn" type="button" aria-label="Mua trial"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-gift"></use></svg> Mua trial</button>
+        <button class="btn btn-ghost hidden" id="emptyClearBtn" type="button" aria-label="Bỏ lọc"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-x"></use></svg> Bỏ lọc</button>
       </div>
     </div>
 
@@ -704,14 +704,14 @@
   <div class="modal-card cookie-modal">
     <div class="modal-head">
       <div class="modal-title">
-        <span class="modal-icon"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-cookie"></use></svg></span>
+        <span class="modal-icon"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-cookie"></use></svg></span>
         <div>
           <h3 id="cookieModalTitle">Cookie UGPhone</h3>
           <p id="cookieModalSub">Dán Local Storage hoặc chuỗi cookie. Máy sẽ hiện ngay trong lưới sau khi lưu.</p>
         </div>
       </div>
       <button class="icon-btn" type="button" data-close="cookieModal" aria-label="Đóng">
-        <svg class="ico" aria-hidden="true"><use href="/icons.svg#i-x"></use></svg>
+        <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-x"></use></svg>
       </button>
     </div>
 
@@ -730,20 +730,20 @@
         <textarea id="cookieValue" spellcheck="false" placeholder='{"UGPHONE-Token":"…","UGPHONE-ID":"…","UGPHONE-PUBLICKEY":"…","ugBrowserId":"…"}'></textarea>
       </label>
       <div class="field-hint">
-        <svg class="ico" aria-hidden="true"><use href="/icons.svg#i-info"></use></svg>
+        <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-info"></use></svg>
         <span>Dán JSON Local Storage của UGPhone Cloud (khuyến nghị) hoặc chuỗi cookie. Cần có <code>UGPHONE-Token</code>, <code>UGPHONE-ID</code> và <code>UGPHONE-PUBLICKEY</code>.</span>
       </div>
       <div class="form-error" id="cookieError" role="alert"></div>
       <div class="modal-actions">
-        <button class="btn btn-ghost" id="pasteCookieBtn" type="button"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-copy"></use></svg> Dán clipboard</button>
-        <button class="btn btn-primary" id="saveCookieBtn" type="submit"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-check"></use></svg> Lưu &amp; tải máy</button>
+        <button class="btn btn-ghost" id="pasteCookieBtn" type="button"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-copy"></use></svg> Dán clipboard</button>
+        <button class="btn btn-primary" id="saveCookieBtn" type="submit"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-check"></use></svg> Lưu &amp; tải máy</button>
       </div>
     </form>
 
     <div class="pane hidden" id="cookieListPane">
       <div class="cookie-list" id="cookieList"></div>
       <div class="modal-actions">
-        <button class="btn btn-soft" id="addAnotherBtn" type="button"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-plus"></use></svg> Thêm cookie</button>
+        <button class="btn btn-soft" id="addAnotherBtn" type="button"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-plus"></use></svg> Thêm cookie</button>
       </div>
     </div>
   </div>
@@ -754,19 +754,19 @@
   <div class="modal-card trial-modal">
     <div class="modal-head">
       <div class="modal-title">
-        <span class="modal-icon gold"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-gift"></use></svg></span>
+        <span class="modal-icon gold"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-gift"></use></svg></span>
         <div>
           <h3 id="trialModalTitle">Auto trial</h3>
           <p>Mua gói trial 4 giờ qua Hanami cho cookie chưa có máy. Token Hanami nằm ở server.</p>
         </div>
       </div>
       <button class="icon-btn" type="button" data-close="trialModal" aria-label="Đóng">
-        <svg class="ico" aria-hidden="true"><use href="/icons.svg#i-x"></use></svg>
+        <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-x"></use></svg>
       </button>
     </div>
 
     <div class="callout warn hidden" id="trialWarn">
-      <svg class="ico" aria-hidden="true"><use href="/icons.svg#i-alert"></use></svg>
+      <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-alert"></use></svg>
       <span>Server chưa cấu hình <code>HANAMI_TOKEN</code>. Thêm biến môi trường rồi khởi động lại để bật auto trial.</span>
     </div>
 
@@ -795,7 +795,7 @@
     <div class="modal-actions">
       <span class="modal-note" id="trialNote">Chưa chạy lần nào.</span>
       <button class="btn btn-ghost" id="closeTrialBtn" type="button">Đóng</button>
-      <button class="btn btn-primary" id="runTrialBtn" type="button"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-gift"></use></svg> Chạy ngay</button>
+      <button class="btn btn-primary" id="runTrialBtn" type="button" aria-label="Chạy trial ngay"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-gift"></use></svg> Chạy ngay</button>
     </div>
   </div>
 </div>
@@ -805,7 +805,7 @@
   <div class="modal-card confirm-card">
     <div class="modal-head">
       <div class="modal-title">
-        <span class="modal-icon danger"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-alert"></use></svg></span>
+        <span class="modal-icon danger"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-alert"></use></svg></span>
         <div><h3 id="confirmTitle">Xác nhận</h3><p id="confirmText">Bạn chắc chắn?</p></div>
       </div>
     </div>
@@ -1406,8 +1406,8 @@
 <span id="app-version" class="hidden" data-version="0" aria-hidden="true"></span>
 
 <script src="/icons.js?v=20261203a"></script>
-<script src="/i18n.js?v=20261203a"></script>
-<script src="/app.js?v=20261203a"></script>
-<script src="/cloud-manager.js?v=20261203a"></script>
+<script src="/i18n.js?v=20261203b"></script>
+<script src="/app.js?v=20261203b"></script>
+<script src="/cloud-manager.js?v=20261203b"></script>
 </body>
 </html>

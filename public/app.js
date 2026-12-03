@@ -688,6 +688,13 @@ function applyBackground(url) {
   try { localStorage.setItem('asynctas_background', String(url || '')); } catch (e) { /* ignore */ }
 }
 
+async function loadPublicBackground() {
+  try {
+    const data = await api('/api/background');
+    if (data && typeof data.url === 'string') applyBackground(data.url);
+  } catch (e) { /* keep the bundled wallpaper */ }
+}
+
 function updateLanguageChrome() {
   setText('#lang-label', getLanguage() === 'en' ? 'EN' : 'VI');
   document.documentElement.lang = getLanguage();
@@ -1722,6 +1729,61 @@ function renderReviewForm(shop, products) {
   });
 }
 
+function openOrderReviewModal(order) {
+  const shopId = String(order.shopId || '');
+  if (!shopId) { toast(t('orders.reviewNoShop'), 'error'); return; }
+
+  const wrap = document.createElement('div');
+  wrap.innerHTML = `
+    <p class="muted">${esc(t('userShop.reviewDesc'))}</p>
+    <p class="review-order-context">${esc(t('userShop.reviewProduct', { name: order.itemName || '—' }))}</p>
+    <label>${esc(t('userShop.stars'))}<select id="order-review-stars">
+      <option value="5">5</option><option value="4">4</option><option value="3">3</option><option value="2">2</option><option value="1">1</option>
+    </select></label>
+    <label>${esc(t('userShop.reviewContent'))}<textarea id="order-review-content" rows="4" placeholder="${esc(t('userShop.reviewPlaceholder'))}"></textarea></label>`;
+  openModal({
+    title: t('userShop.reviewModalTitle'),
+    body: wrap,
+    actions: [
+      { label: t('auth.cancel'), onClick: closeModal },
+      {
+        label: t('userShop.submitReview'), className: 'btn-primary', onClick: async btn => {
+          const stars = Number(wrap.querySelector('#order-review-stars').value);
+          const content = wrap.querySelector('#order-review-content').value.trim();
+          if (!content) { toast(t('userShop.reviewRequired'), 'error'); return; }
+          btn.disabled = true;
+          try {
+            await api(`/api/user-shop/${encodeURIComponent(shopId)}/review`, {
+              method: 'POST',
+              body: JSON.stringify({ productId: String(order.productId || ''), orderId: String(order.id), stars, content }),
+            });
+            closeModal();
+            toast(t('userShop.reviewSent'));
+            await loadOrders();
+          } catch (err) { btn.disabled = false; toast(err.message, 'error'); }
+        },
+      },
+    ],
+  });
+}
+
+function showUserShopReceipt(order) {
+  const receipt = order || {};
+  const wrap = document.createElement('div');
+  wrap.innerHTML = `
+    <p class="muted">${esc(t('userShop.receiptSuccess'))}</p>
+    <div class="accounts-box">${esc(t('userShop.receiptOrder', { id: receipt.id || '—' }))}\n${esc(t('userShop.receiptItem', { item: receipt.itemName || '—' }))}\n${esc(t('userShop.receiptShop', { shop: receipt.shopName || '—' }))}\n${esc(t('userShop.receiptQuantity', { count: num(receipt.quantity || 1) }))}\n${esc(t('userShop.receiptTotal', { total: priceLabel(receipt.total, receipt.currency) }))}</div>
+    <p class="muted">${esc(t('userShop.receiptHistoryHint'))}</p>`;
+  openModal({
+    title: t('userShop.receiptTitle'),
+    body: wrap,
+    actions: [
+      { label: t('orders.historyAction'), onClick: () => { closeModal(); switchView('orders'); } },
+      { label: t('shop.close'), className: 'btn-primary', onClick: closeModal },
+    ],
+  });
+}
+
 function buyUserShopProduct(productId) {
   const d = state.userShop.detail;
   if (!d) return;
@@ -1745,9 +1807,12 @@ function buyUserShopProduct(productId) {
               method: 'POST', body: JSON.stringify({ productId, quantity }),
             });
             closeModal();
-            toast(t('userShop.buySuccess'));
-            showAccountsModal(product.name, (bought.order && bought.order.accounts) || []);
-            await Promise.all([refreshUser(), loadOrders()]);
+            showUserShopReceipt(bought.order || {
+              itemName: product.name, shopName: d.shop.name, quantity,
+              total: Number(product.price) * quantity, currency: product.currency,
+              accounts: [],
+            });
+            await Promise.allSettled([refreshUser(), loadOrders()]);
             openUserShop(d.shop.id);
           } catch (err) { btn.disabled = false; toast(err.message, 'error'); }
         },
@@ -1796,7 +1861,7 @@ function renderOrders() {
           ${o.sellerId ? `<button class="btn btn-ghost btn-sm" type="button" data-message-seller="${esc(o.sellerId)}" data-message-seller-name="${esc(o.shopName || '')}">${icon('chat', 14)}<span>${esc(t('userShop.messageSeller'))}</span></button>` : ''}
           <button class="btn btn-ghost btn-sm" data-order-action="view" data-id="${esc(o.id)}">${icon('eye', 14)}<span>${esc(t('orders.view'))}</span></button>
           ${/pending/i.test(status) ? `<button class="btn btn-soft btn-sm" data-order-action="complain" data-id="${esc(o.id)}">${icon('complaint', 14)}<span>${esc(t('orders.complain'))}</span></button>` : ''}
-          ${/pending/i.test(status) ? `<button class="btn btn-danger btn-sm" data-order-action="return" data-id="${esc(o.id)}">${icon('refund', 14)}<span>${esc(t('orders.return'))}</span></button>` : ''}
+          ${/pending/i.test(status) && !o.viewed ? `<button class="btn btn-danger btn-sm" data-order-action="return" data-id="${esc(o.id)}">${icon('refund', 14)}<span>${esc(t('orders.return'))}</span></button>` : ''}
           ${isComplaint && isSeller() ? `<button class="btn btn-soft btn-sm" data-order-action="appeal" data-id="${esc(o.id)}">${icon('appeal', 14)}<span>${esc(t('orders.appeal'))}</span></button>` : ''}
         </div>
       </div>`;
@@ -1818,18 +1883,17 @@ async function handleOrderAction(action, id) {
         if (!/đã được xử lý/i.test(err.message || '')) { toast(err.message, 'error'); return; }
         order.status = 'completed';
       }
+      renderOrders();
     }
-    const shopId = String(order.shopId || '');
-    if (!shopId) { toast(t('orders.reviewNoShop'), 'error'); return; }
-    state.userShop.reviewIntent = { shopId, productId: String(order.productId || ''), orderId: String(id) };
-    switchView('user-shop');
-    await openUserShop(shopId);
-    const form = $('#user-shop-review-form');
-    if (form && !form.classList.contains('hidden')) form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    openOrderReviewModal(order);
     return;
   }
   if (action === 'view') {
     const accounts = order.accounts || [];
+    try { await api(`/api/orders/${encodeURIComponent(id)}/view`, { method: 'POST' }); }
+    catch (err) { toast(err.message, 'error'); return; }
+    order.viewed = true;
+    renderOrders();
     openModal({
       title: t('orders.viewTitle'),
       body: `<pre class="accounts-box">${esc(t('orders.viewBody', {
@@ -1842,7 +1906,6 @@ async function handleOrderAction(action, id) {
         { label: t('shop.close'), className: 'btn-primary', onClick: closeModal },
       ],
     });
-    api(`/api/orders/${encodeURIComponent(id)}/view`, { method: 'POST' }).catch(() => {});
     return;
   }
   if (action === 'complain' || action === 'appeal') {
@@ -1850,6 +1913,49 @@ async function handleOrderAction(action, id) {
       await api(`/api/orders/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: JSON.stringify({ reason }) });
       toast(t('orders.actionDone'));
       await loadOrders();
+    });
+    return;
+  }
+  if (action === 'return') {
+    const refund = Math.floor((Number(order.total) || 0) * 0.9);
+    const retained = Math.max(0, (Number(order.total) || 0) - refund);
+    const wrap = document.createElement('div');
+    wrap.innerHTML = `<p>${esc(t('orders.returnConfirm', {
+      refund: priceLabel(refund, order.currency),
+      retained: priceLabel(retained, order.currency),
+    }))}</p>`;
+    openModal({
+      title: t('orders.returnConfirmTitle'),
+      body: wrap,
+      actions: [
+        { label: t('auth.cancel'), onClick: closeModal },
+        {
+          label: t('orders.returnConfirmAction'), className: 'btn-danger', onClick: async btn => {
+            btn.disabled = true;
+            try {
+              const result = await api(`/api/orders/${encodeURIComponent(id)}/return`, { method: 'POST' });
+              await Promise.allSettled([loadOrders(), refreshUser()]);
+              const refunded = Number(result.refund) || 0;
+              const kept = Math.max(0, (Number(order.total) || 0) - refunded);
+              const receipt = document.createElement('div');
+              receipt.innerHTML = `<p>${esc(t('orders.returnResult', {
+                refund: priceLabel(refunded, order.currency),
+                retained: priceLabel(kept, order.currency),
+                rate: Math.round(Number(result.refundRate || 0.9) * 100),
+              }))}</p>`;
+              closeModal();
+              openModal({
+                title: t('orders.returnResultTitle'),
+                body: receipt,
+                actions: [
+                  { label: t('orders.historyAction'), className: 'btn-primary', onClick: () => { closeModal(); switchView('orders'); } },
+                  { label: t('shop.close'), onClick: closeModal },
+                ],
+              });
+            } catch (err) { btn.disabled = false; toast(err.message, 'error'); }
+          },
+        },
+      ],
     });
     return;
   }
@@ -4778,7 +4884,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) chec
   updateLanguageChrome();
   updateSellerLinesCount();
   try {
-    const data = await api('/api/me');
+    const [data] = await Promise.all([api('/api/me'), loadPublicBackground()]);
     const user = data.user || data;
     if (user) {
       await enterApp(user);

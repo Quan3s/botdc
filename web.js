@@ -666,6 +666,11 @@ router.get('/api/version', ah(async (req, res) => {
     res.json({ version: await db.getCoinVersion(balanceKey(req.webUser)) });
 }));
 
+router.get('/api/background', ah(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ url: (await db.getKv('admin_background_url')) || DEFAULT_BACKGROUND_URL });
+}));
+
 /** Acapcha: tạo challenge cho form đăng nhập/đăng ký (không cần session). */
 router.post('/api/acapcha/challenge', ah(async (req, res) => {
     const ip = req.ip || 'unknown';

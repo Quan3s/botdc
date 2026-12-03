@@ -471,7 +471,7 @@
           <div class="device-name">${esc(name)}</div>
           <div class="device-sub">${esc(sub || cookie.name)}</div>
         </div>
-        <button class="screen-play" type="button" data-live aria-label="Bật hoặc tắt stream">
+        <button class="screen-play" type="button" data-live aria-label="${liveKeys.has(k) ? 'Tắt stream' : 'Bật stream'}">
           ${icon(liveKeys.has(k) ? 'i-stop' : 'i-play', 22)}
         </button>
         <div class="player-overlay hidden" data-overlay></div>
@@ -1348,6 +1348,8 @@
     button.classList.toggle('is-active', streamAll);
     const label = button.querySelector('.btn-label');
     if (label) label.textContent = streamAll ? 'Tắt stream' : 'Stream tất cả';
+    button.setAttribute('aria-label', streamAll ? 'Tắt tất cả stream' : 'Bật stream mọi máy online');
+    button.setAttribute('aria-pressed', streamAll ? 'true' : 'false');
     const use = button.querySelector('use');
     if (use) use.setAttribute('href', streamAll ? '/cloud-manager/icons.svg#i-stop' : '/cloud-manager/icons.svg#i-play');
   }

@@ -265,6 +265,7 @@ function publicHistoryOrder(order, viewerId = null) {
         total: Number(order.total) || 0,
         currency: order.currency === 'acoin' ? 'acoin' : 'coin',
         status: order.status || 'pending',
+        viewed: !!order.viewed,
         createdAt: order.createdAt || order.created_at,
     };
     if (viewerId && String(order.buyer_id) === String(viewerId)) {
@@ -1016,7 +1017,7 @@ router.post('/api/orders/:id/return', requireAuth, ah(async (req, res) => {
     }
     await updateOrderAndHistory(order, { status: 'returned', payout_state: 'returned', seller_amount: 0 });
     hook('web:order:return', { id: order.id, refund });
-    res.json({ ok: true, refund });
+    res.json({ ok: true, refund, refundRate: REFUND_RATE });
 }));
 
 router.post('/api/orders/:id/appeal', requireAuth, requireSeller, ah(async (req, res) => {
@@ -1196,6 +1197,7 @@ module.exports = {
     balanceKey,
     summaryForUser,
     publicProduct,
+    publicHistoryOrder,
     publicShop: shopSummary,
     publicOrder,
     parsePrice,
