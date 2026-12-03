@@ -1,6 +1,7 @@
 /**
- * Acapcha: captcha tự làm, không gọi API ngoài, không dependency ngoài crypto + database.
- * Bài trace gồm 3 điểm trên bàn 300x120; token chỉ được lưu dưới dạng hash trong KV.
+ * Acapcha: captcha tự làm, không gọi API ngoài, không dependency ngoài crypto + zlib + database.
+ * Server tự vẽ 3 điểm mục tiêu vào ảnh PNG 300x120 và chỉ trả ảnh + token.
+ * Toạ độ 3 điểm không bao giờ rời khỏi server; client chỉ gửi lại đường vẽ.
  */
 'use strict';
 const crypto = require('crypto');
@@ -8,98 +9,246 @@ const zlib = require('zlib');
 const db = require('./database');
 
 const KV_PREFIX = 'acapcha:';
-/** Thời hạn challenge: 3 phút. */
-const TTL_MS = 3 * 60 * 1000;
+/** Thử thách chỉ sống 90 giây: đủ để kéo, quá ngắn để dò/brute-force. */
+const TTL_MS = 90 * 1000;
 
 const BOARD_WIDTH = 300;
 const BOARD_HEIGHT = 120;
 const TARGET_COUNT = 3;
-const HIT_RADIUS = 26;
+/** Dung sai tối đa 18/300 đơn vị (yêu cầu ≤ ~20/300). */
+const HIT_RADIUS = 18;
+const MIN_TRACE_POINTS = 10;
+const MIN_TRACE_LENGTH = 250;
+const MAX_STEP = 250;
 
 function sha256(value) {
     return crypto.createHash('sha256').update(String(value == null ? '' : value)).digest('hex');
 }
 
-const CRC_TABLE = Array.from({ length: 256 }, (_, value) => {
-    let crc = value;
-    for (let bit = 0; bit < 8; bit++) crc = (crc & 1) ? (0xedb88320 ^ (crc >>> 1)) : (crc >>> 1);
-    return crc >>> 0;
-});
+/** Sinh 3 mục tiêu ngẫu nhiên toàn bàn, x tăng dần và cách nhau đủ xa để thứ tự rõ ràng. */
+function makeTargets() {
+    const minX = 20;
+    const maxX = BOARD_WIDTH - 20;
+    const minY = 20;
+    const maxY = BOARD_HEIGHT - 20;
+    for (let attempt = 0; attempt < 100; attempt++) {
+        const xs = [
+            crypto.randomInt(minX, maxX + 1),
+            crypto.randomInt(minX, maxX + 1),
+            crypto.randomInt(minX, maxX + 1),
+        ].sort((a, b) => a - b);
+        if (xs[1] - xs[0] < 55 || xs[2] - xs[1] < 55) continue;
+        return xs.map(x => ({ x, y: crypto.randomInt(minY, maxY + 1) }));
+    }
+    // Dự phòng cực hiếm: 3 dải cố định, vẫn không trả toạ độ ra ngoài.
+    return [35, 150, 265].map(x => ({ x, y: crypto.randomInt(minY, maxY + 1) }));
+}
+
+// ==================== PNG tối giản (không dependency) ====================
+
+const CRC_TABLE = (() => {
+    const table = new Int32Array(256);
+    for (let n = 0; n < 256; n++) {
+        let c = n;
+        for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+        table[n] = c;
+    }
+    return table;
+})();
+
+function crc32(buf) {
+    let c = 0xffffffff;
+    for (const byte of buf) c = CRC_TABLE[(c ^ byte) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+}
 
 function pngChunk(type, data) {
-    const name = Buffer.from(type, 'ascii');
     const length = Buffer.alloc(4);
-    length.writeUInt32BE(data.length);
-    let crc = 0xffffffff;
-    for (const byte of Buffer.concat([name, data])) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
-    const checksum = Buffer.alloc(4);
-    checksum.writeUInt32BE((crc ^ 0xffffffff) >>> 0);
-    return Buffer.concat([length, name, data, checksum]);
+    length.writeUInt32BE(data.length, 0);
+    const name = Buffer.from(type, 'ascii');
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(Buffer.concat([name, data])), 0);
+    return Buffer.concat([length, name, data, crc]);
 }
 
-/** Render target locations into pixels so the challenge response contains no coordinate data. */
-function renderTargets(targets) {
-    const pixels = Buffer.alloc(BOARD_WIDTH * BOARD_HEIGHT * 4);
-    const setPixel = (x, y, color) => {
-        if (x < 0 || x >= BOARD_WIDTH || y < 0 || y >= BOARD_HEIGHT) return;
-        const offset = (y * BOARD_WIDTH + x) * 4;
-        pixels[offset] = color[0];
-        pixels[offset + 1] = color[1];
-        pixels[offset + 2] = color[2];
-        pixels[offset + 3] = color[3];
+function encodePng(width, height, rgba) {
+    const stride = width * 4;
+    const raw = Buffer.alloc((stride + 1) * height);
+    for (let y = 0; y < height; y++) {
+        raw[y * (stride + 1)] = 0; // filter: none
+        rgba.copy(raw, y * (stride + 1) + 1, y * stride, (y + 1) * stride);
+    }
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(width, 0);
+    ihdr.writeUInt32BE(height, 4);
+    ihdr[8] = 8;  // bit depth
+    ihdr[9] = 6;  // RGBA
+    ihdr[10] = 0; // compression
+    ihdr[11] = 0; // filter
+    ihdr[12] = 0; // interlace
+    return Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        pngChunk('IHDR', ihdr),
+        pngChunk('IDAT', zlib.deflateSync(raw, { level: 9 })),
+        pngChunk('IEND', Buffer.alloc(0)),
+    ]);
+}
+
+const DIGITS = {
+    '1': ['00100', '01100', '00100', '00100', '00100', '00100', '01110'],
+    '2': ['01110', '10001', '00001', '00010', '00100', '01000', '11111'],
+    '3': ['11110', '00001', '00001', '01110', '00001', '00001', '11110'],
+};
+
+/** Bộ vẽ pixel đơn giản trên buffer RGBA. */
+function makeCanvas(width, height, scale) {
+    const rgba = Buffer.alloc(width * height * 4);
+    const px = (x, y, r, g, b, a) => {
+        const ix = Math.round(x);
+        const iy = Math.round(y);
+        if (ix < 0 || iy < 0 || ix >= width || iy >= height) return;
+        const off = (iy * width + ix) * 4;
+        const alpha = Math.max(0, Math.min(255, a)) / 255;
+        const inv = 1 - alpha;
+        rgba[off] = Math.round(r * alpha + rgba[off] * inv);
+        rgba[off + 1] = Math.round(g * alpha + rgba[off + 1] * inv);
+        rgba[off + 2] = Math.round(b * alpha + rgba[off + 2] * inv);
+        rgba[off + 3] = Math.min(255, Math.round(255 * alpha + rgba[off + 3] * inv));
     };
-    const digit = [
-        [[0, 0], [1, 0], [2, 0], [2, 1], [2, 2], [2, 3], [2, 4], [1, 4], [0, 4], [0, 3], [0, 2], [0, 1]],
-        [[1, 0], [0, 1], [1, 1], [1, 2], [1, 3], [1, 4], [0, 4], [2, 4]],
-        [[0, 0], [1, 0], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2], [0, 3], [0, 4], [1, 4], [2, 4]],
-    ];
-    for (let index = 0; index < targets.length; index++) {
-        const { x, y } = targets[index];
-        for (let py = Math.floor(y) - 13; py <= Math.ceil(y) + 13; py++) {
-            for (let px = Math.floor(x) - 13; px <= Math.ceil(x) + 13; px++) {
-                const distance = Math.hypot(px - x, py - y);
-                if (distance <= 12 && distance >= 10) setPixel(px, py, [57, 245, 138, 255]);
-                else if (distance < 9) setPixel(px, py, [57, 245, 138, 38]);
+    const disc = (cx, cy, radius, r, g, b, a) => {
+        const rad = Math.max(0.5, radius);
+        const x0 = Math.floor(cx - rad);
+        const x1 = Math.ceil(cx + rad);
+        const y0 = Math.floor(cy - rad);
+        const y1 = Math.ceil(cy + rad);
+        const rad2 = rad * rad;
+        for (let y = y0; y <= y1; y++) {
+            for (let x = x0; x <= x1; x++) {
+                const dx = x - cx;
+                const dy = y - cy;
+                if (dx * dx + dy * dy <= rad2) px(x, y, r, g, b, a);
             }
         }
-        const glyph = digit[index];
-        for (const [gx, gy] of glyph) setPixel(Math.round(x) + gx - 1, Math.round(y) + gy - 2, [57, 245, 138, 255]);
-    }
-
-    const scanlines = Buffer.alloc((BOARD_WIDTH * 4 + 1) * BOARD_HEIGHT);
-    for (let y = 0; y < BOARD_HEIGHT; y++) {
-        const row = y * (BOARD_WIDTH * 4 + 1);
-        pixels.copy(scanlines, row + 1, y * BOARD_WIDTH * 4, (y + 1) * BOARD_WIDTH * 4);
-    }
-    const header = Buffer.alloc(13);
-    header.writeUInt32BE(BOARD_WIDTH, 0);
-    header.writeUInt32BE(BOARD_HEIGHT, 4);
-    header[8] = 8;
-    header[9] = 6;
-    return Buffer.concat([
-        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-        pngChunk('IHDR', header),
-        pngChunk('IDAT', zlib.deflateSync(scanlines)),
-        pngChunk('IEND', Buffer.alloc(0)),
-    ]).toString('base64');
+    };
+    const ring = (cx, cy, radius, thickness, r, g, b, a) => {
+        const outer = Math.max(0.5, radius);
+        const inner = Math.max(0, radius - Math.max(0.5, thickness));
+        const x0 = Math.floor(cx - outer);
+        const x1 = Math.ceil(cx + outer);
+        const y0 = Math.floor(cy - outer);
+        const y1 = Math.ceil(cy + outer);
+        const outer2 = outer * outer;
+        const inner2 = inner * inner;
+        for (let y = y0; y <= y1; y++) {
+            for (let x = x0; x <= x1; x++) {
+                const dx = x - cx;
+                const dy = y - cy;
+                const d = dx * dx + dy * dy;
+                if (d <= outer2 && d >= inner2) px(x, y, r, g, b, a);
+            }
+        }
+    };
+    const line = (x0, y0, x1, y1, r, g, b, a) => {
+        x0 = Math.round(x0); y0 = Math.round(y0);
+        x1 = Math.round(x1); y1 = Math.round(y1);
+        const dx = Math.abs(x1 - x0);
+        const dy = -Math.abs(y1 - y0);
+        const sx = x0 < x1 ? 1 : -1;
+        const sy = y0 < y1 ? 1 : -1;
+        let err = dx + dy;
+        for (;;) {
+            px(x0, y0, r, g, b, a);
+            if (x0 === x1 && y0 === y1) break;
+            const e2 = 2 * err;
+            if (e2 >= dy) { err += dy; x0 += sx; }
+            if (e2 <= dx) { err += dx; y0 += sy; }
+        }
+    };
+    const digit = (cx, cy, value, size, r, g, b, a) => {
+        const rows = DIGITS[String(value)];
+        if (!rows) return;
+        const totalW = rows[0].length * size;
+        const totalH = rows.length * size;
+        const left = cx - totalW / 2;
+        const top = cy - totalH / 2;
+        rows.forEach((row, ry) => {
+            for (let rx = 0; rx < row.length; rx++) {
+                if (row[rx] !== '1') continue;
+                for (let oy = 0; oy < size; oy++) {
+                    for (let ox = 0; ox < size; ox++) {
+                        px(left + rx * size + ox, top + ry * size + oy, r, g, b, a);
+                    }
+                }
+            }
+        });
+    };
+    return { rgba, width, height, scale, px, disc, ring, line, digit };
 }
 
-/** Sinh 3 mục tiêu có x tăng dần (các dải không chồng nhau để tránh nhầm khi xác minh). */
-function makeTargets() {
-    const bands = [
-        [Math.round(BOARD_WIDTH * 0.10), Math.round(BOARD_WIDTH * 0.24)],
-        [Math.round(BOARD_WIDTH * 0.43), Math.round(BOARD_WIDTH * 0.57)],
-        [Math.round(BOARD_WIDTH * 0.76), Math.round(BOARD_WIDTH * 0.90)],
-    ];
-    const yMin = Math.round(BOARD_HEIGHT * 0.30);
-    const yMax = Math.round(BOARD_HEIGHT * 0.70);
-    return bands.map(([lo, hi]) => ({
-        x: crypto.randomInt(lo, hi + 1),
-        y: crypto.randomInt(yMin, yMax + 1),
-    }));
+/** Vẽ bàn 300x120 (nhân scale để nét không bị nhoè khi phóng to). */
+function renderBoard(targets) {
+    const scale = 2;
+    const width = BOARD_WIDTH * scale;
+    const height = BOARD_HEIGHT * scale;
+    const c = makeCanvas(width, height, scale);
+    const S = scale;
+
+    // Nền tối mờ để hoà với theme, vẫn đủ tương phản cho vòng xanh.
+    c.px(0, 0, 0, 0, 0, 0);
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) c.px(x, y, 8, 13, 18, 220);
+    }
+
+    // Lưới mờ.
+    for (let i = 1; i < 6; i++) {
+        const x = (width * i) / 6;
+        c.line(x, 0, x, height, 255, 255, 255, 18);
+    }
+    for (let i = 1; i < 3; i++) {
+        const y = (height * i) / 3;
+        c.line(0, y, width, y, 255, 255, 255, 18);
+    }
+
+    // Nhiễu nhẹ: chấm trắng rải rác, không ảnh hưởng người nhìn.
+    for (let i = 0; i < 90; i++) {
+        c.px(crypto.randomInt(width), crypto.randomInt(height), 255, 255, 255, 10 + crypto.randomInt(14));
+    }
+
+    // Vòng giả mờ (cùng màu nhưng alpha thấp, không số) để phá threshold pixel đơn giản.
+    const decoys = 4;
+    let guard = 0;
+    let placed = 0;
+    while (placed < decoys && guard++ < 80) {
+        const x = crypto.randomInt(16, width - 16);
+        const y = crypto.randomInt(12, height - 12);
+        const logicalX = x / S;
+        const logicalY = y / S;
+        if (targets.some(t => Math.hypot(t.x - logicalX, t.y - logicalY) < 42)) continue;
+        c.ring(x, y, crypto.randomInt(5, 8) * S, 1.5 * S, 57, 245, 138, 38);
+        c.disc(x, y, 1.5 * S, 57, 245, 138, 30);
+        placed++;
+    }
+
+    // 3 mục tiêu thật: vòng sáng + số thứ tự.
+    targets.forEach((target, index) => {
+        const x = target.x * S;
+        const y = target.y * S;
+        c.disc(x, y, 11 * S, 57, 245, 138, 40);
+        c.ring(x, y, 11 * S, 2 * S, 57, 245, 138, 255);
+        c.disc(x, y, 1.8 * S, 57, 245, 138, 255);
+        c.digit(x, y, index + 1, 3 * S / 2, 3, 17, 10, 235);
+    });
+
+    return encodePng(width, height, c.rgba);
 }
 
-/** Tạo challenge mới; mục tiêu chỉ được lưu server-side và hiển thị dưới dạng ảnh raster. */
+function challengeImage(targets) {
+    return 'data:image/png;base64,' + renderBoard(targets).toString('base64');
+}
+
+// ==================== SINH / XÁC MINH ====================
+
+/** Tạo challenge mới; chỉ trả token + ảnh, tuyệt đối không trả toạ độ mục tiêu. */
 async function createChallenge(options = {}) {
     const opts = options && typeof options === 'object' ? options : {};
     const purpose = opts.purpose == null ? 'login' : String(opts.purpose);
@@ -107,11 +256,12 @@ async function createChallenge(options = {}) {
     const deviceId = opts.deviceId == null ? '' : String(opts.deviceId);
     const token = crypto.randomBytes(32).toString('hex');
     const now = Date.now();
+    const targets = makeTargets();
     const record = {
         purpose,
         ipHash: sha256(ip),
-        deviceIdHash: sha256(deviceId),
-        targets: makeTargets(),
+        deviceHash: sha256(deviceId),
+        targets,
         mode: 'trace',
         createdAt: now,
         expiresAt: now + TTL_MS,
@@ -121,7 +271,9 @@ async function createChallenge(options = {}) {
     return {
         token,
         expiresAt: record.expiresAt,
-        image: `data:image/png;base64,${renderTargets(record.targets)}`,
+        image: challengeImage(targets),
+        width: BOARD_WIDTH,
+        height: BOARD_HEIGHT,
         mode: record.mode,
     };
 }
@@ -130,24 +282,23 @@ function fail(reason) {
     return { ok: false, reason: reason || 'Captcha không hợp lệ' };
 }
 
-/** Kiểm tra hình dạng đường vẽ và thứ tự đi qua 3 mục tiêu. */
+/** Kiểm tra hình dạng đường vẽ + khớp đủ 3 mục tiêu theo thứ tự, mỗi mục tiêu đúng 1 lần. */
 function traceReason(trace, targets) {
     if (!Array.isArray(trace) || trace.length > 300) return 'Dữ liệu đường vẽ không hợp lệ';
     const points = [];
     for (const item of trace) {
-        if (!item || typeof item !== 'object'
-            || !Number.isFinite(item.x) || !Number.isFinite(item.y) || !Number.isFinite(item.t)
-            || item.x < 0 || item.x > BOARD_WIDTH || item.y < 0 || item.y > BOARD_HEIGHT) {
-            return 'Dữ liệu đường vẽ không hợp lệ';
-        }
-        const { x, y, t } = item;
+        if (!item || typeof item !== 'object') return 'Dữ liệu đường vẽ không hợp lệ';
+        const x = Number(item.x);
+        const y = Number(item.y);
+        const t = Number(item.t);
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(t)) return 'Dữ liệu đường vẽ không hợp lệ';
+        if (x < 0 || x > BOARD_WIDTH || y < 0 || y > BOARD_HEIGHT) return 'Dữ liệu đường vẽ không hợp lệ';
         points.push({ x, y, t });
     }
-    if (points.length < 10) return 'Đường vẽ quá ngắn';
+    if (points.length < MIN_TRACE_POINTS) return 'Đường vẽ quá ngắn';
 
     const xs = new Set();
     const ys = new Set();
-    const stepLengths = [];
     let minT = Infinity;
     let maxT = -Infinity;
     for (const p of points) {
@@ -157,21 +308,20 @@ function traceReason(trace, targets) {
         if (p.t > maxT) maxT = p.t;
     }
     const duration = maxT - minT;
-    if (duration < 700 || duration > 20000) return 'Thời gian vẽ không hợp lệ';
+    if (duration < 400 || duration > 20000) return 'Thời gian vẽ không hợp lệ';
     if (xs.size < 6 || ys.size < 4) return 'Đường vẽ không đa dạng';
 
     let total = 0;
     let directionChanges = 0;
     let previousSign = 0;
+    const stepLengths = [];
     for (let i = 1; i < points.length; i++) {
         const dx = points[i].x - points[i - 1].x;
         const dy = points[i].y - points[i - 1].y;
         const step = Math.hypot(dx, dy);
         const elapsed = points[i].t - points[i - 1].t;
-        if (elapsed < 4 || elapsed > 2000 || (step / elapsed) * 1000 > 2500) {
-            return 'Thời gian giữa các điểm không hợp lệ';
-        }
-        if (step > 100) return 'Đường vẽ có đoạn nhảy quá lớn';
+        if (!(elapsed > 0) || elapsed > 5000) return 'Thời gian giữa các điểm không hợp lệ';
+        if (step > MAX_STEP) return 'Đường vẽ có đoạn nhảy quá lớn';
         if (step > 0) stepLengths.push(step);
         total += step;
         const sign = dy > 0 ? 1 : dy < 0 ? -1 : 0;
@@ -180,30 +330,47 @@ function traceReason(trace, targets) {
             previousSign = sign;
         }
     }
-    if (total < 350) return 'Đường vẽ quá ngắn';
+    if (total < MIN_TRACE_LENGTH) return 'Đường vẽ quá ngắn';
     const averageStep = total / (points.length - 1);
-    if (averageStep < 3 || averageStep > 120) return 'Tốc độ vẽ bất thường';
-    if (directionChanges < 3) return 'Đường vẽ quá thẳng';
-    const meanStep = stepLengths.reduce((sum, step) => sum + step, 0) / stepLengths.length;
-    const variance = stepLengths.reduce((sum, step) => sum + ((step - meanStep) ** 2), 0) / stepLengths.length;
-    if (!meanStep || Math.sqrt(variance) / meanStep < 0.15) return 'Đường vẽ quá đều';
+    if (averageStep < 2 || averageStep > 120) return 'Tốc độ vẽ bất thường';
+    // Chỉ chặn nét thẳng đều hoàn toàn; người kéo tay bình thường vẫn qua.
+    if (stepLengths.length > 1) {
+        const meanStep = total / stepLengths.length;
+        const variance = stepLengths.reduce((sum, step) => sum + (step - meanStep) ** 2, 0) / stepLengths.length;
+        const coefficient = meanStep > 0 ? Math.sqrt(variance) / meanStep : 0;
+        if (directionChanges === 0 && coefficient < 0.08) return 'Đường vẽ quá đều';
+    }
 
     if (!Array.isArray(targets) || targets.length !== TARGET_COUNT) return 'Captcha không hợp lệ';
     let previousHit = -1;
-    for (const target of targets) {
+    for (let ti = 0; ti < targets.length; ti++) {
+        const target = targets[ti];
         if (!target) return 'Captcha không hợp lệ';
         const tx = Number(target.x);
         const ty = Number(target.y);
         if (!Number.isFinite(tx) || !Number.isFinite(ty)) return 'Captcha không hợp lệ';
+
+        // Chỉ tìm trong các điểm SAU lần khớp trước → mỗi mục tiêu khớp đúng 1 lần,
+        // chỉ số tăng dần, không thể quay lại dùng lại một đoạn.
         let hit = -1;
-        for (let i = 0; i < points.length; i++) {
-            if (Math.hypot(points[i].x - tx, points[i].y - ty) <= HIT_RADIUS) {
-                hit = i;
-                break;
-            }
+        let minDistance = Infinity;
+        let nearby = 0;
+        for (let i = previousHit + 1; i < points.length; i++) {
+            const distance = Math.hypot(points[i].x - tx, points[i].y - ty);
+            if (distance < minDistance) minDistance = distance;
+            if (distance <= HIT_RADIUS + 6) nearby++;
+            if (distance <= HIT_RADIUS && hit < 0) hit = i;
         }
-        if (hit < 0) return 'Chưa đi qua các điểm mục tiêu';
-        if (hit <= previousHit) return 'Thứ tự điểm mục tiêu không đúng';
+        if (hit < 0 || minDistance > HIT_RADIUS) {
+            // Nếu mục tiêu này từng được chạm trước đó thì đây là đi sai thứ tự, không phải bỏ sót.
+            const hitEarlier = points.some(p => Math.hypot(p.x - tx, p.y - ty) <= HIT_RADIUS);
+            if (hitEarlier && previousHit >= 0) return 'Thứ tự điểm mục tiêu không đúng';
+            return ti === 0 ? 'Chưa đi qua điểm mục tiêu nào' : `Chưa đi qua điểm mục tiêu ${ti + 1}`;
+        }
+        // Đường vẽ phải thực sự đi vào vùng tâm, không chỉ lướt qua mép.
+        if (nearby < 2 && minDistance > HIT_RADIUS / 2) {
+            return `Đường vẽ không đi vào tâm điểm mục tiêu ${ti + 1}`;
+        }
         previousHit = hit;
     }
     return null;
@@ -234,16 +401,17 @@ async function verifyChallenge(options = {}) {
         const ip = opts.ip == null ? '' : String(opts.ip);
         if (record.ipHash !== sha256(ip)) return fail('Sai địa chỉ IP');
         const deviceId = opts.deviceId == null ? '' : String(opts.deviceId);
-        if (!deviceId || record.deviceIdHash !== sha256(deviceId)) return fail('Sai thiết bị captcha');
+        if (record.deviceHash !== sha256(deviceId)) return fail('Sai thiết bị captcha');
         const expiresAt = Number(record.expiresAt);
         if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return fail('Mã captcha đã hết hạn');
 
-        const invalidTrace = traceReason(opts.trace, record.targets);
-        if (invalidTrace) return fail(invalidTrace);
-
-        // Chỉ đánh dấu đã dùng khi mọi kiểm tra đều qua.
+        // Token chỉ dùng 1 lần: đánh dấu ngay khi bắt đầu xác minh để không thể thử nhiều đường
+        // vẽ trên cùng một challenge (kể cả khi đường vẽ sai).
         record.used = true;
         await db.setKv(key, JSON.stringify(record));
+
+        const invalidTrace = traceReason(opts.trace, record.targets);
+        if (invalidTrace) return fail(invalidTrace);
         return { ok: true };
     } catch (e) {
         return fail('Lỗi xác minh captcha');
@@ -253,6 +421,13 @@ async function verifyChallenge(options = {}) {
 module.exports = {
     KV_PREFIX,
     TTL_MS,
+    BOARD_WIDTH,
+    BOARD_HEIGHT,
+    TARGET_COUNT,
+    HIT_RADIUS,
     createChallenge,
     verifyChallenge,
+    // Dùng cho test nội bộ, không trả ra API.
+    _traceReason: traceReason,
+    _renderBoard: renderBoard,
 };

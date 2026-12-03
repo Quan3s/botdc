@@ -162,7 +162,13 @@ function getBrowserFingerprint() {
 }
 
 // ==================== ACAPCHA ====================
-const acapchaState = { purpose: 'login', challenge: null, image: null, trace: [], drawing: false, done: false };
+const acapchaState = { purpose: 'login', challenge: null, trace: [], drawing: false, done: false };
+
+/** Tên đang nhập trên form hiện tại, dùng cho rate limit theo username. */
+function acapchaUsername(purpose) {
+  const el = $(purpose === 'register' ? '#reg-username' : '#login-username');
+  return el ? String(el.value || '').trim() : '';
+}
 
 function setAcapchaStatus(message, error = false) {
   const el = $('#acapcha-status');
@@ -171,7 +177,20 @@ function setAcapchaStatus(message, error = false) {
   el.classList.toggle('error', error);
 }
 
-/** Vẽ lại toàn bộ bảng bằng canvas, tự co theo kích thước thật của phần tử. */
+/** Ảnh 3 điểm do server vẽ và đặt làm background; canvas chỉ vẽ nét người dùng. */
+function setAcapchaImage(image) {
+  const board = $('#acapcha-board');
+  if (!board) return;
+  if (image) {
+    board.style.backgroundImage = `url("${image}")`;
+    board.style.backgroundSize = '100% 100%';
+    board.style.backgroundRepeat = 'no-repeat';
+  } else {
+    board.style.backgroundImage = '';
+  }
+}
+
+/** Vẽ nét kéo của người dùng, tự co theo kích thước thật của phần tử. */
 function drawAcapcha() {
   const board = $('#acapcha-board');
   const canvas = $('#acapcha-canvas');
@@ -190,24 +209,12 @@ function drawAcapcha() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
 
-  const accent = (getComputedStyle(document.documentElement).getPropertyValue('--accent') || '').trim() || '#39f58a';
-  ctx.lineWidth = 1;
-  ctx.strokeStyle = 'rgba(255,255,255,0.07)';
-  for (let i = 1; i < 6; i++) {
-    const x = (w * i) / 6;
-    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
-  }
-  for (let i = 1; i < 3; i++) {
-    const y = (h * i) / 3;
-    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
-  }
-
-  if (acapchaState.image) ctx.drawImage(acapchaState.image, 0, 0, w, h);
-
   if (acapchaState.trace.length > 1) {
+    const accent = (getComputedStyle(document.documentElement).getPropertyValue('--accent') || '').trim() || '#39f58a';
+    const toPx = point => ({ x: (Number(point.x) / 300) * w, y: (Number(point.y) / 120) * h });
     ctx.beginPath();
     acapchaState.trace.forEach((point, i) => {
-      const p = { x: (Number(point.x) / 300) * w, y: (Number(point.y) / 120) * h };
+      const p = toPx(point);
       if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
     });
     ctx.strokeStyle = accent;
@@ -230,25 +237,23 @@ async function prepareAcapcha(purpose) {
   if (!box || box.classList.contains('hidden')) return;
   acapchaState.purpose = purpose === 'register' ? 'register' : 'login';
   acapchaState.challenge = null;
-  acapchaState.image = null;
   acapchaState.trace = [];
   acapchaState.drawing = false;
   acapchaState.done = false;
+  setAcapchaImage('');
   setAcapchaStatus(t('acapcha.hint'));
   renderAcapchaTargets();
   try {
     const data = await api('/api/acapcha/challenge', {
       method: 'POST',
-      body: JSON.stringify({ purpose: acapchaState.purpose, deviceId: getDeviceId() }),
-    });
-    const image = new Image();
-    await new Promise((resolve, reject) => {
-      image.onload = resolve;
-      image.onerror = reject;
-      image.src = data.image;
+      body: JSON.stringify({
+        purpose: acapchaState.purpose,
+        deviceId: getDeviceId(),
+        username: acapchaUsername(acapchaState.purpose),
+      }),
     });
     acapchaState.challenge = data;
-    acapchaState.image = image;
+    setAcapchaImage(data.image || '');
     renderAcapchaTargets();
   } catch (e) { setAcapchaStatus(e.message || t('acapcha.error'), true); }
 }
@@ -281,13 +286,15 @@ function appendAcapchaPoint(point) {
   drawAcapcha();
 }
 
+/** Client chỉ kiểm tra hình dạng tối thiểu; server mới là nơi khớp 3 điểm. */
 function acapchaComplete() {
-  if (acapchaState.trace.length < 10) return false;
+  const trace = acapchaState.trace;
+  if (trace.length < 10) return false;
   let total = 0;
-  for (let i = 1; i < acapchaState.trace.length; i++) {
-    total += Math.hypot(acapchaState.trace[i].x - acapchaState.trace[i - 1].x, acapchaState.trace[i].y - acapchaState.trace[i - 1].y);
+  for (let i = 1; i < trace.length; i++) {
+    total += Math.hypot(trace[i].x - trace[i - 1].x, trace[i].y - trace[i - 1].y);
   }
-  return total >= 350;
+  return total >= 250;
 }
 
 async function acapchaPayload() {
@@ -298,8 +305,9 @@ async function acapchaPayload() {
   }
   return {
     captchaToken: acapchaState.challenge.token,
-    captchaTrace: acapchaState.trace,
     deviceId: getDeviceId(),
+    username: acapchaUsername(acapchaState.purpose),
+    captchaTrace: acapchaState.trace,
   };
 }
 

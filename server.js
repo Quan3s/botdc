@@ -190,7 +190,7 @@ async function todayFreeLinkCount(userId, today) {
 // ==========================================
 // PHẦN 1: WEB SERVER (NHẬN XU)
 // ==========================================
-const REDEEM_ASSET_VERSION = '20261202c';
+const REDEEM_ASSET_VERSION = '20261203a';
 const BROWSER_COOKIE = 'asynctas_browser';
 
 function escapeHtml(value) {

@@ -149,16 +149,25 @@ function clientFingerprint(req) {
     return String(req.body && req.body.fingerprint || req.get('x-browser-fingerprint') || '').trim();
 }
 
-/** Acapcha: challenge dùng 1 lần, gắn IP + thiết bị + mục đích (register/login). */
+/** Acapcha: challenge dùng 1 lần, gắn IP + device + mục đích (register/login). */
 async function enforceAcapcha(req, res, purpose) {
+    if (acapchaBlocked(req, purpose)) {
+        res.status(429).json({ error: 'Quá nhiều lần thử Acapcha, vui lòng đợi.', acapchaRequired: true });
+        return false;
+    }
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
     const result = await acapcha.verifyChallenge({
-        token: (req.body && req.body.captchaToken) || '',
+        token: body.captchaToken || '',
         purpose,
         ip: req.ip || 'unknown',
-        deviceId: String(req.body.deviceId || req.get('x-device-id') || '').trim(),
-        trace: (req.body && req.body.captchaTrace) || [],
+        deviceId: String(body.deviceId || req.get('x-device-id') || '').trim(),
+        trace: body.captchaTrace || [],
     });
-    if (result.ok) return true;
+    if (result.ok) {
+        acapchaClearFailures(req, purpose);
+        return true;
+    }
+    acapchaRecordFailure(req, purpose);
     res.status(400).json({ error: `Acapcha: ${result.reason || 'không hợp lệ'}`, acapchaRequired: true });
     return false;
 }
@@ -302,6 +311,39 @@ function rateLimit(key, max, windowMs, bypass = false) {
     if (bucket.count >= max) return false;
     bucket.count++;
     return true;
+}
+
+// Đếm riêng các lần Acapcha SAI theo IP + device + username, chỉ ghi khi xác minh thất bại.
+const ACAPCHA_FAIL_MAX = 8;
+const ACAPCHA_FAIL_WINDOW = 15 * 60 * 1000;
+const acapchaFailBuckets = new Map();
+function acapchaIdentityKeys(req, purpose) {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const keys = [`acapcha-fail:${purpose}:ip:${req.ip || 'unknown'}`];
+    const deviceId = String(body.deviceId || req.get('x-device-id') || '').trim();
+    if (deviceId) keys.push(`acapcha-fail:${purpose}:dev:${sha256(deviceId)}`);
+    const username = String(body.username || '').trim().toLowerCase();
+    if (username) keys.push(`acapcha-fail:${purpose}:user:${username}`);
+    return keys;
+}
+function acapchaBlocked(req, purpose) {
+    const now = Date.now();
+    return acapchaIdentityKeys(req, purpose).some(key => {
+        const bucket = acapchaFailBuckets.get(key);
+        return bucket && now < bucket.reset && bucket.count >= ACAPCHA_FAIL_MAX;
+    });
+}
+function acapchaRecordFailure(req, purpose) {
+    const now = Date.now();
+    for (const key of acapchaIdentityKeys(req, purpose)) {
+        let bucket = acapchaFailBuckets.get(key);
+        if (!bucket || now >= bucket.reset) bucket = { count: 0, reset: now + ACAPCHA_FAIL_WINDOW };
+        bucket.count++;
+        acapchaFailBuckets.set(key, bucket);
+    }
+}
+function acapchaClearFailures(req, purpose) {
+    for (const key of acapchaIdentityKeys(req, purpose)) acapchaFailBuckets.delete(key);
 }
 
 // Giữ raw body để verify chữ ký webhook nạp coin (HMAC trên chuỗi thô).
@@ -627,16 +669,20 @@ router.get('/api/version', ah(async (req, res) => {
 /** Acapcha: tạo challenge cho form đăng nhập/đăng ký (không cần session). */
 router.post('/api/acapcha/challenge', ah(async (req, res) => {
     const ip = req.ip || 'unknown';
-    if (!rateLimit(`acapcha:${ip}`, 40, 5 * 60 * 1000, isWhitelistedAdminIp(req))) {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const deviceId = String(body.deviceId || req.get('x-device-id') || '').trim();
+    const username = String(body.username || '').trim().toLowerCase();
+    const bypass = isWhitelistedAdminIp(req);
+    const allowed =
+        rateLimit(`acapcha:ip:${ip}`, 24, 5 * 60 * 1000, bypass) &&
+        (!deviceId || rateLimit(`acapcha:dev:${sha256(deviceId)}`, 12, 5 * 60 * 1000, bypass)) &&
+        (!username || rateLimit(`acapcha:user:${username}`, 15, 5 * 60 * 1000, bypass));
+    if (!allowed) {
         return res.status(429).json({ error: 'Quá nhiều lần tạo Acapcha, vui lòng đợi.' });
     }
-    const purpose = String(req.body.purpose || 'login') === 'register' ? 'register' : 'login';
-    const challenge = await acapcha.createChallenge({
-        purpose,
-        ip,
-        deviceId: String(req.body.deviceId || req.get('x-device-id') || '').trim(),
-    });
-    res.json({ ok: true, ...challenge, board: { width: 300, height: 120 } });
+    const purpose = String(body.purpose || 'login') === 'register' ? 'register' : 'login';
+    const challenge = await acapcha.createChallenge({ purpose, ip, deviceId });
+    res.json({ ok: true, ...challenge, board: { width: acapcha.BOARD_WIDTH, height: acapcha.BOARD_HEIGHT } });
 }));
 
 router.get('/api/me', ah(async (req, res) => {
