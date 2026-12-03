@@ -716,10 +716,6 @@
     $('#kpiStream').textContent = String(frames.size);
     $('#kpiSoon').textContent = String(soon);
     $('#cookieCount').textContent = String(cookies.length);
-    $('#cloudPhoneTabCount').textContent = String(devices.length);
-    const eligible = eligibleCookies({ respectCooldown: true }).length;
-    $('#trialEligibleCount').textContent = String(eligible);
-    $('#trialEligibleSummary').textContent = String(eligible);
   }
 
   function updateFooter() {
@@ -922,18 +918,6 @@
 
   /* ============================== trial ============================== */
 
-  function setCloudManagerView(view) {
-    const showTrial = view === 'trial';
-    $('#cmDevicesPanel').classList.toggle('hidden', showTrial);
-    $('#cmTrialPanel').classList.toggle('hidden', !showTrial);
-    $$('#cmViewTabs [data-cm-view]').forEach((button) => {
-      const active = button.dataset.cmView === (showTrial ? 'trial' : 'devices');
-      button.classList.toggle('active', active);
-      button.setAttribute('aria-selected', String(active));
-    });
-    if (showTrial) renderTrialList();
-  }
-
   function eligibleCookies({ respectCooldown = false } = {}) {
     const now = Date.now();
     return cookies.filter((cookie) => {
@@ -946,22 +930,15 @@
 
   function renderTrialList() {
     const list = $('#trialList');
-    const eligible = eligibleCookies({ respectCooldown: true }).length;
-    $('#trialEligibleCount').textContent = String(eligible);
-    $('#trialEligibleSummary').textContent = String(eligible);
     if (!cookies.length) {
-      list.innerHTML = `<div class="trial-empty glass">
-        ${icon('i-smartphone', 28)}
-        <b>Chưa có tài khoản UGPhone</b>
-        <span>Thêm cookie để xem tài khoản đủ điều kiện nhận máy dùng thử.</span>
-        <button class="btn btn-primary" type="button" data-trial-add>${icon('i-plus', 16)} Thêm cookie</button>
-      </div>`;
+      list.innerHTML = '<div class="cookie-empty">Chưa có cookie. Thêm cookie trước khi mua trial.</div>';
     } else {
       const now = Date.now();
       list.innerHTML = cookies.map((cookie) => {
         const session = sessions.get(cookie.id);
         const devices = session?.devices || [];
         const online = devices.filter(isOnline).length;
+        const initial = String(cookie.name || '?').trim().charAt(0).toUpperCase() || '?';
         let stateClass = '';
         let stateLabel = 'Chưa có máy';
         let detail = devices.length ? `${online}/${devices.length} online` : 'Chưa có máy · trial 4 giờ';
@@ -978,30 +955,18 @@
           stateLabel = 'Vừa thử';
           detail = `Thử lúc ${new Date(cookie.trialAt).toLocaleTimeString('vi-VN', { hour12: false })}`;
         }
-        const inCooldown = !!cookie.trialAt && now - cookie.trialAt < TRIAL_COOLDOWN;
-        const canClaim = !devices.length && !inCooldown && !trialRunning;
-        const availability = devices.length
-          ? `${devices.length} máy đã có`
-          : cookie.trialError ? 'Lần nhận trước bị lỗi' : inCooldown ? 'Đang chờ thử lại' : 'Sẵn sàng nhận';
-        const availabilityClass = devices.length ? '' : cookie.trialError ? 'offline' : 'trial-ready';
 
-        return `<article class="trial-row ${devices.length ? 'has-device' : ''}" data-id="${esc(cookie.id)}">
-          <div class="trial-card-screen">
-            <span class="status-chip ${availabilityClass}"><i class="dot"></i>${esc(availability)}</span>
-            <svg class="ico trial-phone-art" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-smartphone"></use></svg>
-            <span class="trial-duration">4 <small>GIỜ</small></span>
+        return `<div class="trial-row" data-id="${esc(cookie.id)}">
+          <span class="cookie-avatar">${esc(initial)}</span>
+          <div class="trial-info">
+            <b>${esc(cookie.name)}</b>
+            <small title="${esc(detail)}">${esc(detail)}</small>
           </div>
-          <div class="trial-card-body">
-            <div class="trial-info">
-              <b>${esc(cookie.name)}</b>
-              <small title="${esc(detail)}">${esc(detail)}</small>
-            </div>
-            <span class="trial-state ${stateClass}">${esc(stateLabel)}</span>
-            <button class="btn btn-primary trial-claim-btn" type="button" data-trial-one="${esc(cookie.id)}" ${canClaim ? '' : 'disabled'}>
-              ${icon('i-gift', 15)} <span>${inCooldown ? 'Đang chờ' : 'Nhận UGPhone 4h'}</span>
-            </button>
-          </div>
-        </article>`;
+          <span class="trial-state ${stateClass}">${esc(stateLabel)}</span>
+          <button class="btn btn-soft btn-sm" type="button" data-trial-one="${esc(cookie.id)}" ${devices.length || trialRunning ? 'disabled' : ''}>
+            ${icon('i-gift', 13)} Mua
+          </button>
+        </div>`;
       }).join('');
     }
 
@@ -1011,7 +976,6 @@
         if (cookie) runTrialFor([cookie]);
       });
     });
-    list.querySelector('[data-trial-add]')?.addEventListener('click', () => openCookieModal({ tab: 'add' }));
 
     const last = cookies.reduce((max, cookie) => Math.max(max, cookie.trialAt || 0), 0);
     $('#trialNote').textContent = last
@@ -1041,17 +1005,15 @@
   function updateTrialButtons() {
     const run = $('#runTrialBtn');
     if (run) {
-      const eligible = eligibleCookies({ respectCooldown: true }).length;
-      run.disabled = trialRunning || eligible === 0 || !appConfig.hanami;
+      run.disabled = trialRunning;
       run.innerHTML = trialRunning
         ? `<span class="spinner" style="width:14px;height:14px;border-width:2px"></span> Đang chạy…`
-        : `${icon('i-gift', 16)} <span>Nhận UGPhone 4h</span>`;
+        : `${icon('i-gift', 16)} Chạy ngay`;
     }
     $$('[data-trial-one]').forEach((button) => {
       const cookie = cookies.find((item) => item.id === button.dataset.trialOne);
       const hasDevices = (sessions.get(cookie?.id)?.devices || []).length > 0;
-      const inCooldown = !!cookie?.trialAt && Date.now() - cookie.trialAt < TRIAL_COOLDOWN;
-      button.disabled = trialRunning || hasDevices || inCooldown;
+      button.disabled = trialRunning || hasDevices;
     });
   }
 
@@ -1059,7 +1021,7 @@
     if (trialRunning) return;
     if (!appConfig.hanami) {
       toast('Server chưa cấu hình HANAMI_TOKEN.', 'error');
-      setCloudManagerView('trial');
+      openModal('trialModal');
       return;
     }
 
@@ -1432,7 +1394,6 @@
     } catch { /* keep defaults */ }
 
     $('#trialWarn').classList.toggle('hidden', !!appConfig.hanami);
-    updateTrialButtons();
     if (!prefs.trialServer && appConfig.defaultServer) {
       $('#trialServer').value = appConfig.defaultServer;
     }
@@ -1452,11 +1413,7 @@
   });
   $('#emptyAddBtn').addEventListener('click', () => openCookieModal({ tab: 'add' }));
   $('#addAnotherBtn').addEventListener('click', () => openCookieModal({ tab: 'add' }));
-  $('#cmViewTabs').addEventListener('click', (event) => {
-    const button = event.target.closest('[data-cm-view]');
-    if (button) setCloudManagerView(button.dataset.cmView);
-  });
-  $('#emptyTrialBtn').addEventListener('click', () => setCloudManagerView('trial'));
+  $('#emptyTrialBtn').addEventListener('click', () => { renderTrialList(); openModal('trialModal'); });
   $('#emptyClearBtn').addEventListener('click', () => {
     activeCookieFilter = null;
     $('#search').value = '';
@@ -1558,8 +1515,12 @@
     toast(started ? `Đang bật ${started} stream.` : 'Không có máy online để stream.', started ? 'ok' : 'warn');
   });
 
-  $('#closeTrialBtn').addEventListener('click', () => setCloudManagerView('devices'));
-  $('#runTrialBtn').addEventListener('click', () => runTrialFor(eligibleCookies({ respectCooldown: true })));
+  $('#trialBtn').addEventListener('click', () => {
+    renderTrialList();
+    openModal('trialModal');
+  });
+  $('#closeTrialBtn').addEventListener('click', () => closeModal('trialModal'));
+  $('#runTrialBtn').addEventListener('click', () => runTrialFor(eligibleCookies()));
   $('#autoTrialToggle').addEventListener('change', (event) => setAutoTrial(event.target.checked));
   $('#trialServer').addEventListener('change', () => {
     prefs.trialServer = $('#trialServer').value;
