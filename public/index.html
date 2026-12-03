@@ -592,11 +592,6 @@
             <button class="icon-btn" id="refreshBtn" type="button" title="Tải lại danh sách" aria-label="Tải lại danh sách">
           <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-refresh"></use></svg>
         </button>
-            <button class="btn btn-soft" id="trialBtn" type="button" title="Mua trial qua Hanami" aria-label="Mua trial qua Hanami">
-          <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-gift"></use></svg>
-          <span class="btn-label">Auto trial</span>
-          <span class="pulse-dot hidden" id="trialOnDot"></span>
-        </button>
             <button class="btn btn-soft" id="streamAllBtn" type="button" title="Bật/tắt stream mọi máy online" aria-label="Bật stream mọi máy online">
           <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-play"></use></svg>
           <span class="btn-label">Stream tất cả</span>
@@ -609,6 +604,17 @@
           </div>
         </div>
 
+<nav class="cm-view-tabs" id="cmViewTabs" role="tablist" aria-label="Cloud Manager">
+  <button class="cm-view-tab active" id="cmDevicesTab" type="button" data-cm-view="devices" role="tab" aria-selected="true" aria-controls="cmDevicesPanel">
+    <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-cloud"></use></svg>
+    <span>Cloud Phone</span><b id="cloudPhoneTabCount">0</b>
+  </button>
+  <button class="cm-view-tab" id="cmTrialTab" type="button" data-cm-view="trial" role="tab" aria-selected="false" aria-controls="cmTrialPanel">
+    <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-gift"></use></svg>
+    <span>Nhận UGPhone 4h</span><b id="trialEligibleCount">0</b><i class="pulse-dot hidden" id="trialOnDot"></i>
+  </button>
+</nav>
+<div class="cm-tab-panel" id="cmDevicesPanel" role="tabpanel" aria-labelledby="cmDevicesTab">
 <section class="workspace-head">
       <div class="workspace-title">
         <span class="eyebrow"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-cloud"></use></svg> CLOUD MANAGER</span>
@@ -698,6 +704,7 @@
       <span>Cookie chỉ lưu trong <b>localStorage</b> của trình duyệt này.</span>
       <span id="footerStats">0 máy · 0 online</span>
     </footer>
+    </div>
 
 <!-- ============ COOKIE MODAL ============ -->
 <div class="modal hidden" id="cookieModal" role="dialog" aria-modal="true" aria-labelledby="cookieModalTitle">
@@ -749,56 +756,54 @@
   </div>
 </div>
 
-<!-- ============ TRIAL MODAL ============ -->
-<div class="modal hidden" id="trialModal" role="dialog" aria-modal="true" aria-labelledby="trialModalTitle">
-  <div class="modal-card trial-modal">
-    <div class="modal-head">
-      <div class="modal-title">
-        <span class="modal-icon gold"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-gift"></use></svg></span>
-        <div>
-          <h3 id="trialModalTitle">Auto trial</h3>
-          <p>Mua gói trial 4 giờ qua Hanami cho cookie chưa có máy. Token Hanami nằm ở server.</p>
-        </div>
-      </div>
-      <button class="icon-btn" type="button" data-close="trialModal" aria-label="Đóng">
-        <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-x"></use></svg>
-      </button>
+<!-- ============ UGPHONE TRIAL PANEL ============ -->
+<section class="cm-tab-panel hidden" id="cmTrialPanel" role="tabpanel" aria-labelledby="cmTrialTab">
+  <section class="workspace-head trial-workspace-head">
+    <div class="workspace-title">
+      <span class="eyebrow"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-gift"></use></svg> DÙNG THỬ UGPHONE</span>
+      <h1>Nhận UGPhone 4 giờ</h1>
+      <p>Chọn tài khoản chưa có máy và khu vực máy chủ. Yêu cầu được xử lý bảo mật qua Hanaminikata.</p>
     </div>
-
-    <div class="callout warn hidden" id="trialWarn">
-      <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-alert"></use></svg>
-      <span>Server chưa cấu hình <code>HANAMI_TOKEN</code>. Thêm biến môi trường rồi khởi động lại để bật auto trial.</span>
+    <div class="kpi glass trial-summary">
+      <span class="kpi-icon"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-smartphone"></use></svg></span>
+      <div><b id="trialEligibleSummary">0</b><span>Tài khoản đủ điều kiện</span></div>
     </div>
+  </section>
 
-    <div class="trial-config">
-      <label class="field">
-        <span>Server UGPhone</span>
-        <span class="select-wrap">
-          <select id="trialServer">
-            <option value="SG">Singapore</option>
-            <option value="HK">Hong Kong</option>
-            <option value="JP">Japan</option>
-            <option value="DE">Germany</option>
-            <option value="US">US</option>
-          </select>
-        </span>
-      </label>
-      <label class="switch-row">
-        <span class="switch-text"><b>Tự động mỗi 10 phút</b><small>Chỉ chạy cho cookie đang trống máy.</small></span>
-        <span class="switch"><input type="checkbox" id="autoTrialToggle"><span class="switch-track"></span></span>
-      </label>
-    </div>
-
-    <div class="trial-list" id="trialList"></div>
-    <div class="trial-log hidden" id="trialLog"></div>
-
-    <div class="modal-actions">
-      <span class="modal-note" id="trialNote">Chưa chạy lần nào.</span>
-      <button class="btn btn-ghost" id="closeTrialBtn" type="button">Đóng</button>
-      <button class="btn btn-primary" id="runTrialBtn" type="button" aria-label="Chạy trial ngay"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-gift"></use></svg> Chạy ngay</button>
-    </div>
+  <div class="callout warn hidden" id="trialWarn">
+    <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-alert"></use></svg>
+    <span>Server chưa cấu hình <code>HANAMI_TOKEN</code>. Thêm biến môi trường rồi khởi động lại để bật nhận trial.</span>
   </div>
-</div>
+
+  <section class="toolbar glass trial-toolbar" aria-label="Thiết lập nhận trial">
+    <label class="select-wrap trial-server-select">
+      <svg class="ico select-ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-cloud"></use></svg>
+      <select id="trialServer" aria-label="Khu vực máy chủ">
+        <option value="SG">Singapore</option>
+        <option value="HK">Hong Kong</option>
+        <option value="JP">Japan</option>
+        <option value="DE">Germany</option>
+        <option value="US">US</option>
+      </select>
+    </label>
+    <label class="switch-row">
+      <span class="switch-text"><b>Tự động nhận trial</b><small>Thử lại cookie chưa có máy theo chu kỳ 10 phút.</small></span>
+      <span class="switch"><input type="checkbox" id="autoTrialToggle"><span class="switch-track"></span></span>
+    </label>
+    <button class="btn btn-primary" id="runTrialBtn" type="button" aria-label="Nhận UGPhone dùng thử"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-gift"></use></svg><span>Nhận cho tất cả</span></button>
+  </section>
+
+  <div class="trial-list" id="trialList" aria-live="polite"></div>
+  <div class="trial-log hidden" id="trialLog"></div>
+
+  <footer class="footer trial-footer">
+    <span class="modal-note" id="trialNote">Chưa chạy lần nào.</span>
+    <button class="btn btn-ghost" id="closeTrialBtn" type="button" aria-label="Quay lại lưới Cloud Phone">
+      <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-arrow-left"></use></svg>
+      <span>Cloud Phone</span>
+    </button>
+  </footer>
+</section>
 
 <!-- ============ CONFIRM MODAL ============ -->
 <div class="modal hidden" id="confirmModal" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle">
