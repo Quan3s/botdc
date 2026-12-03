@@ -436,9 +436,11 @@
 
     const addCard = cards.length ? `
       <button class="device-add-card" id="deviceAddCard" type="button" aria-label="Thêm cookie UGPhone">
-        <span class="device-add-icon">${icon('i-plus', 25)}</span>
-        <b>Thêm Cloud Phone</b>
-        <small>Thêm cookie UGPhone</small>
+        <span class="device-add-phone" aria-hidden="true">
+          ${icon('i-smartphone')}
+          <span>${icon('i-plus')}</span>
+        </span>
+        <b>Thêm máy</b>
       </button>` : '';
     grid.innerHTML = cards.join('') + addCard;
     grid.classList.toggle('list-mode', viewMode === 'list');

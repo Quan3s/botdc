@@ -2920,16 +2920,18 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
 }
 #view-cloud-manager .device-add-card {
   display: flex;
+  width: min(100%, 160px);
   min-width: 0;
-  min-height: 390px;
+  min-height: 0;
   aspect-ratio: 9 / 16;
+  justify-self: center;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 12px;
-  padding: 24px;
+  gap: 10px;
+  padding: 12px;
   border: 1px dashed rgba(125, 255, 196, 0.35);
-  border-radius: var(--radius);
+  border-radius: 22px;
   background: linear-gradient(160deg, rgba(125, 255, 196, 0.07), rgba(111, 214, 255, 0.025));
   color: var(--text);
   font: inherit;
@@ -2942,18 +2944,35 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
   border-color: var(--accent);
   background: linear-gradient(160deg, rgba(125, 255, 196, 0.13), rgba(111, 214, 255, 0.06));
 }
-#view-cloud-manager .device-add-icon {
+#view-cloud-manager .device-add-phone {
+  position: relative;
   display: grid;
-  width: 54px;
-  height: 54px;
+  width: 58px;
+  height: 94px;
   place-items: center;
-  border: 1px solid rgba(125, 255, 196, 0.32);
-  border-radius: 18px;
-  background: rgba(125, 255, 196, 0.1);
   color: var(--accent);
 }
-#view-cloud-manager .device-add-card b { font-size: 13px; }
-#view-cloud-manager .device-add-card small { color: var(--muted); font-size: 11px; }
+#view-cloud-manager .device-add-phone > .ico {
+  width: 58px;
+  height: 94px;
+  stroke-width: 1.2;
+  opacity: 0.72;
+}
+#view-cloud-manager .device-add-phone > span {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  transform: translate(-50%, -50%);
+  border: 1px solid rgba(125, 255, 196, 0.35);
+  border-radius: 50%;
+  background: var(--panel-bg);
+}
+#view-cloud-manager .device-add-phone > span .ico { width: 17px; height: 17px; }
+#view-cloud-manager .device-add-card b { font-size: 11px; font-weight: 700; }
 
 @media (max-width: 760px) {
   #view-cloud-manager .cm-main-tabs { width: 100%; }
@@ -2961,5 +2980,5 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
   #view-cloud-manager .cm-device-actions { gap: 6px; }
   #view-cloud-manager .cm-device-actions .btn { flex: 1 1 auto; justify-content: center; padding: 7px 9px; font-size: 10px; }
   #view-cloud-manager .device-grid.list-mode { grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 10px; }
-  #view-cloud-manager .device-add-card { min-height: 330px; padding: 16px; }
+  #view-cloud-manager .device-add-card { width: min(100%, 145px); padding: 10px; }
 }
