@@ -193,7 +193,7 @@
       confirmResolve = null;
       resolve(false);
     }
-    if (!$$('.modal:not(.hidden)').length) document.body.classList.remove('modal-open');
+    if (!$$('#view-cloud-manager .modal:not(.hidden)').length) document.body.classList.remove('modal-open');
   }
 
   function confirmAction({ title = 'Xác nhận', text = 'Bạn chắc chắn?', ok = 'Xóa', danger = true } = {}) {
@@ -888,7 +888,7 @@
   }
 
   function switchCookieTab(tab) {
-    $$('[data-cookie-tab]').forEach((button) => {
+    $$('#view-cloud-manager [data-cookie-tab]').forEach((button) => {
       const active = button.dataset.cookieTab === tab;
       button.classList.toggle('active', active);
       button.setAttribute('aria-selected', active ? 'true' : 'false');
@@ -1376,7 +1376,6 @@
   }
 
   function applyPrefs() {
-    document.documentElement.dataset.theme = prefs.theme === 'classic' ? 'classic' : 'bubble';
     $('#sortSelect').value = ['default', 'name', 'expiry', 'online'].includes(prefs.sort) ? prefs.sort : 'default';
     $('#refreshSelect').value = String([0, 15, 30, 60, 120].includes(Number(prefs.autoRefresh)) ? prefs.autoRefresh : 0);
     $('#trialServer').value = ['SG', 'HK', 'JP', 'DE', 'US'].includes(prefs.trialServer) ? prefs.trialServer : 'SG';
@@ -1399,14 +1398,6 @@
   }
 
   /* ============================== events ============================== */
-
-  $('#themeBtn').addEventListener('click', () => {
-    const next = document.documentElement.dataset.theme === 'classic' ? 'bubble' : 'classic';
-    prefs.theme = next;
-    savePrefs();
-    document.documentElement.dataset.theme = next;
-    toast(next === 'classic' ? 'Giao diện Classic' : 'Giao diện Bubble', 'info');
-  });
 
   $('#refreshBtn').addEventListener('click', async () => {
     const button = $('#refreshBtn');
@@ -1432,7 +1423,7 @@
     applyFilters();
   });
 
-  $$('[data-cookie-tab]').forEach((button) => {
+  $$('#view-cloud-manager [data-cookie-tab]').forEach((button) => {
     button.addEventListener('click', () => switchCookieTab(button.dataset.cookieTab));
   });
 
@@ -1534,17 +1525,17 @@
     savePrefs();
   });
 
-  $$('[data-close]').forEach((button) => {
+  $$('#view-cloud-manager [data-close]').forEach((button) => {
     button.addEventListener('click', () => closeModal(button.dataset.close));
   });
-  $$('.modal').forEach((modal) => {
+  $$('#view-cloud-manager .modal').forEach((modal) => {
     modal.addEventListener('click', (event) => {
       if (event.target === modal) closeModal(modal.id);
     });
   });
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
-    const open = $$('.modal:not(.hidden)').pop();
+    const open = $$('#view-cloud-manager .modal:not(.hidden)').pop();
     if (open) closeModal(open.id);
   });
 
@@ -1573,8 +1564,7 @@
     if (!document.hidden) refreshSnapshots();
   });
 
-  setInterval(tickRemaining, 1000);
-  setInterval(refreshSnapshots, 15000);
+  let started = false;
 
   async function init() {
     applyPrefs();
@@ -1596,5 +1586,13 @@
     }
   }
 
-  init();
+  window.CloudManager = {
+    init() {
+      if (started) return;
+      started = true;
+      setInterval(tickRemaining, 1000);
+      setInterval(refreshSnapshots, 15000);
+      init().catch((error) => setStatus(error.message || 'Không khởi động được Cloud Manager', 'error'));
+    },
+  };
 })();

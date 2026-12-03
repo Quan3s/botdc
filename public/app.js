@@ -992,7 +992,7 @@ window.addEventListener('asynctas:languagechange', () => {
 // ==================== NAVIGATION / SIDEBAR / AVATAR MENU ====================
 const VIEW_TITLE_KEYS = {
   dashboard: 'nav.dashboard', shop: 'nav.shop', 'user-shop': 'nav.userShop',
-  buydevice: 'nav.buydevice', cloudstatus: 'nav.cloudstatus', tasks: 'nav.tasks',
+  buydevice: 'nav.buydevice', cloudstatus: 'nav.cloudstatus', 'cloud-manager': 'nav.cloudManager', tasks: 'nav.tasks',
   google: 'nav.google',
   giftcode: 'nav.giftcode', invite: 'nav.invite', topup: 'nav.topup',
   leaderboard: 'lb.coins', 'topup-leaderboard': 'nav.topupLeaderboard',
@@ -1121,6 +1121,7 @@ function loadView(view) {
   else if (view === 'orders') loadOrders();
   else if (view === 'seller') loadSeller();
   else if (view === 'cloudstatus') loadCloudStatus();
+  else if (view === 'cloud-manager') window.CloudManager?.init();
   else if (view === 'tasks') { loadTasks(); loadLinkHistory(); }
   else if (view === 'google') loadGoogle();
   else if (view === 'giftcode') $('#giftcode-input').focus();

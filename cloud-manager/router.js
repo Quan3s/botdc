@@ -391,6 +391,9 @@ router.post('/cloud-manager/api/action', async (req, res) => {
 
 /* ============================== fullscreen page ============================== */
 
+// The cloud manager is now a dashboard hash view; keep old links working.
+router.get(['/cloud-manager', '/cloud-manager/'], (req, res) => res.redirect('/#cloud-manager'));
+
 router.get('/cloud-manager/ug', (req, res) => {
   res.sendFile(path.join(PUBLIC, 'ug.html'));
 });
