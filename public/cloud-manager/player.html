@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>UGPhone player</title>
+<style>
+html,body{margin:0;background:#000;width:100%;height:100%;overflow:hidden;overscroll-behavior:none}
+#view{position:absolute;inset:0;width:100%;height:100%;background:#000;overflow:hidden}
+#msg{position:absolute;inset:0;z-index:2;display:flex;align-items:center;justify-content:center;color:#94a3b8;font:12px system-ui;text-align:center;padding:12px;background:#000}
+/*
+ * IMPORTANT: do not force the canvas/video to 100% width/height here.
+ * The SDK's resizePhone() sets the element's pixel size to keep the remote
+ * screen's aspect ratio and uses that same size (redfinger.phone.width/height)
+ * to map touch coordinates. Overriding it stretches the picture and shifts
+ * every tap. touch-action keeps mobile browsers from stealing drags/pinches.
+ */
+#view canvas,#view video{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+</style>
+</head>
+<body>
+<div id="view"></div>
+<div id="msg">Đang khởi tạo…</div>
+<script src="/cloud-manager/vendor/bgs-sdk.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  var msg = document.getElementById('msg');
+  var rf = null;
+  var started = false;
+  var ok = false;
+  var hbTimer = null;
+  var fps = 30;
+
+  function post(type, data) {
+    try { parent.postMessage({ __ugplayer: true, type: type, data: data }, '*'); } catch (e) {}
+  }
+  function say(text) {
+    msg.textContent = text || '';
+    msg.style.display = text ? 'flex' : 'none';
+  }
+
+  // Phones/tablets report a coarse primary pointer. UA sniffing is unreliable
+  // (e.g. "Desktop site" on Android looks like a PC), and when the SDK thinks
+  // it is on a PC it focuses a hidden textarea, which pops the real keyboard.
+  function isCoarsePointer() {
+    try {
+      if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) return true;
+    } catch (e) {}
+    return ('ontouchstart' in window) && navigator.maxTouchPoints > 0;
+  }
+
+  // Belt and braces: if anything still tries to focus the SDK's hidden input on
+  // a touch device, blur it before the on-screen keyboard can open.
+  var touchOnly = isCoarsePointer();
+  document.addEventListener('focusin', function (e) {
+    var t = e.target;
+    if (touchOnly && t && t.id === 'ch' && typeof t.blur === 'function') {
+      try { t.blur(); } catch (_) {}
+    }
+  });
+
+  function deviceInfoFrom(s) {
+    var i = (s && s.resultInfo) || {};
+    return {
+      padCode: s.padCode || i.padCode || '',
+      resultCode: 0,
+      resultInfo: {
+        sessionId: i.sessionId || '',
+        userId: i.userId != null ? i.userId : -1,
+        gateway: i.gateway || {},
+        merchantInfo: i.merchantInfo || {},
+        webControlList: i.webControlList || [],
+        controlList: i.controlList || [],
+        webRtcControlList: [],
+        remoteList: [],
+        streamModeList: ['4'],
+        h5RuleList: []
+      }
+    };
+  }
+
+  // meows.vn does this too: without a worker URL the SDK's ping-pong worker can
+  // throw and leave the player stuck forever.
+  function patchPingPong(api) {
+    if (!api || api.__ugPingPongPatched) return;
+    var original = api._startPingPong;
+    if (typeof original === 'function') {
+      api._startPingPong = function () {
+        try {
+          if (!api.pingpongTriggerUrl) { api.pingpongAble = false; return; }
+          return original.apply(api, arguments);
+        } catch (e) {
+          api.pingpongAble = false;
+          try { api.heartbeatTimer = null; } catch (_) {}
+        }
+      };
+    }
+    api.__ugPingPongPatched = true;
+  }
+
+  function stopHeartbeat() {
+    if (hbTimer) { clearInterval(hbTimer); hbTimer = null; }
+  }
+
+  // Watchdog: if the device stops sending heartbeats, nudge it with a delay
+  // packet. This is what keeps meows.vn's controller from silently freezing.
+  function startHeartbeat(api) {
+    stopHeartbeat();
+    var last = -1;
+    var misses = 0;
+    hbTimer = setInterval(function () {
+      try {
+        if (!api || !api.isOpen || typeof api.sendControlDelay !== 'function') { misses = 0; return; }
+        var beat = Number(api.phone && api.phone.lastHeartBeatTime) || 0;
+        if (beat === last) {
+          misses += 1;
+          if (misses >= 2) api.sendControlDelay();
+        } else {
+          misses = 0;
+          last = beat;
+        }
+      } catch (e) {}
+    }, 1000);
+  }
+
+  function applyQuality(api) {
+    try {
+      api.config.minFPS = fps;
+      api.config.maxFPS = Math.max(api.config.maxFPS || fps, fps);
+      api.config.isAutoQuality = false;
+      var bitrate = api.config.bitrate;
+      if (typeof api.setupVideoQuality === 'function') api.setupVideoQuality(-1, bitrate, fps);
+      else if (typeof api.m_setupVideoQuality === 'function') api.m_setupVideoQuality(-1, bitrate, fps);
+    } catch (e) {}
+  }
+
+  function onConnected(code) {
+    if (ok) return;
+    ok = true;
+    applyQuality(rf);
+    post('open', { code: code });
+    say('');
+  }
+
+  function start(session) {
+    if (started) return;
+    started = true;
+    try {
+      if (!window.redfinger || typeof window.redfinger.play !== 'function') {
+        throw new Error('Không nạp được SDK');
+      }
+      rf = window.redfinger;
+      patchPingPong(rf);
+
+      var info = deviceInfoFrom(session);
+      var web = info.resultInfo.webControlList[0] && info.resultInfo.webControlList[0].webControlInfoList[0];
+      if (!web || !web.controlIp || !web.controlPort) {
+        throw new Error('Session thiếu webControlList — máy có thể offline, hãy thử tải lại.');
+      }
+
+      rf.config = rf.config || {};
+      rf.config.httpsURL = '/cloud-manager/vendor/';
+      rf.config.isAutoQuality = false;
+      rf.config.minFPS = fps;
+      rf.config.maxFPS = Math.max(rf.config.maxFPS || fps, fps);
+      rf.config.isDebug = false;
+      // Touch devices: never bridge to a host keyboard (it opens the real
+      // phone's keyboard and shifts the page). Let the cloud device draw its
+      // own keyboard inside the stream instead. Desktop keeps host typing.
+      rf.config.keyboard = !touchOnly;
+      rf.config.cloudKeyboard = true;
+
+      // Never replace rf.emitter: the SDK itself replaces it with a real Emitter
+      // inside _startConnectDevice() and calls .off() on it. A stub {on(){}} makes
+      // play() throw "emitter.off is not a function" and the stream never starts.
+
+      var previousOpen = rf.onOpen;
+      rf.onOpen = function (code, result) {
+        try {
+          if (String(code) === '102' && result) onConnected(code);
+          else if (String(code) !== '102' && !ok) {
+            post('fail', { code: code });
+            say('Kết nối thất bại (code=' + code + ')');
+          }
+        } catch (e) {}
+        try { if (typeof previousOpen === 'function') previousOpen(code, result); } catch (e) {}
+      };
+
+      var previousError = rf.onErrorMessage;
+      rf.onErrorMessage = function (code) {
+        try {
+          post('error', { code: code });
+          if (!ok && (Number(code) === 2001 || Number(code) === 2002)) {
+            say('Mất kết nối (code=' + code + ')');
+          }
+        } catch (e) {}
+        try { if (typeof previousError === 'function') previousError(code); } catch (e) {}
+      };
+
+      var previousFrame = rf.onRenderedFirstFrame;
+      rf.onRenderedFirstFrame = function (width, height) {
+        try {
+          post('frame', { width: width, height: height });
+          onConnected('firstFrame');
+        } catch (e) {}
+        try { if (typeof previousFrame === 'function') previousFrame(width, height); } catch (e) {}
+      };
+
+      try { rf.isConnecting = false; rf.isDestory = false; rf.isDestory = false; } catch (e) {}
+
+      rf.play('view', -1, '', info);
+
+      // play() has already created the real emitter synchronously.
+      try {
+        var em = rf.emitter;
+        if (em && typeof em.on === 'function') {
+          em.on('firstFrame', function () { onConnected('firstFrame'); });
+          em.on('redfinger_connected', function () { onConnected('redfinger_connected'); });
+          em.on('reconnect_start', function () { post('reconnect', { state: 'start' }); });
+          em.on('reconnect_success', function () { post('reconnect', { state: 'success' }); });
+          em.on('reconnect_end', function () { post('reconnect', { state: 'end' }); });
+        }
+      } catch (e) {}
+
+      startHeartbeat(rf);
+      post('started', {});
+    } catch (e) {
+      var message = e && e.message ? e.message : String(e);
+      say(message);
+      post('fail', { message: message });
+    }
+  }
+
+  function stop() {
+    stopHeartbeat();
+    try { if (rf && typeof rf.destory === 'function') rf.destory(); } catch (e) {}
+    rf = null;
+    started = false;
+    ok = false;
+  }
+
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (!d || d.__ugctl !== true) return;
+    if (d.type === 'start') { start(d.session); return; }
+    if (d.type === 'stop') { stop(); return; }
+    if (!rf || !started) return;
+    if (d.type === 'key') rf.sendCommand(d.code);
+    else if (d.type === 'text') rf.sendInputString(d.text);
+    else if (d.type === 'touch') rf.sendTouchMulti(d.action, d.points);
+    else if (d.type === 'quality') { fps = Number(d.fps) || 30; applyQuality(rf); }
+  });
+
+  post('ready', {});
+})();
+</script>
+</body>
+</html>

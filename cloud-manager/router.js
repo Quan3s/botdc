@@ -1,0 +1,434 @@
+'use strict';
+
+/**
+ * Cloud Manager - UGPhone device grid mounted into the ASYNCTAS dashboard.
+ *
+ * Page:  /cloud-manager/            (public/cloud-manager/index.html)
+ * Full:  /cloud-manager/ug?token=...
+ * API:   /cloud-manager/api/*
+ * CDN:   /cloud-manager/vendor/*    (decoder proxy, avoids CORS)
+ *
+ * Trial purchases reuse services.buyHanami so the bot, dashboard and this
+ * page all share one Hanami client, retry policy and out-of-stock handling.
+ */
+
+const express = require('express');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const fetch = require('node-fetch');
+const UG = require('./ugphone');
+const services = require('../services');
+
+const PUBLIC = path.join(__dirname, '..', 'public', 'cloud-manager');
+const CDN = 'https://yunapp-static.cdn.bcebos.com/common/';
+const ALLOWED_VENDOR = new Set([
+  'bgs-sdk.js', 'Decoderv3.min.js', 'DecoderH264v3.min.js',
+  'ffmpeg.v2.min.js', 'vcodec-wasm-v1.wasm', 'faad2.min.js', 'vcodec-faad-v1.wasm',
+]);
+const TRIAL_SERVERS = new Set(['SG', 'HK', 'JP', 'DE', 'US']);
+const TRIAL_COOLDOWN_MS = 15 * 1000;
+const SHARE_TTL = 12 * 60 * 60 * 1000;
+
+const router = express.Router();
+router.use('/cloud-manager/api', express.json({ limit: '1mb' }));
+
+/* ============================== cookie helpers ============================== */
+
+function parseLooseJson(value) {
+  if (typeof value !== 'string') return value;
+  const text = value.trim();
+  if (!text) return null;
+  try { return JSON.parse(text); } catch { /* ignore */ }
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    try { return JSON.parse(text.slice(start, end + 1)); } catch { /* ignore */ }
+  }
+  return null;
+}
+
+/** Accept Local Storage JSON or a plain `Cookie:` header and fill aliases. */
+function normalizeUgCookie(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Cookie không hợp lệ');
+  const out = { ...input };
+
+  const mqtt = parseLooseJson(out['UGPHONE-MQTT'] || out.ugPhoneMqtt);
+  if (!out['UGPHONE-PUBLICKEY'] && mqtt && mqtt.public_key) {
+    out['UGPHONE-PUBLICKEY'] = String(mqtt.public_key);
+  }
+  if (!out['UGPHONE-ID']) {
+    out['UGPHONE-ID'] = out['login-id'] || out['UGPHONE-Id'] || out.userId || out.ugPhoneId || '';
+  }
+  if (!out['UGPHONE-Token']) {
+    out['UGPHONE-Token'] = out['access-token'] || out.accessToken || out.ugPhoneToken || '';
+  }
+  if (!out.ugBrowserId) {
+    out.ugBrowserId = out['UGPHONE-browserId'] || out['UGPHONE-BrowserId'] || '';
+  }
+
+  // localStorage values are strings; keep nested objects usable by Hanami too.
+  for (const [key, value] of Object.entries(out)) {
+    if (value && typeof value === 'object') out[key] = JSON.stringify(value);
+  }
+  return out;
+}
+
+function parseCookie(input) {
+  if (input && typeof input === 'object') return normalizeUgCookie(input);
+  if (typeof input === 'string') {
+    const text = input.trim().replace(/^Cookie:\s*/i, '');
+    if (text.startsWith('{')) return normalizeUgCookie(JSON.parse(text));
+    const out = {};
+    for (const part of text.split(';')) {
+      const i = part.indexOf('=');
+      if (i < 0) continue;
+      const key = part.slice(0, i).trim();
+      let value = part.slice(i + 1).trim();
+      try { value = decodeURIComponent(value); } catch { /* keep raw */ }
+      out[key] = value;
+    }
+    return normalizeUgCookie(out);
+  }
+  throw new Error('Cookie không hợp lệ');
+}
+
+function cookieKey(cookie) {
+  return cookie['UGPHONE-Token'] || cookie['access-token'] || cookie['UGPHONE-ID'] || 'default';
+}
+
+function mapDevice(d) {
+  return {
+    service_id: d.service_id,
+    client_id: d.client_id,
+    alias_name: d.alias_name,
+    device_id: d.device_id,
+    expire_time: d.expire_time,
+    ttl: d.ttl,
+    snapshot: d.snapshot,
+    network_name: d.network_name,
+    config_name: d.config_name,
+    device_status: d.device_status,
+    status: d.status,
+    icon: d.icon,
+  };
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function listDevices(cookie) {
+  let list = await UG.deviceList(cookie);
+  if (String(list.code) === '200' && !(list.data?.list || []).length) {
+    await sleep(1000);
+    list = await UG.deviceList(cookie);
+  }
+  return list;
+}
+
+/* ============================== session locks ============================== */
+
+// device_apply starts a session on UGPhone's side, so only one request per
+// account may be in flight at a time (otherwise the API returns 700702 / kicks
+// the previous session).
+const sessionLocks = new Map();
+function withSessionLock(key, fn) {
+  const previous = sessionLocks.get(key) || Promise.resolve();
+  const run = previous.then(fn, fn);
+  const tail = run.catch(() => {});
+  sessionLocks.set(key, tail);
+  tail.then(() => { if (sessionLocks.get(key) === tail) sessionLocks.delete(key); });
+  return run;
+}
+
+/* ============================== fullscreen shares ============================== */
+
+// Fullscreen links are capabilities, not API keys: the browser never puts a
+// cookie in the URL. A token maps to a stored cookie for a limited time.
+const shares = new Map();
+
+function makeShareToken() {
+  const hex = crypto.randomBytes(21).toString('hex');
+  return `ug-${hex.slice(0, 14)}-${hex.slice(14, 29)}-${hex.slice(29)}`;
+}
+
+function pruneShares() {
+  const now = Date.now();
+  for (const [token, entry] of shares) {
+    if (entry.expiresAt < now) shares.delete(token);
+  }
+  while (shares.size > 500) {
+    const oldest = [...shares.entries()].sort((a, b) => a[1].createdAt - b[1].createdAt)[0];
+    if (!oldest) break;
+    shares.delete(oldest[0]);
+  }
+}
+
+function registerShare(cookie, serviceId, device = {}) {
+  pruneShares();
+  const identity = `${cookieKey(cookie)}|${serviceId}`;
+  for (const [token, entry] of shares) {
+    if (entry.identity === identity && entry.expiresAt > Date.now()) {
+      entry.device = device;
+      return { token, expiresAt: entry.expiresAt };
+    }
+  }
+  const token = makeShareToken();
+  shares.set(token, {
+    identity,
+    cookie,
+    serviceId,
+    device,
+    createdAt: Date.now(),
+    expiresAt: Date.now() + SHARE_TTL,
+  });
+  return { token, expiresAt: Date.now() + SHARE_TTL };
+}
+
+/* ============================== trial ============================== */
+
+// One purchase per account at a time. The UI also has a cooldown, but the
+// server must not trust it: a double click must never buy two trials.
+const trialLocks = new Set();
+const trialCooldowns = new Map();
+
+async function apiTrial(req, res) {
+  const body = req.body || {};
+  let cookie;
+  try {
+    cookie = parseCookie(body.cookie);
+  } catch (error) {
+    return res.json({ ok: false, error: error.message });
+  }
+
+  const server = String(body.server || process.env.HANAMI_SERVER || 'SG').toUpperCase();
+  if (!TRIAL_SERVERS.has(server)) {
+    return res.json({ ok: false, error: 'Server UGPhone không hợp lệ.' });
+  }
+
+  const key = cookieKey(cookie);
+  if (trialLocks.has(key)) {
+    return res.json({ ok: false, error: 'Đang mua trial cho cookie này, chờ một chút.' });
+  }
+  const lastTry = trialCooldowns.get(key) || 0;
+  if (Date.now() - lastTry < TRIAL_COOLDOWN_MS) {
+    return res.json({
+      ok: false,
+      error: 'Vừa thử mua trial cho cookie này. Chờ vài giây rồi thử lại.',
+    });
+  }
+
+  if (!process.env.HANAMI_TOKEN) {
+    return res.json({
+      ok: false,
+      error: 'Server chưa cấu hình HANAMI_TOKEN. Thêm biến môi trường rồi khởi động lại.',
+      hanami: false,
+    });
+  }
+
+  trialLocks.add(key);
+  try {
+    const result = await services.buyHanami('UG', server, JSON.stringify(cookie));
+    if (!result.ok) {
+      return res.json({
+        ok: false,
+        error: result.message,
+        outOfStock: result.outOfStock,
+        retryable: result.retryable,
+        attempts: result.attempts,
+      });
+    }
+
+    // Hanami returns as soon as the purchase succeeds; the device can take a
+    // few seconds to show up in deviceList.
+    let devices = [];
+    for (let i = 0; i < 8; i += 1) {
+      try {
+        const list = await listDevices(cookie);
+        if (String(list.code) === '200') {
+          devices = (list.data?.list || []).map(mapDevice);
+          if (devices.length) break;
+        }
+      } catch { /* keep polling */ }
+      await sleep(1500);
+    }
+
+    return res.json({
+      ok: true,
+      message: result.message,
+      devices,
+      server,
+      attempts: result.attempts,
+      pending: devices.length === 0,
+    });
+  } catch (error) {
+    return res.json({
+      ok: false,
+      error: error.message || 'Không mua được trial.',
+    });
+  } finally {
+    trialLocks.delete(key);
+    trialCooldowns.set(key, Date.now());
+  }
+}
+
+/* ============================== API ============================== */
+
+router.get('/cloud-manager/api/health', (req, res) => {
+  res.json({ ok: true });
+});
+
+router.get('/cloud-manager/api/config', (req, res) => {
+  res.json({
+    ok: true,
+    hanami: !!process.env.HANAMI_TOKEN,
+    defaultServer: String(process.env.HANAMI_SERVER || 'SG').toUpperCase(),
+  });
+});
+
+router.post('/cloud-manager/api/devices', async (req, res) => {
+  const body = req.body || {};
+  let cookie;
+  try {
+    cookie = parseCookie(body.cookie);
+  } catch (error) {
+    return res.json({ ok: true, devices: [], session: null, error: error.message });
+  }
+
+  try {
+    const list = await listDevices(cookie);
+    if (String(list.code) !== '200') {
+      return res.json({
+        ok: true,
+        devices: [],
+        session: null,
+        error: list.msg || `deviceList code=${list.code}`,
+      });
+    }
+    return res.json({
+      ok: true,
+      devices: (list.data?.list || []).map(mapDevice),
+      session: null,
+      error: null,
+    });
+  } catch (error) {
+    return res.json({ ok: true, devices: [], session: null, error: error.message });
+  }
+});
+
+router.post('/cloud-manager/api/session', async (req, res) => {
+  const body = req.body || {};
+  let cookie;
+  try {
+    cookie = parseCookie(body.cookie);
+  } catch (error) {
+    return res.json({ ok: false, session: null, error: error.message });
+  }
+  if (!body.service_id) {
+    return res.json({ ok: false, session: null, error: 'Thiếu service_id' });
+  }
+
+  try {
+    const session = await withSessionLock(cookieKey(cookie), () => UG.getSession(cookie, body.service_id));
+    return res.json({ ok: true, session: session.data, error: null });
+  } catch (error) {
+    return res.json({ ok: false, session: null, error: error.message });
+  }
+});
+
+router.post('/cloud-manager/api/trial', (req, res) => apiTrial(req, res).catch((error) => {
+  res.json({ ok: false, error: error.message || 'Không mua được trial.' });
+}));
+
+router.post('/cloud-manager/api/share', (req, res) => {
+  const body = req.body || {};
+  try {
+    const cookie = parseCookie(body.cookie);
+    if (!body.service_id) throw new Error('Thiếu service_id');
+    const { token, expiresAt } = registerShare(cookie, body.service_id, body.device || {});
+    return res.json({ ok: true, token, expiresAt });
+  } catch (error) {
+    return res.json({ ok: false, error: error.message });
+  }
+});
+
+router.post('/cloud-manager/api/share/resolve', (req, res) => {
+  pruneShares();
+  const entry = shares.get(String((req.body || {}).token || ''));
+  if (!entry) return res.json({ ok: false, error: 'Link không hợp lệ hoặc đã hết hạn.' });
+  return res.json({
+    ok: true,
+    service_id: entry.serviceId,
+    device: entry.device,
+    expiresAt: entry.expiresAt,
+  });
+});
+
+router.post('/cloud-manager/api/share/session', async (req, res) => {
+  pruneShares();
+  const entry = shares.get(String((req.body || {}).token || ''));
+  if (!entry) return res.json({ ok: false, error: 'Link không hợp lệ hoặc đã hết hạn.' });
+  try {
+    const session = await withSessionLock(cookieKey(entry.cookie), () => UG.getSession(entry.cookie, entry.serviceId));
+    return res.json({ ok: true, session: session.data, device: entry.device });
+  } catch (error) {
+    return res.json({ ok: false, error: error.message });
+  }
+});
+
+router.post('/cloud-manager/api/action', async (req, res) => {
+  const body = req.body || {};
+  try {
+    const cookie = parseCookie(body.cookie);
+    const action = body.action || 'device_apply';
+    const result = action === 'replace'
+      ? await UG.replaceDevice(cookie, body.service_id, body.reason)
+      : await UG.actionDevice(cookie, body.service_id, action);
+    return res.json({ ok: true, result });
+  } catch (error) {
+    return res.json({ ok: false, error: error.message });
+  }
+});
+
+/* ============================== fullscreen page ============================== */
+
+router.get('/cloud-manager/ug', (req, res) => {
+  res.sendFile(path.join(PUBLIC, 'ug.html'));
+});
+
+/* ============================== decoder proxy ============================== */
+
+router.get('/cloud-manager/vendor/:name', async (req, res) => {
+  const name = path.basename(req.params.name || '');
+  if (!ALLOWED_VENDOR.has(name)) return res.status(404).json({ error: 'Not found' });
+
+  const local = path.join(PUBLIC, 'vendor', name);
+  try {
+    const data = await fs.promises.readFile(local);
+    res.set('Cache-Control', 'public, max-age=86400');
+    res.type(name.endsWith('.wasm') ? 'application/wasm' : 'application/javascript');
+    return res.send(data);
+  } catch { /* fetch below */ }
+
+  try {
+    const response = await fetch(CDN + name, { timeout: 30000 });
+    if (!response.ok) return res.status(502).json({ error: `CDN ${response.status}` });
+    const buffer = await response.buffer();
+    await fs.promises.mkdir(path.join(PUBLIC, 'vendor'), { recursive: true });
+    await fs.promises.writeFile(local, buffer);
+    res.set('Cache-Control', 'public, max-age=86400');
+    res.type(name.endsWith('.wasm') ? 'application/wasm' : 'application/javascript');
+    return res.send(buffer);
+  } catch (error) {
+    return res.status(502).json({ error: error.message });
+  }
+});
+
+/* ============================== errors ============================== */
+
+router.use('/cloud-manager/api', (err, req, res, next) => {
+  if (!err) return next();
+  const status = err.type === 'entity.parse.failed' ? 400 : 500;
+  return res.status(status).json({ ok: false, error: err.message || 'Lỗi server' });
+});
+
+module.exports = router;

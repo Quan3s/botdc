@@ -6,6 +6,7 @@ const { Client, GatewayIntentBits, ChannelType, PermissionsBitField, REST, Route
 const db = require('./database');
 const services = require('./services');
 const web = require('./web');
+const cloudManager = require('./cloud-manager/router');
 const weekly = require('./weekly');
 const gistStore = require('./gist-store');
 const shop = require('./shop');
@@ -46,6 +47,7 @@ const PORT = process.env.PORT || 3000;
 
 // Dashboard web + API
 app.use(express.static(path.join(__dirname, 'public')));
+app.use(cloudManager);
 app.use(web.router);
 
 // Plugin mount động: /plugin/<id>/... (script được load từ Gist)

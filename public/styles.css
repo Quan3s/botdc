@@ -215,6 +215,7 @@ textarea { resize: vertical; }
 }
 .sidebar-brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 16px; padding: 4px 8px 16px; }
 .nav { display: flex; flex-direction: column; gap: 4px; flex: 1; overflow-y: auto; }
+a.nav-item { text-decoration: none; }
 .nav-item {
   display: flex; align-items: center; gap: 11px;
   border: 0; background: transparent; color: var(--muted);
