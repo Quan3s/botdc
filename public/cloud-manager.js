@@ -21,7 +21,7 @@
   let sessions = new Map();       // cookieId -> { devices, error, loadedAt }
   let cardMeta = new Map();       // deviceKey -> { card, cookieId, cookie, device, key, sid }
   let selectedKeys = new Set();
-  let viewMode = 'grid';
+  let viewMode = 'list';
   let frames = new Map();         // deviceKey -> player record
   let liveKeys = new Set();
   let sessionCache = new Map();   // deviceKey -> { session, at, promise }
@@ -1682,6 +1682,7 @@
 
   async function init() {
     applyPrefs();
+    setViewMode(viewMode);
     updateStreamAllButton();
     renderCookieList();
     renderTrialList();
