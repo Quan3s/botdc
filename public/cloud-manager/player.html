@@ -32,6 +32,11 @@ html,body{margin:0;background:#000;width:100%;height:100%;overflow:hidden;oversc
   var started = false;
   var ok = false;
   var hbTimer = null;
+  var hbLast = -1;
+  var hbMisses = 0;
+  var monitorTimer = null;
+  var watchdogTimer = null;
+  var reconnecting = false;
   var fps = 30;
 
   function post(type, data) {
@@ -105,25 +110,99 @@ html,body{margin:0;background:#000;width:100%;height:100%;overflow:hidden;oversc
     if (hbTimer) { clearInterval(hbTimer); hbTimer = null; }
   }
 
+  // Reset the heartbeat clock immediately (meows.vn does this when the tab
+  // becomes visible again) so the SDK stops thinking the device is stale.
+  function kickHeartbeat() {
+    if (!rf || !rf.isOpen) return;
+    try { if (rf.phone) rf.phone.lastHeartBeatTime = Date.now(); } catch (e) {}
+    try { if (typeof rf.sendControlDelay === 'function') rf.sendControlDelay(); } catch (e) {}
+    hbLast = -1;
+    hbMisses = 0;
+  }
+
   // Watchdog: if the device stops sending heartbeats, nudge it with a delay
   // packet. This is what keeps meows.vn's controller from silently freezing.
   function startHeartbeat(api) {
     stopHeartbeat();
-    var last = -1;
-    var misses = 0;
+    hbLast = -1;
+    hbMisses = 0;
     hbTimer = setInterval(function () {
       try {
-        if (!api || !api.isOpen || typeof api.sendControlDelay !== 'function') { misses = 0; return; }
+        if (!api || !api.isOpen || typeof api.sendControlDelay !== 'function') { hbMisses = 0; return; }
         var beat = Number(api.phone && api.phone.lastHeartBeatTime) || 0;
-        if (beat === last) {
-          misses += 1;
-          if (misses >= 2) api.sendControlDelay();
+        if (beat === hbLast) {
+          hbMisses += 1;
+          if (hbMisses >= 2) api.sendControlDelay();
         } else {
-          misses = 0;
-          last = beat;
+          hbMisses = 0;
+          hbLast = beat;
         }
       } catch (e) {}
     }, 1000);
+  }
+
+  function stopMonitor() {
+    if (monitorTimer) { clearInterval(monitorTimer); monitorTimer = null; }
+  }
+
+  // Mirror meows.vn: 5 consecutive seconds with isOpen=false while the SDK is
+  // not connecting means the stream died. Ask the parent for a fresh session
+  // instead of leaving the canvas frozen forever.
+  function startMonitor() {
+    stopMonitor();
+    var miss = 0;
+    monitorTimer = setInterval(function () {
+      if (document.hidden || !started || !rf) return;
+      try {
+        if (rf.isReconnecting) {
+          miss = 0;
+          if (!reconnecting) {
+            reconnecting = true;
+            post('reconnect', { state: 'start' });
+            say('Đang kết nối lại…');
+          }
+          return;
+        }
+        if (ok && rf.isOpen === false && !rf.isConnecting) {
+          miss += 1;
+          if (miss >= 5) {
+            miss = 0;
+            ok = false;
+            reconnecting = true;
+            post('reconnect', { state: 'failed' });
+            say('Mất kết nối, đang khôi phục…');
+            post('stalled', { reason: 'isOpen-false' });
+          }
+        } else {
+          miss = 0;
+          if (reconnecting && rf.isOpen) {
+            reconnecting = false;
+            onConnected('reopened');
+          }
+        }
+      } catch (e) {}
+    }, 1000);
+  }
+
+  function stopWatchdog() {
+    if (watchdogTimer) { clearTimeout(watchdogTimer); watchdogTimer = null; }
+  }
+
+  // When the tab becomes visible again the browser may have throttled timers
+  // for minutes. Kick the heartbeat; if the stream still has not started after
+  // 6s, restart with a new session (meows.vn reloads at this point).
+  function onVisibility() {
+    if (document.hidden) return;
+    kickHeartbeat();
+    stopWatchdog();
+    if (ok || reconnecting || !started) return;
+    watchdogTimer = setTimeout(function () {
+      watchdogTimer = null;
+      if (ok || reconnecting || !rf || !started) return;
+      if (rf.isOpen) { onConnected('watchdog'); return; }
+      say('Không nhận được stream, đang thử lại…');
+      post('stalled', { reason: 'visibility-watchdog' });
+    }, 6000);
   }
 
   function applyQuality(api) {
@@ -138,6 +217,8 @@ html,body{margin:0;background:#000;width:100%;height:100%;overflow:hidden;oversc
   }
 
   function onConnected(code) {
+    reconnecting = false;
+    stopWatchdog();
     if (ok) return;
     ok = true;
     applyQuality(rf);
@@ -191,9 +272,16 @@ html,body{margin:0;background:#000;width:100%;height:100%;overflow:hidden;oversc
 
       var previousError = rf.onErrorMessage;
       rf.onErrorMessage = function (code) {
+        var numeric = Number(code);
         try {
           post('error', { code: code });
-          if (!ok && (Number(code) === 2001 || Number(code) === 2002)) {
+          // 2004 / SDK reconnecting is a normal recovery path: do not paint a
+          // terminal error, just show the reconnect state like meows.vn.
+          if (numeric === 2004 || rf.isReconnecting) {
+            reconnecting = true;
+            post('reconnect', { state: 'start' });
+            say('Đang kết nối lại…');
+          } else if (!ok && (numeric === 2001 || numeric === 2002)) {
             say('Mất kết nối (code=' + code + ')');
           }
         } catch (e) {}
@@ -225,6 +313,7 @@ html,body{margin:0;background:#000;width:100%;height:100%;overflow:hidden;oversc
         }
       } catch (e) {}
 
+      startMonitor();
       startHeartbeat(rf);
       post('started', {});
     } catch (e) {
@@ -236,10 +325,13 @@ html,body{margin:0;background:#000;width:100%;height:100%;overflow:hidden;oversc
 
   function stop() {
     stopHeartbeat();
+    stopMonitor();
+    stopWatchdog();
     try { if (rf && typeof rf.destory === 'function') rf.destory(); } catch (e) {}
     rf = null;
     started = false;
     ok = false;
+    reconnecting = false;
   }
 
   window.addEventListener('message', function (e) {
@@ -253,6 +345,8 @@ html,body{margin:0;background:#000;width:100%;height:100%;overflow:hidden;oversc
     else if (d.type === 'touch') rf.sendTouchMulti(d.action, d.points);
     else if (d.type === 'quality') { fps = Number(d.fps) || 30; applyQuality(rf); }
   });
+
+  document.addEventListener('visibilitychange', onVisibility);
 
   post('ready', {});
 })();

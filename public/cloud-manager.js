@@ -21,7 +21,7 @@
   let sessions = new Map();       // cookieId -> { devices, error, loadedAt }
   let cardMeta = new Map();       // deviceKey -> { card, cookieId, cookie, device, key, sid }
   let selectedKeys = new Set();
-  let viewMode = 'list';
+  let viewMode = 'grid';
   let frames = new Map();         // deviceKey -> player record
   let liveKeys = new Set();
   let sessionCache = new Map();   // deviceKey -> { session, at, promise }
@@ -72,6 +72,7 @@
       filter: 'all',
       trialServer: 'SG',
       autoTrial: false,
+      viewMode: 'grid',
     };
     try {
       const raw = JSON.parse(localStorage.getItem(LS_PREFS) || '{}');
@@ -695,7 +696,7 @@
   }
 
   function updateEmptyState(visible, totalDevices, hasQuery, filter) {
-    if (visible > 0 || totalDevices === 0) { empty.classList.add('hidden'); return; }
+    if (visible > 0) { empty.classList.add('hidden'); return; }
 
     const title = $('#emptyTitle');
     const text = $('#emptyText');
@@ -770,8 +771,9 @@
     $('#selectedCount').textContent = String(selectedKeys.size);
   }
 
-  function setViewMode(mode) {
+  function setViewMode(mode, { save = true } = {}) {
     viewMode = mode === 'list' ? 'list' : 'grid';
+    if (save) { prefs.viewMode = viewMode; savePrefs(); }
     grid.classList.toggle('list-mode', viewMode === 'list');
     grid.style.display = 'grid';
     const button = $('#viewModeBtn');
@@ -1471,6 +1473,7 @@
   }
 
   function applyPrefs() {
+    viewMode = prefs.viewMode === 'list' ? 'list' : 'grid';
     $('#sortSelect').value = ['default', 'name', 'expiry', 'online'].includes(prefs.sort) ? prefs.sort : 'default';
     $('#refreshSelect').value = String([0, 15, 30, 60, 120].includes(Number(prefs.autoRefresh)) ? prefs.autoRefresh : 0);
     $('#trialServer').value = ['SG', 'HK', 'JP', 'DE', 'US'].includes(prefs.trialServer) ? prefs.trialServer : 'SG';
@@ -1676,10 +1679,22 @@
       const message = data.data?.message || `Kết nối thất bại (code=${data.data?.code ?? '?'})`;
       if (!record.connected) showPlayerError(record, message);
       setStatus(`Player: ${message}`, 'error');
+    } else if (data.type === 'stalled') {
+      setStatus('Player bị treo, đang làm mới phiên…', 'busy');
+      retryRecord(record);
     } else if (data.type === 'error') {
       const code = data.data?.code;
-      if (!record.connected) showPlayerError(record, `Mất kết nối (code=${code ?? '?'})`);
-      setStatus(`Player: lỗi ${code ?? ''}`, 'error');
+      const numeric = Number(code);
+      // 2004 means the SDK is reconnecting on its own; don't replace the
+      // stream with a terminal error overlay.
+      if (!record.connected && (numeric === 2001 || numeric === 2002)) {
+        showPlayerError(record, `Mất kết nối (code=${code ?? '?'})`);
+      }
+      if (numeric !== 2004) setStatus(`Player: lỗi ${code ?? ''}`, 'error');
+    } else if (data.type === 'reconnect') {
+      if (data.data?.state === 'start' || data.data?.state === 'failed') {
+        setStatus('Đang kết nối lại…', 'busy');
+      }
     }
   });
 

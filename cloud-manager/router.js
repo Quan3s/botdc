@@ -26,6 +26,12 @@ const ALLOWED_VENDOR = new Set([
   'bgs-sdk.js', 'Decoderv3.min.js', 'DecoderH264v3.min.js',
   'ffmpeg.v2.min.js', 'vcodec-wasm-v1.wasm', 'faad2.min.js', 'vcodec-faad-v1.wasm',
 ]);
+// The decoder CDN no longer publishes bgs-sdk.js (HTTP 404), which used to
+// leave the player stuck at "Không nạp được SDK". meows.vn is the same upstream
+// this dashboard already proxies through and still serves the exact SDK build.
+const VENDOR_SOURCES = {
+  'bgs-sdk.js': ['https://meows.vn/js/bgs-sdk.js'],
+};
 const TRIAL_SERVERS = new Set(['SG', 'HK', 'JP', 'DE', 'US']);
 const TRIAL_COOLDOWN_MS = 15 * 1000;
 const SHARE_TTL = 12 * 60 * 60 * 1000;
@@ -297,12 +303,12 @@ router.post('/cloud-manager/api/devices', async (req, res) => {
   try {
     const list = await listDevices(cookie);
     if (String(list.code) !== '200') {
-      return res.json({
-        ok: true,
-        devices: [],
-        session: null,
-        error: list.msg || `deviceList code=${list.code}`,
-      });
+      const code = String(list.code || '');
+      const upstream = list.msg || list.message || '';
+      const error = (code === '401' || code === '403')
+        ? `Cookie UGPhone không còn phiên đăng nhập (code ${code}). Hãy đăng nhập lại Cloud Phone rồi dán cookie mới.`
+        : upstream || `deviceList code=${code || '?'}`;
+      return res.json({ ok: true, devices: [], session: null, error });
     }
     return res.json({
       ok: true,
@@ -412,18 +418,37 @@ router.get('/cloud-manager/vendor/:name', async (req, res) => {
     return res.send(data);
   } catch { /* fetch below */ }
 
-  try {
-    const response = await fetch(CDN + name, { timeout: 30000 });
-    if (!response.ok) return res.status(502).json({ error: `CDN ${response.status}` });
-    const buffer = await response.buffer();
-    await fs.promises.mkdir(path.join(PUBLIC, 'vendor'), { recursive: true });
-    await fs.promises.writeFile(local, buffer);
-    res.set('Cache-Control', 'public, max-age=86400');
-    res.type(name.endsWith('.wasm') ? 'application/wasm' : 'application/javascript');
-    return res.send(buffer);
-  } catch (error) {
-    return res.status(502).json({ error: error.message });
+  const sources = [...(VENDOR_SOURCES[name] || []), CDN + name];
+  const failures = [];
+  for (const url of sources) {
+    let host = url;
+    try { host = new URL(url).host; } catch { /* keep url */ }
+    try {
+      const response = await fetch(url, {
+        timeout: name.endsWith('.wasm') ? 120000 : 45000,
+        headers: { 'User-Agent': 'Mozilla/5.0', Accept: '*/*' },
+      });
+      if (!response.ok) {
+        failures.push(`${host} HTTP ${response.status}`);
+        continue;
+      }
+      const buffer = await response.buffer();
+      // Some mirrors answer unknown paths with the SPA index page (HTTP 200).
+      const head = buffer.subarray(0, 64).toString('utf8').trimStart().toLowerCase();
+      if (head.startsWith('<!doctype') || head.startsWith('<html')) {
+        failures.push(`${host} HTML thay vì asset`);
+        continue;
+      }
+      await fs.promises.mkdir(path.join(PUBLIC, 'vendor'), { recursive: true });
+      await fs.promises.writeFile(local, buffer);
+      res.set('Cache-Control', 'public, max-age=86400');
+      res.type(name.endsWith('.wasm') ? 'application/wasm' : 'application/javascript');
+      return res.send(buffer);
+    } catch (error) {
+      failures.push(`${host} ${error.message}`);
+    }
   }
+  return res.status(502).json({ error: `Không tải được ${name}: ${failures.join('; ')}` });
 });
 
 /* ============================== errors ============================== */

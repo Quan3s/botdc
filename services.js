@@ -8,7 +8,9 @@ const db = require('./database');
 const github = require('./github');
 const gistStore = require('./gist-store');
 
-const HANAMI_URL = 'https://hanaminikata.com/dev/buy_device_cloud';
+// Dùng www: host không-www bị Cloudflare trả 403 "Just a moment..." khi gọi
+// từ server, làm mua trial trong Cloud Manager / Buy Device lỗi 403.
+const HANAMI_URL = 'https://www.hanaminikata.com/dev/buy_device_cloud';
 const CLOUD_NAMES = { UG: 'UGPhone', VM: 'VMOS', VS: 'VSPhone' };
 
 // Chỉ cụm NÀY (xuất hiện trong JSON hoặc response) mới được coi là hết máy.

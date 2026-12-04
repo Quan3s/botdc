@@ -4879,6 +4879,9 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) chec
 
 // ==================== INIT ====================
 (async function init() {
+  // enterApp() always switches to the dashboard and rewrites the hash, so the
+  // deep link has to be captured before the /api/me round-trip.
+  const initialView = location.hash.replace('#', '');
   renderIcons(document);
   renderProviderLogos(document);
   updateLanguageChrome();
@@ -4890,8 +4893,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) chec
       await enterApp(user);
       checkAppVersion();
       checkServerNotification();
-      const hash = location.hash.replace('#', '');
-      if (VIEW_TITLE_KEYS[hash]) switchView(hash);
+      if (VIEW_TITLE_KEYS[initialView] && initialView !== 'dashboard') switchView(initialView);
     } else showAuth();
   } catch (e) { showAuth(); }
 })();

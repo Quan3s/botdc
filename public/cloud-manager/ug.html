@@ -195,13 +195,26 @@
     if (!d || d.__ugplayer !== true) return;
     if (iframe && e.source !== iframe.contentWindow) return;
     if (d.type === 'open' || d.type === 'frame') { connected = true; hideSay(); }
+    else if (d.type === 'stalled') {
+      say(icon('i-loader') + '<strong>Stream bị treo</strong><div class="error-text">Đang làm mới phiên kết nối…</div>');
+      load();
+    }
+    else if (d.type === 'reconnect') {
+      if (d.data && (d.data.state === 'start' || d.data.state === 'failed')) {
+        say(icon('i-loader') + '<strong>Đang kết nối lại…</strong>');
+      }
+    }
     else if (d.type === 'fail') {
       var m = d.data && d.data.message || ('Kết nối thất bại (code=' + (d.data && d.data.code != null ? d.data.code : '?') + ')');
       say(icon('i-alert') + '<strong>Kết nối thất bại</strong><div class="error-text">' + esc(m) + '</div><button class="btn btn-primary btn-sm" id="again" type="button">' + icon('i-refresh') + ' Thử lại</button>');
       $('#again') && $('#again').addEventListener('click', load);
-    } else if (d.type === 'error' && !connected) {
-      say(icon('i-alert') + '<strong>Mất kết nối</strong><div class="error-text">Mã lỗi: ' + esc(d.data && d.data.code != null ? d.data.code : '?') + '</div><button class="btn btn-primary btn-sm" id="again" type="button">' + icon('i-refresh') + ' Thử lại</button>');
-      $('#again') && $('#again').addEventListener('click', load);
+    } else if (d.type === 'error') {
+      var code = d.data && d.data.code != null ? Number(d.data.code) : 0;
+      // 2004 is the SDK's own reconnect flow, not a terminal failure.
+      if (!connected && (code === 2001 || code === 2002)) {
+        say(icon('i-alert') + '<strong>Mất kết nối</strong><div class="error-text">Mã lỗi: ' + esc(code) + '</div><button class="btn btn-primary btn-sm" id="again" type="button">' + icon('i-refresh') + ' Thử lại</button>');
+        $('#again') && $('#again').addEventListener('click', load);
+      }
     }
   });
 

@@ -136,9 +136,41 @@ async function proxy(path, body, cookie, { encrypt = true, baseUrl = 'https://me
   }
 
   let json;
-  try { json = await response.json(); } catch { json = { error: `HTTP ${response.status}` }; }
-  if (!response.ok && json.code == null) throw new Error(json.error || `proxy HTTP ${response.status}`);
+  try { json = await response.json(); } catch { json = null; }
+  if (!response.ok) {
+    if (response.status === 401 || response.status === 403 || response.status === 429 || response.status >= 500) {
+      throw friendlyProxyError(response.status, json);
+    }
+    if (json?.code == null) throw new Error(json?.error || `proxy HTTP ${response.status}`);
+  }
+  if (!json) throw new Error(`UGPhone proxy trả về dữ liệu không phải JSON (HTTP ${response.status})`);
   return encrypt ? maybeDecode(json, nonce) : json;
+}
+
+function upstreamDetail(payload) {
+  const raw = payload && (payload.error || payload.msg || payload.message || '');
+  const text = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!text || /^HTTP \d+$/.test(text) || /^<!doctype|^<html/i.test(text)) return '';
+  return text.slice(0, 160);
+}
+
+/** Turn proxy/HTTP failures into actionable Vietnamese messages. */
+function friendlyProxyError(status, payload) {
+  const detail = upstreamDetail(payload);
+  const suffix = detail ? ` (${detail})` : '';
+  if (status === 401 || status === 403) {
+    return new Error(
+      `Cookie UGPhone không còn phiên đăng nhập (HTTP ${status}). `
+      + `Hãy đăng nhập lại UGPhone Cloud rồi dán cookie mới.${suffix}`,
+    );
+  }
+  if (status === 429) {
+    return new Error(`UGPhone đang giới hạn yêu cầu (HTTP 429). Chờ một chút rồi thử lại.${suffix}`);
+  }
+  if (status >= 500) {
+    return new Error(`Máy chủ UGPhone đang lỗi (HTTP ${status}). Thử lại sau ít phút.${suffix}`);
+  }
+  return new Error(detail || `UGPhone trả về HTTP ${status}`);
 }
 
 async function deviceList(cookie, options) {
