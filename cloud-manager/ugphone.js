@@ -18,6 +18,7 @@
 const crypto = require('crypto');
 const WebSocket = require('ws');
 const flatbuffers = require('flatbuffers');
+const services = require('../services');
 const INPUT = { MSG_INPUT_STRING: 0, MSG_INPUT_KEYBOARD: 100, MSG_INPUT_TOUCH: 200 };
 
 const ALPHANUM = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -118,33 +119,40 @@ async function proxy(path, body, cookie, { encrypt = true, baseUrl = 'https://me
     cookie: cookieHeader,
   };
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  let response;
+  const target = `${String(baseUrl).replace(/\/+$/, '')}/api/ugphone/proxy`;
+  const payload = JSON.stringify({ path, body: requestBody, cjHeaders });
+
+  let result;
   try {
-    response = await fetch(`${baseUrl}/api/ugphone/proxy`, {
+    result = await services.requestWithFallback(target, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path, body: requestBody, cjHeaders }),
-      signal: controller.signal,
-    });
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Origin: 'https://meows.vn',
+        Referer: 'https://meows.vn/client/cloud-manager',
+        'User-Agent': services.MEOWS_UA,
+      },
+      body: payload,
+      signal: AbortSignal.timeout(timeoutMs),
+      timeout: timeoutMs,
+    }, { includeWww: true, parse: parseJsonBody });
   } catch (e) {
-    if (e && e.name === 'AbortError') throw new Error(`UGPhone proxy quá thời gian chờ (${timeoutMs}ms)`);
-    throw e;
-  } finally {
-    clearTimeout(timer);
+    throw networkProxyError(e, timeoutMs);
   }
 
-  let json;
-  try { json = await response.json(); } catch { json = null; }
-  if (!response.ok) {
-    if (response.status === 401 || response.status === 403 || response.status === 429 || response.status >= 500) {
-      throw friendlyProxyError(response.status, json);
-    }
-    if (json?.code == null) throw new Error(json?.error || `proxy HTTP ${response.status}`);
+  const json = parseJsonBody(result.raw);
+  if (!json) {
+    throw new Error(`UGPhone proxy trả về dữ liệu không phải JSON (HTTP ${result.status}, nguồn ${result.source}).`);
   }
-  if (!json) throw new Error(`UGPhone proxy trả về dữ liệu không phải JSON (HTTP ${response.status})`);
+  if (!result.ok) throw friendlyProxyError(result.status, json, { source: result.source });
   return encrypt ? maybeDecode(json, nonce) : json;
+}
+
+function parseJsonBody(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return null;
+  try { return JSON.parse(text); } catch { return null; }
 }
 
 function upstreamDetail(payload) {
@@ -154,23 +162,58 @@ function upstreamDetail(payload) {
   return text.slice(0, 160);
 }
 
-/** Turn proxy/HTTP failures into actionable Vietnamese messages. */
-function friendlyProxyError(status, payload) {
+function failureStatus(text) {
+  const match = String(text || '').match(/\b(401|403|429|5\d\d)\b/);
+  return match ? Number(match[1]) : 0;
+}
+
+/** mọi nguồn (direct/worker/warp) đều thất bại — lỗi kết nối, KHÔNG phải cookie. */
+function networkProxyError(error, timeoutMs) {
+  const text = String(error?.message || error || '').replace(/\s+/g, ' ').trim();
+  const status = failureStatus(text);
+  const detail = text ? ` Chi tiết: ${text.slice(0, 240)}` : '';
+
+  if (!status && /abort|timeout|quá thời gian/i.test(text)) {
+    return new Error(`Gọi meows.vn quá thời gian chờ (${timeoutMs}ms). Kiểm tra mạng/proxy rồi thử lại.${detail}`);
+  }
+  if (status === 403) {
+    return new Error(
+      'meows.vn hoặc Cloudflare đã chặn yêu cầu UGPhone (HTTP 403). '
+      + 'Đây là lỗi nguồn/kết nối, không phải cookie hết phiên — cookie vẫn có thể hợp lệ. '
+      + 'Thử lại, hoặc cấu hình MEOWS_API_PROXY/MEOWS_PROXY_KEY nếu IP máy chủ bị chặn.'
+      + detail,
+    );
+  }
+  if (status === 401) {
+    return new Error(`meows.vn từ chối yêu cầu UGPhone (HTTP 401). Thử lại hoặc kiểm tra cấu hình proxy/API key.${detail}`);
+  }
+  if (status === 429) {
+    return new Error(`meows.vn/UGPhone đang giới hạn yêu cầu (HTTP 429). Chờ một chút rồi thử lại.${detail}`);
+  }
+  if (status >= 500) {
+    return new Error(`Máy chủ meows.vn/UGPhone đang lỗi (HTTP ${status}). Thử lại sau ít phút.${detail}`);
+  }
+  return new Error(`Không gọi được API UGPhone qua meows.vn. Kiểm tra mạng/proxy rồi thử lại.${detail}`);
+}
+
+/** Phản hồi HTTP lỗi từ proxy (sau khi đã thử hết nguồn). */
+function friendlyProxyError(status, payload, { source = '' } = {}) {
   const detail = upstreamDetail(payload);
   const suffix = detail ? ` (${detail})` : '';
+  const via = source ? `, nguồn ${source}` : '';
   if (status === 401 || status === 403) {
     return new Error(
-      `Cookie UGPhone không còn phiên đăng nhập (HTTP ${status}). `
-      + `Hãy đăng nhập lại UGPhone Cloud rồi dán cookie mới.${suffix}`,
+      `UGPhone/meows.vn từ chối phiên đăng nhập (HTTP ${status}${via}). `
+      + `Nếu cookie vừa đăng nhập, đây là lỗi phía meows; hãy thử lại trước khi đăng nhập lại.${suffix}`,
     );
   }
   if (status === 429) {
-    return new Error(`UGPhone đang giới hạn yêu cầu (HTTP 429). Chờ một chút rồi thử lại.${suffix}`);
+    return new Error(`UGPhone/meows.vn đang giới hạn yêu cầu (HTTP 429${via}). Chờ một chút rồi thử lại.${suffix}`);
   }
   if (status >= 500) {
-    return new Error(`Máy chủ UGPhone đang lỗi (HTTP ${status}). Thử lại sau ít phút.${suffix}`);
+    return new Error(`Máy chủ meows.vn/UGPhone đang lỗi (HTTP ${status}${via}). Thử lại sau ít phút.${suffix}`);
   }
-  return new Error(detail || `UGPhone trả về HTTP ${status}`);
+  return new Error(detail || `UGPhone trả về HTTP ${status}${via}`);
 }
 
 async function deviceList(cookie, options) {

@@ -2170,6 +2170,7 @@ function resetHanamiProbe() {
 module.exports = {
     HANAMI_URL,
     HANAMI_OUT_OF_STOCK,
+    MEOWS_UA,
     CLOUD_NAMES,
     REG_COST,
     DEVICE_COSTS,

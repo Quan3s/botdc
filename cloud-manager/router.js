@@ -306,7 +306,7 @@ router.post('/cloud-manager/api/devices', async (req, res) => {
       const code = String(list.code || '');
       const upstream = list.msg || list.message || '';
       const error = (code === '401' || code === '403')
-        ? `Cookie UGPhone không còn phiên đăng nhập (code ${code}). Hãy đăng nhập lại Cloud Phone rồi dán cookie mới.`
+        ? `UGPhone từ chối phiên đăng nhập (code ${code}). Cookie có thể đã hết hạn hoặc bị đăng xuất ở nơi khác; đăng nhập lại Cloud Phone rồi dán cookie mới.${upstream ? ` (${upstream})` : ''}`
         : upstream || `deviceList code=${code || '?'}`;
       return res.json({ ok: true, devices: [], session: null, error });
     }

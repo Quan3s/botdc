@@ -14,6 +14,7 @@
   const grid = $('#grid');
   const empty = $('#empty');
   const toastStack = $('#toastStack');
+  const gridMedia = window.matchMedia ? window.matchMedia('(max-width: 760px)') : null;
 
   let cookies = loadCookies();
   let prefs = loadPrefs();
@@ -73,6 +74,7 @@
       trialServer: 'SG',
       autoTrial: false,
       viewMode: 'grid',
+      gridCols: 0,
     };
     try {
       const raw = JSON.parse(localStorage.getItem(LS_PREFS) || '{}');
@@ -769,6 +771,40 @@
     }
     if (share) share.disabled = selectedKeys.size === 0;
     $('#selectedCount').textContent = String(selectedKeys.size);
+  }
+
+  function gridColumnLimit() {
+    return gridMedia && gridMedia.matches ? 8 : 15;
+  }
+
+  function effectiveGridCols() {
+    const raw = Math.round(Number(prefs.gridCols) || 0);
+    if (raw <= 0) return 0;
+    return Math.min(gridColumnLimit(), Math.max(1, raw));
+  }
+
+  function applyGridCols() {
+    const limit = gridColumnLimit();
+    const cols = effectiveGridCols();
+    const select = $('#gridColsSelect');
+
+    if (select && select.dataset.limit !== String(limit)) {
+      const options = ['<option value="0">Lưới tự động</option>'];
+      for (let n = 1; n <= limit; n += 1) options.push(`<option value="${n}">${n} × ${n}</option>`);
+      select.innerHTML = options.join('');
+      select.dataset.limit = String(limit);
+    }
+    if (select) select.value = String(cols);
+
+    if (cols > 0) {
+      grid.dataset.cols = String(cols);
+      grid.style.setProperty('--cm-grid-cols', String(cols));
+    } else {
+      delete grid.dataset.cols;
+      grid.style.removeProperty('--cm-grid-cols');
+    }
+    if (cols >= 6) grid.dataset.density = 'compact';
+    else delete grid.dataset.density;
   }
 
   function setViewMode(mode, { save = true } = {}) {
@@ -1512,6 +1548,12 @@
   });
   $('#shareSelectedBtn').addEventListener('click', shareSelectedDevices);
   $('#viewModeBtn').addEventListener('click', () => setViewMode(viewMode === 'grid' ? 'list' : 'grid'));
+  $('#gridColsSelect').addEventListener('change', () => {
+    prefs.gridCols = Number($('#gridColsSelect').value) || 0;
+    savePrefs();
+    if (viewMode !== 'grid' && prefs.gridCols > 0) setViewMode('grid');
+    applyGridCols();
+  });
   $('#copyShareLinksBtn').addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText($('#shareLinksValue').value);
@@ -1704,9 +1746,13 @@
 
   let started = false;
 
+  window.addEventListener('resize', applyGridCols);
+  if (gridMedia && gridMedia.addEventListener) gridMedia.addEventListener('change', applyGridCols);
+
   async function init() {
     applyPrefs();
     setViewMode(viewMode);
+    applyGridCols();
     updateStreamAllButton();
     renderCookieList();
     renderTrialList();

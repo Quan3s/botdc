@@ -2926,7 +2926,8 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
 }
 #view-cloud-manager .device-add-card {
   display: flex;
-  width: min(100%, 160px);
+  order: 9999;
+  width: 100%;
   min-width: 0;
   min-height: 0;
   aspect-ratio: 9 / 16;
@@ -2979,14 +2980,58 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
 }
 #view-cloud-manager .device-add-phone > span .ico { width: 17px; height: 17px; }
 #view-cloud-manager .device-add-card b { font-size: 11px; font-weight: 700; }
+#view-cloud-manager .cm-grid-size { flex: 0 0 auto; }
+#view-cloud-manager .cm-grid-size select { height: 36px; }
+#view-cloud-manager .device-grid:not(.list-mode)[data-cols] {
+  grid-template-columns: repeat(var(--cm-grid-cols, 1), minmax(0, 1fr));
+  gap: clamp(7px, 1vw, 18px);
+}
+#view-cloud-manager .device-grid[data-density="compact"] .card-foot {
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 7px;
+}
+#view-cloud-manager .device-grid[data-density="compact"] .cookie-chip { display: none; }
+#view-cloud-manager .device-grid[data-density="compact"] .foot-actions {
+  width: 100%;
+  justify-content: center;
+  gap: 4px;
+}
+#view-cloud-manager .device-grid[data-density="compact"] .foot-btn {
+  padding: 5px 6px;
+  font-size: 0;
+}
+#view-cloud-manager .device-grid[data-density="compact"] .foot-btn .ico { width: 12px; height: 12px; }
+#view-cloud-manager .device-grid[data-density="compact"] .screen-top { left: 4px; right: 4px; top: 4px; gap: 3px; }
+#view-cloud-manager .device-grid[data-density="compact"] .status-chip,
+#view-cloud-manager .device-grid[data-density="compact"] .time-chip { padding: 2px 4px; gap: 3px; font-size: 7.5px; }
+#view-cloud-manager .device-grid[data-density="compact"] .status-chip .dot { width: 4px; height: 4px; flex-basis: 4px; }
+#view-cloud-manager .device-grid[data-density="compact"] .screen-bottom { padding: 22px 6px 6px; }
+#view-cloud-manager .device-grid[data-density="compact"] .device-name { font-size: 10px; }
+#view-cloud-manager .device-grid[data-density="compact"] .device-sub { display: none; }
+#view-cloud-manager .device-grid[data-density="compact"] .screen-play { width: 34px; height: 34px; }
+#view-cloud-manager .device-grid[data-density="compact"] .card-select {
+  top: auto;
+  right: 5px;
+  bottom: 5px;
+  width: 22px;
+  height: 22px;
+}
+#view-cloud-manager .device-grid[data-density="compact"] .device-add-card { gap: 6px; padding: 8px; border-radius: 16px; }
+#view-cloud-manager .device-grid[data-density="compact"] .device-add-phone { width: min(58px, 72%); height: auto; aspect-ratio: 58 / 94; }
+#view-cloud-manager .device-grid[data-density="compact"] .device-add-phone > .ico { width: 100%; height: 100%; }
+#view-cloud-manager .device-grid[data-density="compact"] .device-add-phone > span { width: 24px; height: 24px; }
+#view-cloud-manager .device-grid[data-density="compact"] .device-add-card b { font-size: 9.5px; }
 
 @media (max-width: 760px) {
   #view-cloud-manager .cm-main-tabs { width: 100%; }
   #view-cloud-manager .cm-main-tab { flex: 1; justify-content: center; padding: 8px 9px; font-size: 10.5px; }
   #view-cloud-manager .cm-device-actions { gap: 6px; }
   #view-cloud-manager .cm-device-actions .btn { flex: 1 1 auto; justify-content: center; padding: 7px 9px; font-size: 10px; }
+  #view-cloud-manager .cm-grid-size { flex: 1 1 auto; }
+  #view-cloud-manager .cm-grid-size select { width: 100%; height: 30px; font-size: 9px; }
   #view-cloud-manager .device-grid.list-mode { grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 190px)); gap: 10px; }
-  #view-cloud-manager .device-add-card { width: min(100%, 145px); padding: 10px; }
+  #view-cloud-manager .device-add-card { width: 100%; padding: 10px; }
 }
 
 @media (max-width: 760px) {

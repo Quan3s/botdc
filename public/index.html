@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 <link rel="icon" type="image/png" href="https://i.postimg.cc/gkbfN52c/Logo-asynctas-1x.png" />
-<link rel="stylesheet" href="/styles.css?v=20261203i" />
+<link rel="stylesheet" href="/styles.css?v=20261204b" />
 <script>
   // Áp theme và ngôn ngữ ngay để không bị flash classic / sai ngôn ngữ.
   try { document.documentElement.dataset.theme = localStorage.getItem('asynctas_theme') || 'bubble'; }
@@ -690,6 +690,12 @@
         <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-grid"></use></svg>
         <span>View mode: Lưới</span>
       </button>
+      <label class="select-wrap compact cm-grid-size" title="Số cột lưới">
+        <svg class="ico select-ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-grid"></use></svg>
+        <select id="gridColsSelect" aria-label="Số cột lưới">
+          <option value="0">Lưới tự động</option>
+        </select>
+      </label>
     </div>
 
     <div class="filter-bar hidden" id="cookieFilterBar">
@@ -1447,6 +1453,6 @@
 <script src="/icons.js?v=20261203a"></script>
 <script src="/i18n.js?v=20261203b"></script>
 <script src="/app.js?v=20261204a"></script>
-<script src="/cloud-manager.js?v=20261204a"></script>
+<script src="/cloud-manager.js?v=20261204b"></script>
 </body>
 </html>
