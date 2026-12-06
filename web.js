@@ -1311,7 +1311,10 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
     if (!inputData) return res.status(400).json({ error: 'Nhập dữ liệu (tài khoản|mật khẩu hoặc Local Storage).' });
     if (provider === 'VM' && !inputData.includes('|')) return res.status(400).json({ error: 'Định dạng: tài khoản|mật khẩu' });
 
-    const result = await services.buyHanami(provider, server, inputData);
+    // VMOS claim trial qua CTVM; UGPhone vẫn mua qua Hanami.
+    const result = provider === 'VM'
+        ? await services.claimVmosTrial(inputData)
+        : await services.buyHanami(provider, server, inputData);
     if (!result.ok) return res.status(400).json({ error: result.message });
     res.json({ ok: true, message: result.message, provider: services.CLOUD_NAMES[provider], server });
 }));
@@ -2252,6 +2255,38 @@ router.delete('/api/admin/2ktraffic/key', requireAdmin, ah(async (req, res) => {
     await linkProviders.loadAdminKeys();
     const configured = linkProviders.ready('2ktraffic');
     hook('web:admin:twoktraffic:key', { by: req.webUser.id, configured });
+    res.json({ ok: true, configured });
+}));
+
+// ==================== ADMIN: API KEY CTVM (CLAIM VMOS) ====================
+// Key ưu tiên: lưu trong Admin → Cookie, fallback env CTVM_API_KEY.
+router.get('/api/admin/ctvm/key', requireAdmin, ah(async (req, res) => {
+    const stored = String((await db.getKv(services.CTVM_API_KEY_KV)) || '');
+    const envKey = String(process.env.CTVM_API_KEY || '');
+    const key = stored || envKey;
+    res.json({
+        key,
+        configured: !!key,
+        source: stored ? 'admin' : (envKey ? 'env' : ''),
+        updatedAt: (await db.getKv('ctvm_api_key_updated_at')) || null,
+    });
+}));
+
+router.post('/api/admin/ctvm/key', requireAdmin, ah(async (req, res) => {
+    const key = String(req.body.key || '').trim();
+    if (!key) return res.status(400).json({ error: 'Nhập API key CTVM.' });
+    await db.setKv(services.CTVM_API_KEY_KV, key);
+    const updatedAt = new Date().toISOString();
+    await db.setKv('ctvm_api_key_updated_at', updatedAt);
+    hook('web:admin:ctvm:key', { by: req.webUser.id, configured: true, updatedAt });
+    res.json({ ok: true, key, configured: true, source: 'admin', updatedAt });
+}));
+
+router.delete('/api/admin/ctvm/key', requireAdmin, ah(async (req, res) => {
+    await db.setKv(services.CTVM_API_KEY_KV, '');
+    await db.setKv('ctvm_api_key_updated_at', new Date().toISOString());
+    const configured = !!process.env.CTVM_API_KEY;
+    hook('web:admin:ctvm:key', { by: req.webUser.id, configured });
     res.json({ ok: true, configured });
 }));
 

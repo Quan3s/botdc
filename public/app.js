@@ -952,6 +952,7 @@ function loadAdminPanel(name) {
     loadMeowsCookie().catch(() => {});
     loadHanamiWebCookie().catch(() => {});
     load2KKey().catch(() => {});
+    loadCtvmKey().catch(() => {});
   } else if (name === 'google') loadAdminGmail().catch(err => toast(err.message, 'error'));
   else if (name === 'market') loadAdminMarket().catch(() => {});
   else if (name === 'appearance') {
@@ -4179,6 +4180,15 @@ async function load2KKey() {
   status.title = data.updatedAt ? `${t('status.updated')} ${data.updatedAt}` : '';
 }
 
+async function loadCtvmKey() {
+  const data = await api('/api/admin/ctvm/key');
+  $('#admin-ctvm-key').value = data.key || '';
+  const status = $('#ctvm-key-status');
+  setText(status, !data.configured ? t('admin.ctvmKeyMissing')
+    : data.source === 'env' ? t('admin.ctvmKeySourceEnv') : t('admin.ctvmKeySourceAdmin'));
+  status.title = data.updatedAt ? `${t('status.updated')} ${data.updatedAt}` : '';
+}
+
 async function loadStatusProxy() {
   const data = await api('/api/admin/status-proxy');
   $('#admin-status-proxy').value = data.proxy || '';
@@ -4258,6 +4268,29 @@ $('#admin-2k-clear-btn').addEventListener('click', async e => {
   const btn = e.currentTarget;
   btn.disabled = true;
   try { await api('/api/admin/2ktraffic/key', { method: 'DELETE' }); toast(t('admin.twokKeyCleared')); await load2KKey(); }
+  catch (err) { toast(err.message, 'error'); }
+  finally { btn.disabled = false; }
+});
+
+$('#admin-ctvm-save-btn').addEventListener('click', async e => {
+  const btn = e.currentTarget;
+  const box = $('#admin-ctvm-result');
+  btn.disabled = true;
+  try {
+    await api('/api/admin/ctvm/key', { method: 'POST', body: JSON.stringify({ key: $('#admin-ctvm-key').value }) });
+    box.className = 'result-box';
+    setText(box, t('admin.ctvmKeySaved'));
+    box.classList.remove('hidden');
+    await loadCtvmKey();
+  } catch (err) { box.className = 'result-box error'; setText(box, err.message); box.classList.remove('hidden'); }
+  finally { btn.disabled = false; }
+});
+
+$('#admin-ctvm-clear-btn').addEventListener('click', async e => {
+  if (!window.confirm(t('admin.ctvmKeyConfirm'))) return;
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try { await api('/api/admin/ctvm/key', { method: 'DELETE' }); toast(t('admin.ctvmKeyCleared')); await loadCtvmKey(); }
   catch (err) { toast(err.message, 'error'); }
   finally { btn.disabled = false; }
 });

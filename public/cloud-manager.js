@@ -4,6 +4,7 @@
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
   const LS_COOKIES = 'ugphone.cookies.v1';
+  const LS_VSPHONE = 'vsphone.links.v1';
   const LS_PREFS = 'asynctas.ug.prefs.v1';
   const TRIAL_COOLDOWN = 10 * 60 * 1000;
   const AUTO_TRIAL_INTERVAL = 10 * 60 * 1000;
@@ -17,6 +18,8 @@
   const gridMedia = window.matchMedia ? window.matchMedia('(max-width: 760px)') : null;
 
   let cookies = loadCookies();
+  let vsLinks = loadVsLinks();
+  let vsEditId = null;
   let prefs = loadPrefs();
   let appConfig = { meows: false };
   let sessions = new Map();       // cookieId -> { devices, error, loadedAt }
@@ -25,6 +28,8 @@
   let viewMode = 'grid';
   let frames = new Map();         // deviceKey -> player record
   let liveKeys = new Set();
+  let vsFrames = new Map();       // vs|id -> { frame, card, linkId, key }
+  let liveVsKeys = new Set();
   let sessionCache = new Map();   // deviceKey -> { session, at, promise }
   let shareCache = new Map();     // deviceKey -> { token, expiresAt, promise }
   let ttlState = new Map();       // deviceKey -> { ttl, at }
@@ -85,6 +90,41 @@
 
   function savePrefs() {
     try { localStorage.setItem(LS_PREFS, JSON.stringify(prefs)); } catch { /* quota */ }
+  }
+
+  function loadVsLinks() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(LS_VSPHONE) || '[]');
+      if (!Array.isArray(raw)) return [];
+      return raw
+        .filter((item) => item && typeof item === 'object' && item.url)
+        .map((item) => ({
+          id: item.id || uid(),
+          name: String(item.name || 'VSPhone'),
+          url: String(item.url),
+          createdAt: Number(item.createdAt) || Date.now(),
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  function saveVsLinks() {
+    try { localStorage.setItem(LS_VSPHONE, JSON.stringify(vsLinks)); } catch { /* quota */ }
+  }
+
+  function vsKey(id) {
+    return `vs|${id}`;
+  }
+
+  /** Nhận link đầy đủ hoặc chuỗi có lẫn link (copy từ trang VSPhone). */
+  function parseVsphoneLink(text) {
+    const raw = String(text || '').trim();
+    if (!raw) throw new Error('Chưa nhập link VSPhone.');
+    const match = raw.match(/https?:\/\/[^\s"'<>]+/i);
+    if (!match) throw new Error('Link VSPhone phải bắt đầu bằng http(s)://');
+    try { new URL(match[0]); } catch { throw new Error('Link VSPhone không hợp lệ.'); }
+    return match[0];
   }
 
   function uid() {
@@ -283,13 +323,15 @@
   }
 
   function gridSignature() {
-    return cookies
+    const ug = cookies
       .map((cookie) => {
         const session = sessions.get(cookie.id);
         const ids = (session?.devices || []).map((device) => device.service_id).join('+');
         return `${cookie.id}:${ids}`;
       })
       .join('|');
+    const vs = vsLinks.map((link) => `vs:${link.id}:${link.url}`).join('+');
+    return `${ug}||${vs}`;
   }
 
   async function loadAll({ force = false, silent = false } = {}) {
@@ -435,6 +477,7 @@
       if (!session || session.error) continue;
       for (const device of session.devices) cards.push(deviceCardHtml(cookie, device));
     }
+    for (const link of vsLinks) cards.push(vsCardHtml(link));
 
     const addCard = `
       <button class="device-add-card" id="deviceAddCard" type="button" aria-label="Thêm cookie UGPhone">
@@ -450,6 +493,7 @@
     empty.classList.add('hidden');
     isLoading = false;
     bindCards();
+    bindVsCards();
     applySort();
     applyFilters();
     tickRemaining();
@@ -574,6 +618,191 @@
     }
   }
 
+  function vsCardHtml(link) {
+    const k = vsKey(link.id);
+    const live = liveVsKeys.has(k);
+    let host = link.url;
+    try { host = new URL(link.url).host; } catch { /* keep raw */ }
+    return `<article class="device-card" data-key="${esc(k)}" data-vs-id="${esc(link.id)}"
+      data-provider="vsphone" data-search="${esc(`${link.name} ${link.url}`.toLowerCase())}" data-online="1">
+      <div class="card-screen" data-screen>
+        <div class="screen-empty">${icon('i-smartphone', 22)}<span>VSPhone · bấm để stream</span></div>
+        <div class="screen-top">
+          <span class="status-chip"><i class="dot"></i>VSPhone</span>
+        </div>
+        <div class="screen-bottom">
+          <div class="device-name">${esc(link.name)}</div>
+          <div class="device-sub">${esc(host)}</div>
+        </div>
+        <button class="screen-play" type="button" data-live aria-label="${live ? 'Tắt stream' : 'Bật stream'}">
+          ${icon(live ? 'i-stop' : 'i-play', 22)}
+        </button>
+        <div class="player-overlay hidden" data-overlay></div>
+      </div>
+      <div class="card-foot">
+        <div class="card-list-info">
+          <b>${esc(link.name)}</b>
+          <span>VSPhone share</span>
+        </div>
+        <div class="cookie-chip"><span class="dot"></span><span>VSPhone</span></div>
+        <div class="foot-actions">
+          <button class="foot-btn" type="button" data-live title="Bật/tắt stream">
+            ${icon(live ? 'i-stop' : 'i-play', 13)}<span>${live ? 'Tắt' : 'Stream'}</span>
+          </button>
+          <button class="foot-btn icon-only" type="button" data-vs-open title="Mở tab mới" aria-label="Mở tab mới">
+            ${icon('i-external', 13)}
+          </button>
+          <button class="foot-btn icon-only" type="button" data-vs-del title="Xoá link" aria-label="Xoá link">
+            ${icon('i-trash', 13)}
+          </button>
+        </div>
+      </div>
+    </article>`;
+  }
+
+  function bindVsCards() {
+    for (const card of $$('.device-card[data-provider="vsphone"]', grid)) {
+      const link = vsLinks.find((item) => item.id === card.dataset.vsId);
+      if (!link) continue;
+
+      card.querySelectorAll('[data-live]').forEach((button) => {
+        button.addEventListener('click', (event) => {
+          event.stopPropagation();
+          toggleVsLive(link, card);
+        });
+      });
+      card.querySelector('[data-screen]')?.addEventListener('click', (event) => {
+        if (event.target.closest('button') || event.target.closest('.player-overlay') || event.target.closest('iframe')) return;
+        toggleVsLive(link, card);
+      });
+      card.querySelector('[data-vs-open]')?.addEventListener('click', (event) => {
+        event.stopPropagation();
+        window.open(link.url, '_blank', 'noopener');
+      });
+      card.querySelector('[data-vs-del]')?.addEventListener('click', async (event) => {
+        event.stopPropagation();
+        const ok = await confirmAction({
+          title: 'Xoá link VSPhone',
+          text: `Xoá "${link.name}" khỏi Cloud Manager?`,
+          ok: 'Xoá link',
+        });
+        if (!ok) return;
+        stopVsPlayer(vsKey(link.id));
+        vsLinks = vsLinks.filter((item) => item.id !== link.id);
+        saveVsLinks();
+        renderVsList();
+        rebuildGrid();
+        toast('Đã xoá link VSPhone.', 'ok');
+      });
+
+      if (liveVsKeys.has(vsKey(link.id))) startVsPlayer(card, link);
+    }
+  }
+
+  function toggleVsLive(link, card) {
+    const k = vsKey(link.id);
+    if (vsFrames.has(k)) {
+      stopVsPlayer(k);
+      return;
+    }
+    liveVsKeys.add(k);
+    startVsPlayer(card, link);
+  }
+
+  function startVsPlayer(card, link) {
+    if (!card || !link) return;
+    const k = vsKey(link.id);
+    if (vsFrames.get(k)?.frame?.isConnected) return;
+    const screen = card.querySelector('[data-screen]');
+    if (!screen) return;
+
+    const frame = document.createElement('iframe');
+    frame.className = 'player-frame';
+    frame.src = link.url;
+    frame.title = `VSPhone ${link.name}`;
+    frame.allow = 'autoplay; fullscreen; clipboard-read; clipboard-write';
+    frame.setAttribute('allowfullscreen', '');
+    frame.referrerPolicy = 'no-referrer-when-downgrade';
+    screen.appendChild(frame);
+
+    vsFrames.set(k, { frame, card, linkId: link.id, key: k });
+    setLiveLabel(card, true);
+    updateKpis();
+    updateFooter();
+  }
+
+  function stopVsPlayer(k) {
+    liveVsKeys.delete(k);
+    const record = vsFrames.get(k);
+    if (!record) return;
+    record.frame.remove();
+    vsFrames.delete(k);
+    setLiveLabel(record.card, false);
+    updateKpis();
+    updateFooter();
+  }
+
+  function destroyVsFrames() {
+    for (const [k, record] of vsFrames) {
+      record.frame.remove();
+      vsFrames.delete(k);
+    }
+    updateKpis();
+    updateFooter();
+  }
+
+  function renderVsList() {
+    const list = $('#vsphoneList');
+    const count = $('#vsphoneCount');
+    if (count) count.textContent = String(vsLinks.length);
+    if (!list) return;
+    if (!vsLinks.length) {
+      list.innerHTML = '<div class="cookie-empty">Chưa lưu link VSPhone nào.</div>';
+      return;
+    }
+    list.innerHTML = vsLinks.map((link) => {
+      let host = link.url;
+      try { host = new URL(link.url).host; } catch { /* keep raw */ }
+      return `<div class="cookie-row" data-id="${esc(link.id)}">
+        <span class="cookie-avatar">V</span>
+        <div class="cookie-info"><b>${esc(link.name)}</b><small>${esc(host)}</small></div>
+        <div class="cookie-actions">
+          <button class="icon-btn tiny" type="button" data-vs-edit="${esc(link.id)}" title="Sửa link" aria-label="Sửa link">${icon('i-edit', 14)}</button>
+          <button class="icon-btn tiny danger" type="button" data-vs-remove="${esc(link.id)}" title="Xoá link" aria-label="Xoá link">${icon('i-trash', 14)}</button>
+        </div>
+      </div>`;
+    }).join('');
+
+    list.querySelectorAll('[data-vs-remove]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const link = vsLinks.find((item) => item.id === button.dataset.vsRemove);
+        if (!link) return;
+        const ok = await confirmAction({
+          title: 'Xoá link VSPhone',
+          text: `Xoá "${link.name}" khỏi Cloud Manager?`,
+          ok: 'Xoá link',
+        });
+        if (!ok) return;
+        stopVsPlayer(vsKey(link.id));
+        vsLinks = vsLinks.filter((item) => item.id !== link.id);
+        saveVsLinks();
+        renderVsList();
+        rebuildGrid();
+      });
+    });
+    list.querySelectorAll('[data-vs-edit]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const link = vsLinks.find((item) => item.id === button.dataset.vsEdit);
+        if (!link) return;
+        vsEditId = link.id;
+        $('#vsphoneName').value = link.name;
+        $('#vsphoneUrl').value = link.url;
+        $('#vsphoneError').textContent = '';
+        $('#vsphoneUrl').focus();
+      });
+    });
+  }
+
   function syncCards() {
     for (const card of $$('.device-card[data-key]', grid)) {
       const k = card.dataset.key;
@@ -619,13 +848,16 @@
     if (!cards.length) return;
 
     const list = cards.map((card, index) => {
-      const device = sessions.get(card.dataset.cookie)?.devices?.find((item) => item.service_id === card.dataset.sid);
+      const vs = card.dataset.provider === 'vsphone'
+        ? vsLinks.find((item) => item.id === card.dataset.vsId)
+        : null;
+      const device = vs ? null : sessions.get(card.dataset.cookie)?.devices?.find((item) => item.service_id === card.dataset.sid);
       return {
         card,
         index,
-        name: String(device?.alias_name || device?.device_id || '').toLowerCase(),
-        online: isOnline(device) ? 0 : 1,
-        remaining: ttlState.get(card.dataset.key)?.ttl || remainingOf(device),
+        name: String(vs?.name || device?.alias_name || device?.device_id || '').toLowerCase(),
+        online: vs || isOnline(device) ? 0 : 1,
+        remaining: vs ? 0 : (ttlState.get(card.dataset.key)?.ttl || remainingOf(device)),
       };
     });
 
@@ -654,9 +886,10 @@
       for (const device of session.devices || []) scopedEntries.push({ cookieId, device });
     }
 
+    const vsCount = activeCookieFilter ? 0 : vsLinks.length;
     const counts = {
-      all: scopedEntries.length,
-      online: scopedEntries.filter(({ device }) => isOnline(device)).length,
+      all: scopedEntries.length + vsCount,
+      online: scopedEntries.filter(({ device }) => isOnline(device)).length + vsCount,
       offline: scopedEntries.filter(({ device }) => !isOnline(device)).length,
       expiring: scopedEntries.filter(({ cookieId, device }) => {
         const ms = ttlState.get(key(cookieId, device.service_id))?.ttl ?? remainingOf(device);
@@ -670,15 +903,16 @@
 
     let visible = 0;
     for (const card of $$('.device-card[data-key]', grid)) {
-      const device = sessions.get(card.dataset.cookie)?.devices?.find((item) => item.service_id === card.dataset.sid);
+      const isVs = card.dataset.provider === 'vsphone';
+      const device = isVs ? null : sessions.get(card.dataset.cookie)?.devices?.find((item) => item.service_id === card.dataset.sid);
       const k = card.dataset.key;
-      const ms = ttlState.get(k)?.ttl ?? remainingOf(device);
-      const expiring = ms > 0 && ms < 60 * 60 * 1000;
+      const ms = isVs ? 0 : (ttlState.get(k)?.ttl ?? remainingOf(device));
+      const expiring = !isVs && ms > 0 && ms < 60 * 60 * 1000;
 
       let show = !query || card.dataset.search.includes(query);
-      if (show && activeCookieFilter && card.dataset.cookie !== activeCookieFilter) show = false;
-      if (show && filter === 'online') show = isOnline(device);
-      if (show && filter === 'offline') show = !isOnline(device);
+      if (show && activeCookieFilter) show = isVs ? false : card.dataset.cookie === activeCookieFilter;
+      if (show && filter === 'online') show = isVs || isOnline(device);
+      if (show && filter === 'offline') show = !isVs && !isOnline(device);
       if (show && filter === 'expiring') show = expiring;
 
       card.classList.toggle('is-hidden', !show);
@@ -691,7 +925,7 @@
     }
 
     grid.style.display = 'grid';
-    updateEmptyState(visible, allDevices.length, Boolean(query), filter);
+    updateEmptyState(visible, allDevices.length + vsLinks.length, Boolean(query), filter);
     updateCookieFilterBar();
     updateSelectionUI();
   }
@@ -708,10 +942,10 @@
     empty.classList.remove('hidden');
     trial.classList.toggle('hidden', !cookies.length);
 
-    if (!cookies.length) {
+    if (!cookies.length && !vsLinks.length) {
       iconEl.innerHTML = icon('i-cookie', 36);
-      title.textContent = 'Chưa có cookie';
-      text.textContent = 'Dán cookie UGPhone để máy xuất hiện ngay trong lưới. Không cần mở trang điều khiển riêng, không có sidebar tài khoản.';
+      title.textContent = 'Chưa có máy';
+      text.textContent = 'Dán cookie UGPhone hoặc thêm link VSPhone để máy xuất hiện ngay trong lưới. Không cần mở trang điều khiển riêng, không có sidebar tài khoản.';
       clear.classList.add('hidden');
       return;
     }
@@ -743,22 +977,24 @@
 
   function updateKpis() {
     const devices = [...sessions.values()].flatMap((session) => session.devices || []);
-    const online = devices.filter(isOnline).length;
+    const total = devices.length + vsLinks.length;
+    const online = devices.filter(isOnline).length + vsLinks.length;
     const soon = devices.filter((device) => {
       const ms = remainingOf(device);
       return ms > 0 && ms < 60 * 60 * 1000;
     }).length;
 
-    $('#kpiDevices').textContent = String(devices.length);
+    $('#kpiDevices').textContent = String(total);
     $('#kpiOnline').textContent = String(online);
-    $('#kpiStream').textContent = String(frames.size);
+    $('#kpiStream').textContent = String(frames.size + vsFrames.size);
     $('#kpiSoon').textContent = String(soon);
     $('#cookieCount').textContent = String(cookies.length);
-    $('#cloudPhoneCount').textContent = String(devices.length);
+    $('#cloudPhoneCount').textContent = String(total);
   }
 
   function updateSelectionUI() {
-    const visibleCards = $$('.device-card[data-key]', grid).filter((card) => !card.classList.contains('is-hidden'));
+    const visibleCards = $$('.device-card[data-key]', grid)
+      .filter((card) => !card.classList.contains('is-hidden') && card.dataset.provider !== 'vsphone');
     const selectedVisible = visibleCards.filter((card) => selectedKeys.has(card.dataset.key)).length;
     const selectAll = $('#selectAllBtn');
     const share = $('#shareSelectedBtn');
@@ -819,8 +1055,9 @@
 
   function updateFooter() {
     const devices = [...sessions.values()].flatMap((session) => session.devices || []);
-    const online = devices.filter(isOnline).length;
-    $('#footerStats').textContent = `${devices.length} máy · ${online} online · ${frames.size} stream`;
+    const total = devices.length + vsLinks.length;
+    const online = devices.filter(isOnline).length + vsLinks.length;
+    $('#footerStats').textContent = `${total} máy · ${online} online · ${frames.size + vsFrames.size} stream`;
   }
 
   function tickRemaining() {
@@ -1221,6 +1458,7 @@
   /* ============================== inline player ============================== */
 
   function destroyFrames() {
+    destroyVsFrames();
     for (const [k, record] of frames) {
       try { record.frame.contentWindow?.postMessage({ __ugctl: true, type: 'stop' }, '*'); } catch { /* ignore */ }
       record.frame.remove();
@@ -1550,7 +1788,8 @@
   /* ============================== events ============================== */
 
   $('#selectAllBtn').addEventListener('click', () => {
-    const cards = $$('.device-card[data-key]', grid).filter((card) => !card.classList.contains('is-hidden'));
+    const cards = $$('.device-card[data-key]', grid)
+      .filter((card) => !card.classList.contains('is-hidden') && card.dataset.provider !== 'vsphone');
     const selectAll = cards.length > 0 && !cards.every((card) => selectedKeys.has(card.dataset.key));
     for (const card of cards) {
       const k = card.dataset.key;
@@ -1595,6 +1834,42 @@
     if (event.target.closest?.('#deviceAddCard')) openCookieModal({ tab: 'add' });
   });
   $('#addAnotherBtn').addEventListener('click', () => openCookieModal({ tab: 'add' }));
+  $('#vsphoneBtn').addEventListener('click', () => {
+    vsEditId = null;
+    $('#vsphoneName').value = '';
+    $('#vsphoneUrl').value = '';
+    $('#vsphoneError').textContent = '';
+    renderVsList();
+    openModal('vsphoneModal');
+  });
+  $('#vsphoneAddPane').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const errorEl = $('#vsphoneError');
+    try {
+      const url = parseVsphoneLink($('#vsphoneUrl').value);
+      const name = $('#vsphoneName').value.trim() || `VSPhone ${vsLinks.length + 1}`;
+      if (vsEditId) {
+        const link = vsLinks.find((item) => item.id === vsEditId);
+        if (!link) throw new Error('Không tìm thấy link để sửa.');
+        link.name = name;
+        link.url = url;
+        if (vsFrames.has(vsKey(link.id))) stopVsPlayer(vsKey(link.id));
+        vsEditId = null;
+      } else {
+        vsLinks.push({ id: uid(), name, url, createdAt: Date.now() });
+      }
+      $('#vsphoneName').value = '';
+      $('#vsphoneUrl').value = '';
+      errorEl.textContent = '';
+      saveVsLinks();
+      renderVsList();
+      rebuildGrid();
+      closeModal('vsphoneModal');
+      toast('Đã lưu link VSPhone.', 'ok');
+    } catch (error) {
+      errorEl.textContent = error.message;
+    }
+  });
   $('#emptyTrialBtn').addEventListener('click', () => { renderTrialList(); openModal('trialModal'); });
   $('#emptyClearBtn').addEventListener('click', () => {
     activeCookieFilter = null;
@@ -1682,6 +1957,7 @@
 
     if (!streamAll) {
       for (const k of [...frames.keys()]) stopPlayer(k);
+      for (const k of [...vsFrames.keys()]) stopVsPlayer(k);
       toast('Đã tắt tất cả stream.', 'info');
       return;
     }
@@ -1692,6 +1968,15 @@
       liveKeys.add(k);
       const cookie = cookies.find((item) => item.id === meta.cookieId);
       if (cookie) startPlayer(meta.card, cookie, meta.device);
+      started += 1;
+    }
+    for (const link of vsLinks) {
+      const k = vsKey(link.id);
+      if (vsFrames.has(k)) continue;
+      const card = grid.querySelector(`[data-provider="vsphone"][data-vs-id="${link.id}"]`);
+      if (!card) continue;
+      liveVsKeys.add(k);
+      startVsPlayer(card, link);
       started += 1;
     }
     toast(started ? `Đang bật ${started} stream.` : 'Không có máy online để stream.', started ? 'ok' : 'warn');
@@ -1768,6 +2053,7 @@
     updateStreamAllButton();
     renderCookieList();
     renderTrialList();
+    renderVsList();
 
     if (cookies.length) renderSkeletons(cookies.length);
     else rebuildGrid();

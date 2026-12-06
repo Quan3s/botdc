@@ -477,6 +477,7 @@ async function loadPlugin(row) {
             cloudNames: services.CLOUD_NAMES,
             costs: { reg: services.REG_COST, ...services.MEOWS_COSTS, ...economy.snapshot().deviceCosts },
             regVmos: () => services.regVmosAccount(),
+            claimVmosTrial: (input) => services.claimVmosTrial(input),
             buyHanami: (provider, server, input) => services.buyHanami(provider, server, input),
             meows: (provider, opts = {}) => {
                 const p = String(provider || '').toUpperCase();
