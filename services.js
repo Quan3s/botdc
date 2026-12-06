@@ -25,12 +25,35 @@ const HANAMI_TEST_ACCOUNTS_KV = 'hanami_test_accounts';
 const REG_COST = 10; // giữ alias cũ; giá thật đọc từ economy.js
 
 // Giá mặc định mới (admin chỉnh trong Admin Hub → Kinh tế).
-const DEVICE_COSTS = { VM: 60, VSVIP: 150, UG: 490 };
+const DEVICE_COSTS = { VM: 60, VSVIP: 150, VS11H: 400, UMO: 150, UG: 490 };
 
-// Dịch vụ mua nhanh qua Meows — cookie được admin lưu trong bảng kv
+// Dịch vụ mua nhanh qua Meows — cookie được admin lưu trong bảng kv.
+// VSVIP = VSPhone Trial 8h, VS11H = VSPhone Trial 11h, UMO = UmoCloud Trial.
 const MEOWS_COOKIE_KEY = 'meows_cookie';
-const MEOWS_COSTS = { UG: 490, VSVIP: 150 };
-const MEOWS_NAMES = { UG: 'UGPhone', VSVIP: 'VSPhone VIP' };
+const MEOWS_COSTS = { UG: 490, VSVIP: 150, VS11H: 400, UMO: 150 };
+const MEOWS_NAMES = { UG: 'UGPhone', VSVIP: 'VSPhone 8h', VS11H: 'VSPhone 11h', UMO: 'UmoCloud' };
+const MEOWS_BUY_CONFIG = {
+    UG: {
+        url: 'https://meows.vn/api/ugphone/redeem/buy',
+        referer: 'https://meows.vn/client/ugphone-trial',
+        body: {},
+    },
+    VSVIP: {
+        url: 'https://meows.vn/api/vsphone/fast-buy',
+        referer: 'https://meows.vn/client/cloud-manager',
+        body: { sourceId: 'vsphone_fast' },
+    },
+    VS11H: {
+        url: 'https://meows.vn/api/vsphone/11h-buy',
+        referer: 'https://meows.vn/client/cloud-manager',
+        body: { sourceId: 'vsphone_11h' },
+    },
+    UMO: {
+        url: 'https://meows.vn/api/umocloud/buy',
+        referer: 'https://meows.vn/client/cloud-manager',
+        body: { sourceId: 'umocloud' },
+    },
+};
 const DEVICE_LOGOS = {
   UG: 'https://img.utdstc.com/icon/48f/fcd/48ffcdcfb167f38e517727e184da795d34418c94094af934298aacc64fceddb6:600',
   VS: 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcT_g3u538-aiEWP_68-48toiD36I5eBqhVWVI6V0U0uww&s=10',
@@ -611,22 +634,14 @@ function meowsApiError(response, data, raw) {
     return null;
 }
 
-/** Mua device qua Meows. Trả { account, password, token, userId, copyText, details, message }. */
-async function buyMeows(provider) {
+/**
+ * Mua device qua Meows. Trả { account, password, token, userId, copyText, details, message }.
+ * UmoCloud chạy nền: trả kind 'umocloud-task' kèm taskId để caller theo dõi,
+ * hoặc chờ xong khi truyền waitMs (dùng cho bot Discord).
+ */
+async function buyMeows(provider, { waitMs = 0 } = {}) {
     const key = String(provider || '').toUpperCase();
-    const config = key === 'UG'
-        ? {
-            url: 'https://meows.vn/api/ugphone/redeem/buy',
-            referer: 'https://meows.vn/client/ugphone-trial',
-            body: {},
-        }
-        : key === 'VSVIP'
-            ? {
-                url: 'https://meows.vn/api/vsphone/fast-buy',
-                referer: 'https://meows.vn/client/cloud-manager',
-                body: { sourceId: 'vsphone_fast' },
-            }
-            : null;
+    const config = MEOWS_BUY_CONFIG[key];
     if (!config) throw new Error('Provider không hợp lệ.');
 
     const cookie = await getMeowsCookie();
@@ -658,8 +673,9 @@ async function buyMeows(provider) {
         throw new Error(`${error}${detail} [nguồn: ${result.source}]${chain}`);
     }
 
-    // VSPhone Fast trả full response có token/userid — parse riêng để không mất 2 field này.
-    if (key === 'VSVIP') {
+    // VSPhone Fast (8h) và VSPhone 11h trả full response có token/userid — parse riêng
+    // để không mất 2 field này.
+    if (key === 'VSVIP' || key === 'VS11H') {
         const vsp = parseVsphoneFastResponse(data || raw);
         if (vsp) {
             const fields = [
@@ -671,7 +687,7 @@ async function buyMeows(provider) {
             if (vsp.orderId) fields.unshift(field('orderId', vsp.orderId));
             return {
                 ok: true,
-                kind: 'vsphone-vip',
+                kind: key === 'VS11H' ? 'vsphone-11h' : 'vsphone-vip',
                 account: vsp.email,
                 password: vsp.password,
                 token: vsp.token,
@@ -681,6 +697,50 @@ async function buyMeows(provider) {
                 fields,
                 details: data || raw,
                 message: (data && (data.message || data.msg)) || 'Mua thành công',
+                source: result.source,
+            };
+        }
+    }
+
+    // UmoCloud tạo nhiệm vụ chạy nền, chưa trả tài khoản ngay.
+    if (key === 'UMO') {
+        const taskId = data && (data.taskId || (data.task && data.task.taskId));
+        if (taskId) {
+            const steps = Array.isArray(data.steps) ? data.steps : [];
+            if (waitMs > 0) {
+                const waited = await waitForUmoTask(taskId, { timeoutMs: waitMs });
+                if (waited.done) {
+                    const task = waited.task || {};
+                    return {
+                        ok: true,
+                        kind: 'umocloud',
+                        taskId,
+                        account: task.email || null,
+                        password: task.password || null,
+                        instanceCode: task.instanceCode || null,
+                        instanceId: task.instanceId ?? null,
+                        loginUrl: task.loginUrl || null,
+                        mailUrl: task.mailUrl || null,
+                        copyText: [task.email, task.password].filter(Boolean).join('|'),
+                        details: task,
+                        message: task.message || 'Nhận máy UmoCloud thành công!',
+                        source: result.source,
+                    };
+                }
+                if (!waited.timeout) throw new Error(waited.error || 'Nhận máy UmoCloud thất bại.');
+            }
+            return {
+                ok: true,
+                kind: 'umocloud-task',
+                taskId,
+                steps,
+                account: null,
+                password: null,
+                token: null,
+                userId: null,
+                copyText: `taskId: ${taskId}`,
+                details: data,
+                message: data.message || 'Đã tạo nhiệm vụ nhận máy UmoCloud, đang xử lý nền...',
                 source: result.source,
             };
         }
@@ -733,6 +793,46 @@ async function buyMeows(provider) {
     };
 }
 
+// ==================== UMOCLOUD TASK (mua máy chạy nền) ====================
+
+/** Đọc trạng thái nhiệm vụ UmoCloud từ Meows. */
+async function getUmoTask(taskId) {
+    const id = String(taskId || '').trim();
+    if (!id) throw new Error('Thiếu taskId UmoCloud.');
+    const cookie = await getMeowsCookie();
+    if (!cookie) throw new Error('Admin chưa lưu cookie dịch vụ nhanh (Quản trị → Cookie).');
+
+    const result = await requestWithFallback(`https://meows.vn/api/umocloud/buy-task/${encodeURIComponent(id)}`, {
+        headers: {
+            Accept: 'application/json',
+            Origin: 'https://meows.vn',
+            Referer: 'https://meows.vn/client/cloud-manager',
+            'User-Agent': MEOWS_UA,
+            Cookie: cookie,
+        },
+        signal: AbortSignal.timeout(30000),
+        timeout: 30000,
+    }, { includeWww: false });
+    let data = null;
+    try { data = JSON.parse(result.raw); } catch (e) { /* giữ raw để báo lỗi */ }
+    const error = meowsApiError({ ok: result.ok, status: result.status }, data, result.raw);
+    if (error) throw new Error(error);
+    return (data && data.task) || null;
+}
+
+/** Chờ nhiệm vụ UmoCloud xong (bot Discord cần kết quả ngay trong interaction). */
+async function waitForUmoTask(taskId, { timeoutMs = 180000, intervalMs = 2500 } = {}) {
+    const deadline = Date.now() + Math.max(0, timeoutMs);
+    while (Date.now() < deadline) {
+        const task = await getUmoTask(taskId);
+        const status = String((task && task.status) || '').toLowerCase();
+        if (status === 'done') return { task, done: true };
+        if (status === 'error') return { task, done: false, error: (task && task.error) || 'Nhận máy UmoCloud thất bại.' };
+        await new Promise(resolve => setTimeout(resolve, intervalMs));
+    }
+    return { task: null, done: false, timeout: true };
+}
+
 // ==================== CLOUDPHONE STATUS (public) ====================
 const CLOUD_STATUS_TTL_MS = 5 * 1000;
 const CLOUD_STATUS_JOB_KV = 'hanami_cloud_status_job'; // tên KV cũ, giữ nguyên để không đổi schema
@@ -748,13 +848,25 @@ let vmosOfficialPromise = null;
 let vsphoneOfficialCache = null;
 let vsphoneOfficialPromise = null;
 
+function meowsCount(value) {
+    if (value === undefined || value === null || value === '') return null;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+}
+
 function normalizeMeowsDevice(entry) {
     const raw = String((entry && entry.status) || '').toLowerCase();
     const online = ['online', 'available', 'active', 'ready', 'ok', 'instock', 'in_stock', 'true'].includes(raw);
+    const count = meowsCount(entry && entry.count);
+    const readyCount = entry && entry.readyCount !== undefined && entry.readyCount !== null
+        ? meowsCount(entry.readyCount)
+        : count;
     return {
         status: online ? 'online' : 'offline',
         message: String((entry && entry.message) || ''),
         lastBuyAt: Number((entry && entry.lastBuyAt) || 0) || null,
+        count,
+        readyCount,
     };
 }
 
@@ -918,6 +1030,8 @@ async function fetchMeowsCloudStatus() {
         meows = {
             vmos: normalizeMeowsDevice(data.vmos),
             vsphone: normalizeMeowsDevice(data.vsphone),
+            vsphone_11h: normalizeMeowsDevice(data.vsphone_11h),
+            umocloud: normalizeMeowsDevice(data.umocloud),
             ugphone: normalizeMeowsDevice(data.ugphone),
             ts: Number(data.ts) || null,
         };
@@ -929,6 +1043,8 @@ async function fetchMeowsCloudStatus() {
         meows = {
             vmos: { status: 'offline', message: reason, lastBuyAt: null },
             vsphone: { status: 'offline', message: reason, lastBuyAt: null },
+            vsphone_11h: { status: 'offline', message: reason, lastBuyAt: null },
+            umocloud: { status: 'offline', message: reason, lastBuyAt: null },
             ugphone: { status: 'offline', message: reason, lastBuyAt: null },
             ts: null,
         };
@@ -1815,6 +1931,8 @@ async function getCloudStatus({
             sourceTs: meows.ts,
             vmos: meows.vmos,
             vsphone: meows.vsphone,
+            vsphone_11h: meows.vsphone_11h,
+            umocloud: meows.umocloud,
             ugphone: normalizeMeowsDevice(meows.ugphone),
             errors,
         };
@@ -2171,6 +2289,8 @@ module.exports = {
     parseUgPhonePayload,
     ugPhoneInfo,
     buyMeows,
+    getUmoTask,
+    waitForUmoTask,
     parseVsphoneFastResponse,
     parseVsphonePipe,
     accountCopyText,

@@ -1267,6 +1267,12 @@ router.get('/api/debug/meows', ah(async (req, res) => {
 
 // ==================== CLOUDPHONE STATUS (public) ====================
 /** Chỉ trả field công khai: không lộ nguồn/API, cấu hình hay chi tiết nội bộ. */
+function publicCloudCount(value) {
+    if (value === undefined || value === null || value === '') return null;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+}
+
 function publicCloudDevice(device) {
     if (!device) return device;
     return {
@@ -1274,6 +1280,8 @@ function publicCloudDevice(device) {
         hasMachine: !!device.hasMachine,
         retryable: !!device.retryable,
         checkedAt: device.checkedAt || null,
+        // Tồn kho còn lại (Meows trả readyCount) để web hiện số acc trên nút Mua nhanh.
+        readyCount: publicCloudCount(device.readyCount),
     };
 }
 
@@ -1285,6 +1293,8 @@ router.get('/api/status/cloud', ah(async (req, res) => {
         checkedAt: data.checkedAt,
         vmos: publicCloudDevice(data.vmos),
         vsphone: publicCloudDevice(data.vsphone),
+        vsphone_11h: publicCloudDevice(data.vsphone_11h),
+        umocloud: publicCloudDevice(data.umocloud),
         ugphone: publicCloudDevice(data.ugphone),
         errors: [],
     });
@@ -1337,7 +1347,7 @@ router.post('/api/device/reg', requireAuth, ah(async (req, res) => {
     }
 }));
 
-// Mua device qua Meows (giá mặc định UGPhone 490 xu / VSPhone VIP 150 xu, đọc từ economy)
+// Mua device qua Meows (giá mặc định đọc từ economy: UGPhone, VSPhone 8h/11h, UmoCloud)
 router.post('/api/device/meows', requireAuth, ah(async (req, res) => {
     const provider = String(req.body.provider || '').toUpperCase();
     const cost = economy.snapshot().deviceCosts[provider];
@@ -1354,6 +1364,22 @@ router.post('/api/device/meows', requireAuth, ah(async (req, res) => {
         const result = await services.buyMeows(provider);
         const newBalance = await db.updateCoins(key, -cost);
         hook('web:device:meows', { provider, userKey: key, cost, newBalance, source: result.source });
+        if (result.kind === 'umocloud-task' && result.taskId) {
+            // UmoCloud chạy nền: giữ task + giá đã trừ để route poll hoàn xu nếu lỗi.
+            await db.setKv(`umo_task:${result.taskId}`, JSON.stringify({
+                userKey: key, cost, provider, status: 'pending', createdAt: Date.now(),
+            }));
+            return res.json({
+                ok: true,
+                provider: services.MEOWS_NAMES[provider],
+                kind: result.kind,
+                taskId: result.taskId,
+                steps: result.steps || [],
+                cost,
+                message: result.message,
+                newBalance,
+            });
+        }
         res.json({
             ok: true,
             provider: services.MEOWS_NAMES[provider],
@@ -1379,6 +1405,86 @@ router.post('/api/device/meows', requireAuth, ah(async (req, res) => {
     } finally {
         busyUsers.delete(key);
     }
+}));
+
+// Theo dõi nhiệm vụ UmoCloud đã mua (máy chạy nền bên Meows). Hoàn xu 1 lần nếu lỗi.
+const umoTaskLocks = new Set();
+router.get('/api/device/umocloud/task/:taskId', requireAuth, ah(async (req, res) => {
+    const key = balanceKey(req.webUser);
+    const taskId = String(req.params.taskId || '').trim();
+    const kvKey = `umo_task:${taskId}`;
+    if (!taskId) return res.status(400).json({ error: 'Thiếu taskId.' });
+
+    const readSaved = async () => {
+        const raw = await db.getKv(kvKey);
+        if (!raw) return null;
+        try { return JSON.parse(raw); } catch (e) { return null; }
+    };
+    const saved = await readSaved();
+    if (!saved || saved.userKey !== key) return res.status(404).json({ error: 'Không tìm thấy nhiệm vụ.' });
+
+    const task = await services.getUmoTask(taskId);
+    if (!task) return res.status(404).json({ error: 'Meows chưa có thông tin nhiệm vụ này.' });
+
+    const status = String(task.status || '').toLowerCase();
+    if (status === 'done' && saved.status !== 'done') {
+        if (!umoTaskLocks.has(taskId)) {
+            umoTaskLocks.add(taskId);
+            try {
+                saved.status = 'done';
+                saved.result = {
+                    email: task.email || '',
+                    password: task.password || '',
+                    instanceCode: task.instanceCode || '',
+                    instanceId: task.instanceId ?? null,
+                    loginUrl: task.loginUrl || null,
+                    mailUrl: task.mailUrl || null,
+                };
+                saved.copyText = [task.email, task.password].filter(Boolean).join('|');
+                await db.setKv(kvKey, JSON.stringify(saved));
+            } finally {
+                umoTaskLocks.delete(taskId);
+            }
+        }
+    } else if (status === 'error' && saved.status !== 'refunded') {
+        if (!umoTaskLocks.has(taskId)) {
+            umoTaskLocks.add(taskId);
+            try {
+                const fresh = await readSaved();
+                if (fresh && fresh.status !== 'refunded') {
+                    const newBalance = await db.updateCoins(key, fresh.cost);
+                    fresh.status = 'refunded';
+                    fresh.newBalance = newBalance;
+                    await db.setKv(kvKey, JSON.stringify(fresh));
+                    hook('web:device:umocloud_refund', { userKey: key, taskId, cost: fresh.cost, newBalance });
+                }
+            } finally {
+                umoTaskLocks.delete(taskId);
+            }
+        }
+    }
+
+    const latest = (await readSaved()) || saved;
+    res.json({
+        ok: true,
+        task: {
+            taskId,
+            status: task.status,
+            steps: task.steps || [],
+            message: task.message || '',
+            error: task.error || '',
+            email: task.email || '',
+            password: task.password || '',
+            instanceCode: task.instanceCode || '',
+            instanceId: task.instanceId ?? null,
+            loginUrl: task.loginUrl || null,
+            mailUrl: task.mailUrl || null,
+            refunded: latest.status === 'refunded',
+            cost: latest.cost,
+            newBalance: latest.newBalance ?? null,
+            copyText: latest.copyText || [task.email, task.password].filter(Boolean).join('|'),
+        },
+    });
 }));
 
 // Tạo share link VSPhone từ full response Fast-buy (không trừ coin).

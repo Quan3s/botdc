@@ -25,7 +25,7 @@ const state = {
   shopResumeChecked: false,
   chat: { contacts: [], with: null, withAdmin: false, messages: [], poll: null, unread: 0, open: false },
   adminReviews: [],
-  deviceCosts: { VM: 60, VSVIP: 150, UG: 490 },
+  deviceCosts: { VM: 60, VSVIP: 150, VS11H: 400, UMO: 150, UG: 490 },
   googleReward: 1800,
 };
 
@@ -1065,7 +1065,7 @@ function switchView(view) {
   closeSidebar();
   closeAvatarMenu();
   if (location.hash !== `#${view}`) history.replaceState(null, '', `#${view}`);
-  if (view === 'cloudstatus') startCloudStatusPolling(); else stopCloudStatusPolling();
+  if (view === 'cloudstatus' || view === 'buydevice') startCloudStatusPolling(); else stopCloudStatusPolling();
   loadView(view);
 }
 
@@ -1127,7 +1127,7 @@ function loadView(view) {
   else if (view === 'user-shop') loadUserShop();
   else if (view === 'orders') loadOrders();
   else if (view === 'seller') loadSeller();
-  else if (view === 'cloudstatus') loadCloudStatus();
+  else if (view === 'cloudstatus' || view === 'buydevice') loadCloudStatus();
   else if (view === 'cloud-manager') window.CloudManager?.init();
   else if (view === 'tasks') { loadTasks(); loadLinkHistory(); }
   else if (view === 'google') loadGoogle();
@@ -2764,17 +2764,76 @@ $$('[data-reg]').forEach(btn => btn.addEventListener('click', async () => {
   finally { btn.disabled = false; }
 }));
 
+const MEOWS_LABELS = { UG: 'UGPhone', VSVIP: 'VSPhone 8h', VS11H: 'VSPhone 11h', UMO: 'UmoCloud' };
+
+function renderUmoSteps(steps) {
+  return `<div class="umo-steps">${(steps || []).map(s => {
+    const status = String(s.status || 'pending').toLowerCase();
+    const mark = status === 'done' ? '✓' : status === 'error' ? '✗' : '…';
+    return `<div class="umo-step ${esc(status)}"><b>${mark}</b><span>${esc(s.label || s.key || '')}</span></div>`;
+  }).join('')}</div>`;
+}
+
+/** Theo dõi nhiệm vụ UmoCloud đang chạy nền bên Meows. */
+async function pollUmoTask(taskId, box, tries = 0) {
+  try {
+    const data = await api(`/api/device/umocloud/task/${encodeURIComponent(taskId)}`);
+    const task = data.task || {};
+    const status = String(task.status || '').toLowerCase();
+    if (status === 'done') {
+      const copy = task.copyText || [task.email, task.password].filter(Boolean).join('|');
+      box.className = 'result-box';
+      box.innerHTML = `
+        <div>UmoCloud · ${esc(task.message || t('device.umoDone'))}</div>
+        ${task.email ? `<div>${esc(task.email)}</div>` : ''}
+        ${task.password ? `<div>${esc(task.password)}</div>` : ''}
+        ${task.instanceCode ? `<div>instanceCode: <code>${esc(task.instanceCode)}</code></div>` : ''}
+        ${task.loginUrl ? `<div><a href="${esc(task.loginUrl)}" target="_blank" rel="noopener">${esc(task.loginUrl)}</a></div>` : ''}
+        ${copy ? `<div class="accounts-box">${esc(copy)}</div>
+        <div class="copy-row"><button class="btn btn-soft btn-sm" id="umo-copy">${icon('copy', 14)}<span>${esc(t('shop.copyAll'))}</span></button></div>` : ''}`;
+      $('#umo-copy')?.addEventListener('click', ev => copyText(copy, ev.currentTarget));
+      await refreshUser();
+      return;
+    }
+    if (status === 'error') {
+      box.className = 'result-box error';
+      box.innerHTML = `${esc(task.error || t('device.umoFailed'))}${task.refunded ? `<div>${esc(t('device.umoRefunded', { amount: num(task.cost) }))}</div>` : ''}`;
+      await refreshUser();
+      return;
+    }
+    box.className = 'result-box';
+    box.innerHTML = `<div>UmoCloud · ${esc(task.message || t('device.umoProcessing'))}</div>
+      ${renderUmoSteps(task.steps)}
+      <div class="muted">task: ${esc(taskId)}</div>`;
+    if (tries < 120) setTimeout(() => pollUmoTask(taskId, box, tries + 1), 2500);
+  } catch (err) {
+    if (tries < 120) setTimeout(() => pollUmoTask(taskId, box, tries + 1), 5000);
+    else { box.className = 'result-box error'; setText(box, err.message); }
+  }
+}
+
 $$('[data-meows]').forEach(btn => btn.addEventListener('click', async () => {
   const provider = btn.dataset.meows;
   const box = $('#meows-result');
-  const cost = Number((state.deviceCosts || {})[provider]) || (provider === 'UG' ? 490 : 150);
-  const name = provider === 'UG' ? 'UGPhone' : 'VSPhone VIP';
+  const fallbackCosts = { UG: 490, VS11H: 400 };
+  const cost = Number((state.deviceCosts || {})[provider]) || fallbackCosts[provider] || 150;
+  const name = MEOWS_LABELS[provider] || provider;
   if (!window.confirm(t('device.confirmQuick', { name, cost: num(cost) }))) return;
   btn.disabled = true;
   try {
     const data = await api('/api/device/meows', { method: 'POST', body: JSON.stringify({ provider }) });
+    if (data.kind === 'umocloud-task' && data.taskId) {
+      box.className = 'result-box';
+      box.innerHTML = `<div>UmoCloud · ${esc(data.message || t('device.umoProcessing'))}</div>
+        ${renderUmoSteps(data.steps)}
+        <div class="muted">task: ${esc(data.taskId)}</div>`;
+      box.classList.remove('hidden');
+      await refreshUser();
+      pollUmoTask(data.taskId, box);
+      return;
+    }
     box.className = 'result-box';
-    const isVip = provider === 'VSVIP';
+    const isVip = provider === 'VSVIP' || provider === 'VS11H';
     const ugFields = data.kind === 'ugphone' && Array.isArray(data.fields) ? data.fields : [];
     box.innerHTML = `
       <div>${esc(name)} · ${esc(t('device.newBalance', { amount: num(data.newBalance) }))}</div>
@@ -3040,7 +3099,9 @@ if (gmailTaskBtn) gmailTaskBtn.addEventListener('click', async e => {
 
 function startCloudStatusPolling() {
   if (cloudStatusTimer) return;
-  cloudStatusTimer = setInterval(() => { if (state.view === 'cloudstatus') loadCloudStatus().catch(() => {}); }, 5000);
+  cloudStatusTimer = setInterval(() => {
+    if (state.view === 'cloudstatus' || state.view === 'buydevice') loadCloudStatus().catch(() => {});
+  }, 5000);
 }
 function stopCloudStatusPolling() {
   if (!cloudStatusTimer) return;
@@ -3049,12 +3110,32 @@ function stopCloudStatusPolling() {
 }
 
 function setDeviceStatus(sel, device) {
+  const el = $(sel);
+  if (!el) return;
   const retrying = !!(device && device.retryable);
   const online = device && device.status === 'online' && !retrying;
-  const el = $(sel);
   el.className = `status-badge ${online ? 'online' : 'offline'}`;
   if (retrying) el.className = 'status-badge retrying';
-  el.innerHTML = icon(online ? 'dot-online' : 'dot-offline', 12) + `<span>${esc(t(online ? 'status.hasMachine' : retrying ? 'status.retrying' : 'status.noMachine'))}</span>`;
+  const ready = device && device.readyCount != null ? Number(device.readyCount) : null;
+  const label = t(online ? 'status.hasMachine' : retrying ? 'status.retrying' : 'status.noMachine');
+  const stock = Number.isFinite(ready) ? ` · ${t('status.readyCount', { count: num(ready) })}` : '';
+  el.innerHTML = icon(online ? 'dot-online' : 'dot-offline', 12) + `<span>${esc(label + stock)}</span>`;
+}
+
+/** Số acc còn lại hiển thị ngay trên nút Mua nhanh (VSPhone 8h/11h, UmoCloud). */
+function updateStockCounts(data) {
+  const map = {
+    VSVIP: data.vsphone,
+    VS11H: data.vsphone_11h,
+    UMO: data.umocloud,
+    UG: data.ugphone,
+  };
+  $$('[data-stock]').forEach(el => {
+    const device = map[el.dataset.stock];
+    const ready = device && device.readyCount != null ? Number(device.readyCount) : null;
+    el.textContent = Number.isFinite(ready) ? num(ready) : '—';
+    el.classList.toggle('out', Number.isFinite(ready) && ready <= 0);
+  });
 }
 
 async function loadCloudStatus(force = false) {
@@ -3064,7 +3145,10 @@ async function loadCloudStatus(force = false) {
     setText('#cloud-status-time', t('status.updated', { time: new Date(data.checkedAt).toLocaleTimeString(locale) }));
     setDeviceStatus('#status-meows-vmos', data.vmos);
     setDeviceStatus('#status-meows-vsphone', data.vsphone);
+    setDeviceStatus('#status-meows-vsphone-11h', data.vsphone_11h);
+    setDeviceStatus('#status-meows-umocloud', data.umocloud);
     setDeviceStatus('#status-meows-ugphone', data.ugphone);
+    updateStockCounts(data);
   } catch (err) { toast(err.message, 'error'); }
 }
 
@@ -3824,6 +3908,8 @@ async function loadAdminEconomy() {
     $('#admin-reward-2ktraffic').value = c.linkRewards['2ktraffic'];
     $('#admin-cost-vm').value = c.deviceCosts.VM;
     $('#admin-cost-vsvip').value = c.deviceCosts.VSVIP;
+    $('#admin-cost-vs11h').value = c.deviceCosts.VS11H;
+    $('#admin-cost-umo').value = c.deviceCosts.UMO;
     $('#admin-cost-ug').value = c.deviceCosts.UG;
     $('#admin-topup-fee-bank').value = c.topupFees.bank;
     $('#admin-topup-fee-card').value = c.topupFees.card;
@@ -3858,6 +3944,8 @@ function readEconomyForm() {
     deviceCosts: {
       VM: Math.max(1, Number($('#admin-cost-vm').value) || 60),
       VSVIP: Math.max(1, Number($('#admin-cost-vsvip').value) || 150),
+      VS11H: Math.max(1, Number($('#admin-cost-vs11h').value) || 400),
+      UMO: Math.max(1, Number($('#admin-cost-umo').value) || 150),
       UG: Math.max(1, Number($('#admin-cost-ug').value) || 490),
     },
     topupFees: {

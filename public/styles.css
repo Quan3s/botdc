@@ -486,6 +486,13 @@ a.nav-item { text-decoration: none; }
 [data-theme="bubble"] .share-link a { color: #9be4ff; }
 [data-theme="bubble"] .ug-field { background: rgba(255,255,255,.07); border-color: rgba(255,255,255,.18); }
 .device-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+.stock-count { font-weight: 800; color: var(--accent); }
+.stock-count.out { color: var(--danger); }
+.umo-steps { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.umo-step { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); }
+.umo-step b { width: 18px; text-align: center; }
+.umo-step.done { color: var(--accent); }
+.umo-step.error { color: var(--danger); }
 .daily-actions { display: flex; gap: 10px; flex-wrap: wrap; margin: 14px 0 10px; }
 .daily-meta { display: flex; gap: 8px; flex-wrap: wrap; }
 .daily-meta .pill { font-size: 11.5px; }
