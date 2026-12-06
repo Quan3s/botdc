@@ -6,7 +6,7 @@ shop lưu kho trên GitHub Gist, nhiệm vụ vượt link, bảng xếp hạng 
 ## Tính năng
 
 ### Bot Discord
-- `/reg` — panel chọn dịch vụ: VMOS (60 xu), **UGPhone (490 xu)** và **VSPhone VIP (150 xu)**. Giá chỉnh được trong Admin Hub → Kinh tế. Hai dịch vụ mua nhanh dùng chung luồng với `/asynctas` (`/meows` là lệnh cũ, vẫn hoạt động).
+- `/reg` — panel chọn dịch vụ: VMOS (60 xu), **UGPhone (490 xu)**, **VSPhone 8h (150 xu)**, **VSPhone 11h (400 xu)** và **UmoCloud (150 xu)**. Giá chỉnh được trong Admin Hub → Kinh tế. Các dịch vụ mua nhanh dùng chung luồng với `/asynctas` (`/meows` là lệnh cũ, vẫn hoạt động).
 - `/buycloud` — mua máy cloud qua Hanami (UGPhone / VMOS).
 - `/getlink` — nhận link nhiệm vụ: **Link4M +409 xu**, **LayMa +450 xu** (2 lượt/ngày), **bbmkts +259 xu** (1 lượt/ngày), **ouo +250 xu** (2 lượt/ngày). Thưởng và tên lựa chọn được đọc từ `economy.js`/`link-providers.js` lúc bot đăng ký lệnh, nên đổi trong Admin Hub → Kinh tế là Discord cập nhật theo (redeploy/re-register lệnh).
 - `/tasks` — xem tiến độ từng dịch vụ hôm nay (cùng dữ liệu `GET /api/tasks`).
@@ -22,7 +22,7 @@ shop lưu kho trên GitHub Gist, nhiệm vụ vượt link, bảng xếp hạng 
 - `/connect <token>` — liên kết tài khoản web với Discord để **cộng dồn coin** (coin web + coin Discord).
 - `/token` — lấy **token có hạn 30 ngày** của tài khoản (bằng `web_users.link_token`); dùng để đăng nhập web hoặc `/connect`. Hết hạn tự cấp token mới khi gõ lại lệnh.
 - `/2fa` — đồng bộ mục **Hồ sơ → Bảo mật 2FA** trên Discord: `code` (mặc định, mã 6 chữ số, reply riêng), `status`, `setup`, `secret`, `enable`, `disable`. `setup` tạo secret, `enable`/`disable` cần `xacnhan:<mã 6 số>`; dùng chung API `/api/2fa/*` với web.
-- `/asynctas` — mua nhanh **UGPhone (490 xu)** hoặc **VSPhone VIP (150 xu)** (alias cũ: `/meows`).
+- `/asynctas` — mua nhanh **UGPhone (490 xu)**, **VSPhone 8h (150 xu)**, **VSPhone 11h (400 xu)** hoặc **UmoCloud (150 xu)** (alias cũ: `/meows`).
 - `/plugin ten:lenh` — gọi lệnh do plugin đăng ký.
 - `/vi`, `/daily`, `/code`, `/pay`, `/star`, `/sdone`, `/adcoin`, `/gen`, `/op`, `/unop`, `/clear`.
 - `/seller` — gửi yêu cầu làm seller (`request`); admin duyệt (`trust`, chỉ định `user` hoặc `id`) và xem danh sách (`list`).
@@ -39,7 +39,7 @@ shop lưu kho trên GitHub Gist, nhiệm vụ vượt link, bảng xếp hạng 
 - Số dư coin hiển thị ở góc trên; nút bấm trực quan cho mọi chức năng.
 - **Shop**: mua hàng, xem đồ đã mua, copy tài khoản.
 - **Giftcode**: nhập mã quà để nhận coin (mã tạo từ lệnh `/gen`).
-- **Buy Device**: mua cloud (Hanami), reg tài khoản và mua nhanh (UGPhone 490 xu / VSPhone VIP 150 xu). Riêng cụm **"Đã có lỗi xảy ra khi thực hiện câu lệnh."** thì tự gọi lại sau **1 giây** khi user bấm mua cloud (web/bot/plugin); không retry khi đã thành công/hết máy/lỗi khác.
+- **Buy Device**: mua cloud (Hanami), reg tài khoản và mua nhanh (UGPhone 490 xu / VSPhone 8h 150 xu / VSPhone 11h 400 xu / UmoCloud 150 xu). Riêng cụm **"Đã có lỗi xảy ra khi thực hiện câu lệnh."** thì tự gọi lại sau **1 giây** khi user bấm mua cloud (web/bot/plugin); không retry khi đã thành công/hết máy/lỗi khác.
 - **Cloud Manager** (`#cloud-manager`): dán Local Storage UGPhone là lưới máy hiện ngay, snapshot tự làm mới, stream trong card, fullscreen bằng token, auto trial UGPhone qua Meows (cookie Meows lưu ở server, trial thay cookie của dòng đang trống máy). Icon toàn bộ là SVG, theme bubble, mở từ sidebar (tab mới).
 - **Cloud Status** (hiển thị cho mọi người, không cần đăng nhập): **VMOS** ưu tiên tồn trial/free từ API chính chủ `GET https://api.vmoscloud.com/vcpcloud/api/padApi/realMachineTrialAvailability` (ký V2 `X-Sign`), đọc `data[].available`; có ít nhất 1 model `available: true` → `online`, tất cả `false` → thử fallback. Khi trial báo `0` model, nếu admin đã dán cookie tại **Admin → Dịch vụ nhanh → Cookies**, bot gọi đúng endpoint mà web dùng: `GET https://www.hanaminikata.com/api/devices/check_status_cloud?service=vmoscloud` (tự tách `session_token` từ chuỗi cookie dán; ưu tiên KV `hanami_web_cookie`, fallback env `HANAMI_WEB_COOKIE`). `data.All: true` hoặc ít nhất 1 region `true` → `online`, `source: "hanami-web"`, `stockType: "trial"`; web báo hết thì `offline` dù cloud paid còn. Chỉ khi **chưa có cookie / web lỗi** mới fallback sang `GET /vcpcloud/api/padApi/getCloudGoodList`: báo `online` với `stockType: "cloud"` kèm `trial X/Y` + cloud `A/B`, không gọi nhầm tồn cloud trả phí là tồn trial. **VSPhone** giữ nguyên nguồn `GET https://meows.vn/api/cloud-status`: API chính chủ VSPhone chỉ có `getCloudGoodList` (paid) và không có endpoint tồn trial, nên `VSPHONE_ACCESS_KEY` / `VSPHONE_SECRET_KEY` **không còn dùng cho status**; VSPhone chỉ còn bán bản VIP qua Meows. **UGPhone** cũng đọc field `ugphone` từ chính API Meows này: `status: "Online"` → có máy, `status: "Offline"` → hết máy. VMOS được fetch **mỗi 5 giây** (job nền + cache 5s); `GET /api/status/cloud` hoặc `/cloudstatus` tự fetch lại khi quá 5s, `?force=1` fetch ngay. Gist secret `asynctas-cloud-status.json` vẫn ghi **mỗi 5 phút** để fallback khi API VMOS lỗi; `stockType: "trial"` hoặc `"cloud"`, `source: "vmoscloud"` hoặc `"hanami-web"`, và fallback giữ nguyên `stockType`. Web tự làm mới mỗi **5s**. `retryable: true` = API lỗi tạm thời, đang giữ trạng thái trước (🟡); `offline` = trial lẫn cloud đều hết (🔴). Gist cũ có tồn paid (không có `stockType`) sẽ **không** được báo "có máy".
 - **Nạp coin**: gồm 2 tab trong cùng view — **Nạp thẻ cào** (nhập `mã thẻ | seri | nhà cung cấp`) và **Nạp ngân hàng** (tối thiểu 10.000đ/lần, lấy mã nạp + VietQR, tự kiểm tra 15s). Cả hai dùng API REST v3 (`CARD2K_API_KEY` chỉ nằm ở server) và webhook là nguồn cộng xu chính: thẻ chỉ cộng khi `status=success`, ngân hàng chỉ cộng khi `status=completed` + `paid_amount>0`; `pending`/`wrong_value`/lỗi khác để admin duyệt. Mỗi thẻ chỉ gửi 1 lần; mỗi kết nối chỉ có 1 mã nạp hiệu lực trong 30 phút. Xu cập nhật tại chỗ, không reload trang.
@@ -149,7 +149,7 @@ Cookie hết hạn chỉ cần cập nhật ở đây, không deploy lại. Dùn
 IP Render bị nhà cung cấp/Cloudflare chặn (`403 - Just a moment...`), nhưng **IP Cloudflare (WARP / Worker)** thì dùng được. Proxy này áp dụng cho:
 
 - **Cloud Status**
-- **Mua nhanh** ASYNCTAS (UGPhone 490 xu / VSPhone VIP 150 xu)
+- **Mua nhanh** ASYNCTAS (UGPhone 490 xu / VSPhone 8h 150 xu / VSPhone 11h 400 xu / UmoCloud 150 xu)
 - **Mua UGPhone** qua Meows (`Buy Device` nút mua nhanh / Cloud Manager trial)
 
 **Render không cài được `warp-cli`** (cần `NET_ADMIN` + `/dev/net/tun`), nhưng **chạy được WARP userspace bằng `wireproxy` ngay trong Render** — xem mục **C** bên dưới (không cần VPS). Cloudflare Worker vẫn là phương án dự phòng.
