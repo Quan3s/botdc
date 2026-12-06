@@ -18,7 +18,7 @@
 
   let cookies = loadCookies();
   let prefs = loadPrefs();
-  let appConfig = { hanami: false, defaultServer: 'SG' };
+  let appConfig = { meows: false };
   let sessions = new Map();       // cookieId -> { devices, error, loadedAt }
   let cardMeta = new Map();       // deviceKey -> { card, cookieId, cookie, device, key, sid }
   let selectedKeys = new Set();
@@ -71,7 +71,6 @@
       autoRefresh: 0,
       sort: 'default',
       filter: 'all',
-      trialServer: 'SG',
       autoTrial: false,
       viewMode: 'grid',
       gridCols: 0,
@@ -720,7 +719,7 @@
     if (!totalDevices) {
       iconEl.innerHTML = icon('i-smartphone', 36);
       title.textContent = 'Chưa có máy ảo';
-      text.textContent = 'Cookie đã lưu nhưng tài khoản chưa có máy. Chạy auto trial qua Hanami để nhận máy 4 giờ, hoặc kiểm tra lại cookie.';
+      text.textContent = 'Cookie đã lưu nhưng tài khoản chưa có máy. Chạy auto trial qua Meows để nhận máy mới, hoặc kiểm tra lại cookie.';
       clear.classList.add('hidden');
       return;
     }
@@ -1031,7 +1030,7 @@
   function renderTrialList() {
     const list = $('#trialList');
     if (!cookies.length) {
-      list.innerHTML = '<div class="cookie-empty">Chưa có cookie. Thêm cookie trước khi mua trial.</div>';
+      list.innerHTML = '<div class="cookie-empty">Chưa có cookie. Bấm “Chạy ngay” để mua trial mới qua Meows.</div>';
     } else {
       const now = Date.now();
       list.innerHTML = cookies.map((cookie) => {
@@ -1041,7 +1040,7 @@
         const initial = String(cookie.name || '?').trim().charAt(0).toUpperCase() || '?';
         let stateClass = '';
         let stateLabel = 'Chưa có máy';
-        let detail = devices.length ? `${online}/${devices.length} online` : 'Chưa có máy · trial 4 giờ';
+        let detail = devices.length ? `${online}/${devices.length} online` : 'Chưa có máy · mua trial qua Meows';
 
         if (devices.length) {
           stateClass = 'ok';
@@ -1117,24 +1116,38 @@
     });
   }
 
-  async function runTrialFor(targets) {
+  async function runTrialFor(targets = []) {
     if (trialRunning) return;
-    if (!appConfig.hanami) {
-      toast('Server chưa cấu hình HANAMI_TOKEN.', 'error');
+    if (!appConfig.meows) {
+      toast('Server chưa lưu cookie Meows.', 'error');
       openModal('trialModal');
       return;
     }
 
-    const list = targets.filter((cookie) => !(sessions.get(cookie.id)?.devices || []).length);
+    let list = targets.filter((cookie) => !(sessions.get(cookie.id)?.devices || []).length);
+    let createdCookie = null;
     if (!list.length) {
-      toast('Mọi cookie đã có máy — không cần mua trial.', 'info');
-      return;
+      if (cookies.length) {
+        toast('Mọi cookie đã có máy — không cần mua trial.', 'info');
+        return;
+      }
+      createdCookie = {
+        id: uid(),
+        name: 'Meows trial 1',
+        value: {},
+        deviceCount: 0,
+        trialAt: 0,
+        trialError: '',
+      };
+      cookies.push(createdCookie);
+      saveCookies();
+      renderCookieList();
+      list = [createdCookie];
     }
 
-    const server = $('#trialServer').value || 'SG';
     trialRunning = true;
     renderTrialList();
-    addTrialLog(`Bắt đầu mua trial ${server} cho ${list.length} cookie.`);
+    addTrialLog(`Bắt đầu mua trial qua Meows cho ${list.length} tài khoản.`);
 
     let success = 0;
     for (const cookie of list) {
@@ -1142,11 +1155,12 @@
       cookie.trialError = '';
       saveCookies();
       renderTrialList();
-      addTrialLog(`> ${cookie.name}: gửi Hanami…`);
+      addTrialLog(`> ${cookie.name}: gửi Meows…`);
 
       try {
-        const response = await api('/cloud-manager/api/trial', { cookie: cookie.value, server });
+        const response = await api('/cloud-manager/api/trial', { clientId: cookie.id });
         if (response.ok) {
+          if (response.cookie && typeof response.cookie === 'object') cookie.value = response.cookie;
           const devices = Array.isArray(response.devices) ? response.devices : [];
           sessions.set(cookie.id, { devices, error: null, loadedAt: Date.now() });
           cookie.deviceCount = devices.length;
@@ -1171,11 +1185,17 @@
       renderCookieList();
     }
 
+    if (createdCookie && !success) {
+      cookies = cookies.filter((cookie) => cookie.id !== createdCookie.id);
+      sessions.delete(createdCookie.id);
+      saveCookies();
+    }
+
     trialRunning = false;
     renderTrialList();
     await loadAll({ silent: true });
     toast(
-      success ? `Đã mua trial cho ${success}/${list.length} cookie.` : 'Chưa mua được trial nào.',
+      success ? `Đã mua trial qua Meows cho ${success}/${list.length} tài khoản.` : 'Chưa mua được trial nào.',
       success ? 'ok' : 'warn',
     );
   }
@@ -1512,7 +1532,6 @@
     viewMode = prefs.viewMode === 'list' ? 'list' : 'grid';
     $('#sortSelect').value = ['default', 'name', 'expiry', 'online'].includes(prefs.sort) ? prefs.sort : 'default';
     $('#refreshSelect').value = String([0, 15, 30, 60, 120].includes(Number(prefs.autoRefresh)) ? prefs.autoRefresh : 0);
-    $('#trialServer').value = ['SG', 'HK', 'JP', 'DE', 'US'].includes(prefs.trialServer) ? prefs.trialServer : 'SG';
     $('#autoTrialToggle').checked = !!prefs.autoTrial;
     $('#trialOnDot').classList.toggle('hidden', !prefs.autoTrial);
     setFilter(prefs.filter, { save: false });
@@ -1525,10 +1544,7 @@
       if (data && typeof data === 'object') appConfig = { ...appConfig, ...data };
     } catch { /* keep defaults */ }
 
-    $('#trialWarn').classList.toggle('hidden', !!appConfig.hanami);
-    if (!prefs.trialServer && appConfig.defaultServer) {
-      $('#trialServer').value = appConfig.defaultServer;
-    }
+    $('#trialWarn').classList.toggle('hidden', !!appConfig.meows);
   }
 
   /* ============================== events ============================== */
@@ -1688,10 +1704,6 @@
   $('#closeTrialBtn').addEventListener('click', () => closeModal('trialModal'));
   $('#runTrialBtn').addEventListener('click', () => runTrialFor(eligibleCookies()));
   $('#autoTrialToggle').addEventListener('change', (event) => setAutoTrial(event.target.checked));
-  $('#trialServer').addEventListener('change', () => {
-    prefs.trialServer = $('#trialServer').value;
-    savePrefs();
-  });
 
   $$('#view-cloud-manager [data-close]').forEach((button) => {
     button.addEventListener('click', () => closeModal(button.dataset.close));
@@ -1766,7 +1778,7 @@
     await configPromise;
     setRefresh(prefs.autoRefresh);
 
-    if (prefs.autoTrial && appConfig.hanami) {
+    if (prefs.autoTrial && appConfig.meows) {
       setAutoTrial(true, { runNow: true });
     }
   }

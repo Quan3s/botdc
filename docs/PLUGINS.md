@@ -258,9 +258,9 @@ Key plugin được tự động prefix thành `plugin:<plugin-id>:<key>`.
 | API | Mô tả |
 |---|---|
 | `api.services.costs.reg` | Alias cũ, giữ giá mặc định 10 xu. Giá thật đọc từ `api.economy.snapshot().deviceCosts`. |
-| `api.services.costs.UG` / `.VS` / `.VSVIP` | 490 xu / 100 xu / 150 xu (mặc định, admin đổi trong Kinh tế). |
-| `api.services.regVmos()` / `.regVsphone()` | Tạo tài khoản cloud. |
-| `api.services.buyHanami(provider, server, input)` | Mua cloud Hanami. |
+| `api.services.costs.UG` / `.VSVIP` | 490 xu / 150 xu (mặc định, admin đổi trong Kinh tế). |
+| `api.services.regVmos()` | Tạo tài khoản VMOS. |
+| `api.services.buyHanami(provider, server, input)` | Mua cloud Hanami (UGPhone / VMOS). |
 | `api.services.cloud(force?)` | Cloud Status (cache 60s). |
 | `api.services.hasMeowsCookie()` | Đã cấu hình cookie chưa. |
 | `api.services.meows(provider, { confirm: true })` | **Mua thật, trừ xu.** Mặc định là dry-run, không gọi API mua. |

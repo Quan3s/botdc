@@ -8,8 +8,9 @@
  * API:   /cloud-manager/api/*
  * CDN:   /cloud-manager/vendor/*    (decoder proxy, avoids CORS)
  *
- * Trial purchases reuse services.buyHanami so the bot, dashboard and this
- * page all share one Hanami client, retry policy and out-of-stock handling.
+ * Trial purchases go through Meows (services.buyMeows('UG')). The purchased
+ * UGPhone Local Storage is returned to the dashboard and replaces the cookie
+ * of the row that requested the trial.
  */
 
 const express = require('express');
@@ -32,8 +33,11 @@ const ALLOWED_VENDOR = new Set([
 const VENDOR_SOURCES = {
   'bgs-sdk.js': ['https://meows.vn/js/bgs-sdk.js'],
 };
-const TRIAL_SERVERS = new Set(['SG', 'HK', 'JP', 'DE', 'US']);
 const TRIAL_COOLDOWN_MS = 15 * 1000;
+// The trial endpoint is public and now spends server-side Meows credits, so
+// cap how many purchases one client can trigger in a rolling window.
+const TRIAL_WINDOW_MS = 10 * 60 * 1000;
+const TRIAL_MAX_PER_WINDOW = Math.max(1, parseInt(process.env.CLOUD_MANAGER_TRIAL_LIMIT, 10) || 10);
 const SHARE_TTL = 12 * 60 * 60 * 1000;
 
 const router = express.Router();
@@ -192,59 +196,86 @@ function registerShare(cookie, serviceId, device = {}) {
 
 /* ============================== trial ============================== */
 
-// One purchase per account at a time. The UI also has a cooldown, but the
+// One purchase per caller at a time. The UI also has a cooldown, but the
 // server must not trust it: a double click must never buy two trials.
 const trialLocks = new Set();
 const trialCooldowns = new Map();
+const trialHistory = new Map();
+
+function pruneTrialHistory(key, now = Date.now()) {
+  const recent = (trialHistory.get(key) || []).filter((at) => now - at < TRIAL_WINDOW_MS);
+  if (recent.length) trialHistory.set(key, recent);
+  else trialHistory.delete(key);
+  return recent;
+}
+
+function trialCookieFromMeows(result) {
+  let raw = result && result.cookie;
+  if (typeof raw === 'string') raw = parseLooseJson(raw);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  try {
+    const cookie = parseCookie(raw);
+    return cookie['UGPHONE-Token'] && cookie['UGPHONE-ID'] ? cookie : null;
+  } catch {
+    return null;
+  }
+}
 
 async function apiTrial(req, res) {
-  const body = req.body || {};
-  let cookie;
-  try {
-    cookie = parseCookie(body.cookie);
-  } catch (error) {
-    return res.json({ ok: false, error: error.message });
-  }
+  const ip = String(req.ip || 'global').slice(0, 120);
+  // The dashboard sends the row id so each trial row gets its own cooldown
+  // while one client can still buy for several empty rows in one run.
+  const clientId = String((req.body || {}).clientId || '').trim().slice(0, 80);
+  const cooldownKey = clientId ? `${ip}|${clientId}` : ip;
 
-  const server = String(body.server || process.env.HANAMI_SERVER || 'SG').toUpperCase();
-  if (!TRIAL_SERVERS.has(server)) {
-    return res.json({ ok: false, error: 'Server UGPhone không hợp lệ.' });
+  if (trialLocks.has(ip)) {
+    return res.json({ ok: false, error: 'Đang mua trial, chờ một chút.' });
   }
-
-  const key = cookieKey(cookie);
-  if (trialLocks.has(key)) {
-    return res.json({ ok: false, error: 'Đang mua trial cho cookie này, chờ một chút.' });
-  }
-  const lastTry = trialCooldowns.get(key) || 0;
+  const lastTry = trialCooldowns.get(cooldownKey) || 0;
   if (Date.now() - lastTry < TRIAL_COOLDOWN_MS) {
     return res.json({
       ok: false,
-      error: 'Vừa thử mua trial cho cookie này. Chờ vài giây rồi thử lại.',
+      error: 'Vừa thử mua trial cho tài khoản này. Chờ vài giây rồi thử lại.',
     });
   }
 
-  if (!process.env.HANAMI_TOKEN) {
+  let meowsCookie = '';
+  try {
+    meowsCookie = await services.getMeowsCookie();
+  } catch (error) {
+    return res.json({ ok: false, error: `Không đọc được cookie Meows: ${error.message}` });
+  }
+  if (!meowsCookie) {
     return res.json({
       ok: false,
-      error: 'Server chưa cấu hình HANAMI_TOKEN. Thêm biến môi trường rồi khởi động lại.',
-      hanami: false,
+      error: 'Server chưa lưu cookie Meows. Vào Quản trị → Cookie để thêm.',
+      meows: false,
     });
   }
 
-  trialLocks.add(key);
+  const recentTrials = pruneTrialHistory(ip);
+  if (recentTrials.length >= TRIAL_MAX_PER_WINDOW) {
+    return res.json({
+      ok: false,
+      error: `Đã đạt giới hạn ${TRIAL_MAX_PER_WINDOW} lượt trial mỗi 10 phút. Thử lại sau.`,
+    });
+  }
+
+  trialLocks.add(ip);
+  recentTrials.push(Date.now());
+  trialHistory.set(ip, recentTrials);
   try {
-    const result = await services.buyHanami('UG', server, JSON.stringify(cookie));
-    if (!result.ok) {
+    const result = await services.buyMeows('UG');
+    const cookie = trialCookieFromMeows(result);
+    if (!cookie) {
       return res.json({
         ok: false,
-        error: result.message,
-        outOfStock: result.outOfStock,
-        retryable: result.retryable,
-        attempts: result.attempts,
+        error: 'Meows đã mua nhưng không tách được Local Storage UGPhone. Kiểm tra lại response Meows.',
+        source: result.source,
       });
     }
 
-    // Hanami returns as soon as the purchase succeeds; the device can take a
+    // Meows returns as soon as the purchase succeeds; the device can take a
     // few seconds to show up in deviceList.
     let devices = [];
     for (let i = 0; i < 8; i += 1) {
@@ -261,9 +292,9 @@ async function apiTrial(req, res) {
     return res.json({
       ok: true,
       message: result.message,
+      cookie,
       devices,
-      server,
-      attempts: result.attempts,
+      source: result.source,
       pending: devices.length === 0,
     });
   } catch (error) {
@@ -272,8 +303,8 @@ async function apiTrial(req, res) {
       error: error.message || 'Không mua được trial.',
     });
   } finally {
-    trialLocks.delete(key);
-    trialCooldowns.set(key, Date.now());
+    trialLocks.delete(ip);
+    trialCooldowns.set(cooldownKey, Date.now());
   }
 }
 
@@ -283,12 +314,10 @@ router.get('/cloud-manager/api/health', (req, res) => {
   res.json({ ok: true });
 });
 
-router.get('/cloud-manager/api/config', (req, res) => {
-  res.json({
-    ok: true,
-    hanami: !!process.env.HANAMI_TOKEN,
-    defaultServer: String(process.env.HANAMI_SERVER || 'SG').toUpperCase(),
-  });
+router.get('/cloud-manager/api/config', async (req, res) => {
+  let meows = false;
+  try { meows = !!(await services.getMeowsCookie()); } catch { /* treat as unset */ }
+  res.json({ ok: true, meows });
 });
 
 router.post('/cloud-manager/api/devices', async (req, res) => {

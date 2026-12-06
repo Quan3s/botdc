@@ -27,7 +27,7 @@ try {
 } catch (e) {
     console.warn('[marketplace] module chưa sẵn sàng:', e.message);
 }
-const { HANAMI_URL, CLOUD_NAMES, REG_COST, MEOWS_COSTS, MEOWS_NAMES, vsphoneReady, buyHanami, regVmosAccount, regVsphoneAccount } = services;
+const { HANAMI_URL, CLOUD_NAMES, REG_COST, MEOWS_COSTS, MEOWS_NAMES, buyHanami, regVmosAccount } = services;
 const PAY_MIN = 10;          // số xu tối thiểu mỗi lần /pay
 const PAY_FEE_RATE = 0.05;   // phí chuyển 5%
 const LEADERBOARD_INTERVAL_MS = 10 * 60 * 1000; // cập nhật bảng xếp hạng mỗi 10 phút
@@ -744,7 +744,6 @@ client.once('ready', async () => {
             .addStringOption(opt => opt.setName('provider').setDescription('Chọn dịch vụ rút gọn link').addChoices(linkChoices).setRequired(false)),
         new SlashCommandBuilder().setName('tasks').setDescription('Xem tiến độ nhiệm vụ vượt link hôm nay'),
         new SlashCommandBuilder().setName('vmosfree').setDescription('Lấy 1 VMOS free mỗi ngày (cần vượt 1 link hôm nay)'),
-        new SlashCommandBuilder().setName('vsphonefree').setDescription('Lấy 1 VSPhone thường free mỗi ngày (cần vượt 1 link hôm nay)'),
         new SlashCommandBuilder().setName('cloudstatus').setDescription('Xem trạng thái VMOS / VSPhone / UGPhone như web'),
         new SlashCommandBuilder().setName('cloudphone_status').setDescription('Xem trạng thái cloudphone như web (VMOS / VSPhone / UGPhone)')
             .addBooleanOption(o => o.setName('lam_moi').setDescription('Bỏ cache, gọi lại API ngay').setRequired(false)),
@@ -789,7 +788,7 @@ client.once('ready', async () => {
             .addStringOption(o => o.setName('gift_code').setDescription('Mã quà tặng').setRequired(true)),
         new SlashCommandBuilder().setName('buycloud').setDescription('Mua máy Cloud (Miễn phí)')
             .addStringOption(o => o.setName('provider').setDescription('Loại cloud').setRequired(true)
-                .addChoices({ name: 'UGPhone', value: 'UG' }, { name: 'VMOS', value: 'VM' }, { name: 'VSPhone', value: 'VS' }))
+                .addChoices({ name: 'UGPhone', value: 'UG' }, { name: 'VMOS', value: 'VM' }))
             .addStringOption(o => o.setName('server').setDescription('Khu vực (bắt buộc với UGPhone)').setRequired(false)
                 .addChoices({ name: 'Singapore', value: 'SG' }, { name: 'Hong Kong', value: 'HK' }, { name: 'Japan', value: 'JP' }, { name: 'Germany', value: 'DE' }, { name: 'US', value: 'US' })),
         new SlashCommandBuilder().setName('asynctas').setDescription(`Mua nhanh UGPhone (${priceNow.UG} xu) hoặc VSPhone VIP (${priceNow.VSVIP} xu)`.slice(0, 100))
@@ -974,7 +973,7 @@ async function handleBuycloudModal(interaction) {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {
         if (!process.env.HANAMI_TOKEN) return await interaction.editReply({ content: '❌ Bot chưa cấu hình HANAMI_TOKEN.' });
-        if (cloudId !== 'UG' && cloudId !== 'VS' && !inputData.includes('|')) {
+        if (cloudId !== 'UG' && !inputData.includes('|')) {
             return await interaction.editReply({ content: '❌ Sai định dạng. Nhập theo dạng: `tài khoản|mật khẩu`' });
         }
         const result = await buyHanami(cloudId, server, inputData);
@@ -989,7 +988,7 @@ async function handleBuycloudModal(interaction) {
     }
 }
 
-// ===== /reg PANEL (VMOS / VSPhone / UGPhone) =====
+// ===== /reg PANEL (VMOS / VSPhone VIP / UGPhone) =====
 
 // Logo nút: đặt ID emoji (Developer Portal -> Emojis) hoặc <:ten:id> vào env; không có thì dùng emoji mặc định
 function regEmoji(envName, fallback) {
@@ -1004,7 +1003,6 @@ function regButton(customId, label, style, envName, fallbackEmoji, disabled) {
     return btn;
 }
 function buildRegPanel(ownerId) {
-    const vsReady = vsphoneReady();
     const logos = services.DEVICE_LOGOS || {};
     const prices = economy.snapshot().deviceCosts;
     const main = new EmbedBuilder()
@@ -1015,8 +1013,6 @@ function buildRegPanel(ownerId) {
             '**Đăng ký tài khoản**',
             `• VMOS Cloud — ${prices.VM} xu`,
             '• VMOS Free — 0 xu (1 link/ngày)',
-            `• VSPhone — ${vsReady ? `${prices.VS} xu` : 'Sắp có'}`,
-            `• VSPhone Free — 0 xu${vsReady ? ' (1 link/ngày)' : ' (sắp có)'}`,
             '',
             '**Mua nhanh ASYNCTAS**',
             `• UGPhone — ${prices.UG} xu`,
@@ -1037,23 +1033,18 @@ function buildRegPanel(ownerId) {
     if (logos.UG) ugEmbed.setThumbnail(logos.UG);
 
     const vsEmbed = new EmbedBuilder()
-        .setTitle('VSPhone — Đăng ký & VIP')
-        .setDescription([
-            `• VSPhone thường — **${prices.VS} xu**${vsReady ? '' : ' (sắp có)'}`,
-            `• VSPhone VIP — **${prices.VSVIP} xu**`,
-        ].join('\n'))
+        .setTitle('VSPhone VIP — Mua nhanh')
+        .setDescription(`Tài khoản VSPhone VIP trả về ngay · **${prices.VSVIP} xu**`)
         .setColor(0x39F58A);
     if (logos.VS) vsEmbed.setThumbnail(logos.VS);
 
     const paidRow = new ActionRowBuilder().addComponents(
         regButton(`reg:vmos:${ownerId}`, `VMOS Cloud · ${prices.VM} xu`, ButtonStyle.Success, 'REG_EMOJI_VMOS', '🌐', false),
-        regButton(`reg:vsphone:${ownerId}`, vsReady ? `VSPhone · ${prices.VS} xu` : 'VSPhone • Sắp có', vsReady ? ButtonStyle.Success : ButtonStyle.Secondary, 'REG_EMOJI_VSPHONE', '🥽', !vsReady),
         regButton(`reg:meows-ug:${ownerId}`, `UGPhone · ${prices.UG} xu`, ButtonStyle.Primary, 'REG_EMOJI_UGPHONE', '🟢', false),
         regButton(`reg:meows-vsvip:${ownerId}`, `VSPhone VIP · ${prices.VSVIP} xu`, ButtonStyle.Primary, 'REG_EMOJI_VSVIP', '💎', false)
     );
     const freeRow = new ActionRowBuilder().addComponents(
-        regButton(`reg:vmos-free:${ownerId}`, 'VMOS Free · 0 xu', ButtonStyle.Secondary, 'REG_EMOJI_VMOS', '🌐', false),
-        regButton(`reg:vsphone-free:${ownerId}`, vsReady ? 'VSPhone Free · 0 xu' : 'VSPhone Free • Sắp có', ButtonStyle.Secondary, 'REG_EMOJI_VSPHONE', '🥽', !vsReady)
+        regButton(`reg:vmos-free:${ownerId}`, 'VMOS Free · 0 xu', ButtonStyle.Secondary, 'REG_EMOJI_VMOS', '🌐', false)
     );
     return { embeds: [main, ugEmbed, vsEmbed], components: [paidRow, freeRow] };
 }
@@ -1086,33 +1077,29 @@ async function sendAccountWithCopy(interaction, { header, copyText, lines, extra
     return interaction.editReply({ content: [`✅ ${header}`, ...lines].join('\n'), components: [row] });
 }
 
-/** Quà free hôm nay: VMOS hoặc VSPhone thường. Mỗi ngày phải vượt link lại, chỉ lấy 1 trong 2. */
-async function claimFreeDeviceForUser(interaction, userId, type) {
+/** Quà free hôm nay: VMOS. Mỗi ngày phải vượt link lại. */
+async function claimFreeDeviceForUser(interaction, userId) {
     const today = getTodayString();
-    const isVsphone = type === 'vsphone';
-    const [vmosClaimed, vsphoneClaimed, linkCount] = await Promise.all([
+    const [vmosClaimed, linkCount] = await Promise.all([
         db.checkDailyLimit(userId, 'vmos_free', today),
-        db.checkDailyLimit(userId, 'vsphone_free', today),
         todayFreeLinkCount(userId, today),
     ]);
-    if (vmosClaimed > 0 || vsphoneClaimed > 0) {
-        return interaction.editReply({ content: '⏰ Hôm nay bạn đã lấy quà free rồi (VMOS hoặc VSPhone). Quay lại sau 0h giờ VN nhé!' });
+    if (vmosClaimed > 0) {
+        return interaction.editReply({ content: '⏰ Hôm nay bạn đã lấy quà free rồi. Quay lại sau 0h giờ VN nhé!' });
     }
     if (linkCount < 1) {
         return interaction.editReply({ content: '🔒 Bạn cần vượt ít nhất **1 link hôm nay** để mở quà free.' });
     }
-    const result = isVsphone ? await services.regVsphoneAccount() : await services.regVmosAccount();
-    await db.increaseDailyLimit(userId, isVsphone ? 'vsphone_free' : 'vmos_free', today);
-    hook(isVsphone ? 'bot:device:vsphone-free' : 'bot:device:vmos-free', { userId, linkCount, date: today });
+    const result = await services.regVmosAccount();
+    await db.increaseDailyLimit(userId, 'vmos_free', today);
+    hook('bot:device:vmos-free', { userId, linkCount, date: today });
     const lines = [
         `📧 \`${result.account}\``,
         `🔑 \`${result.password}\``,
+        `🔗 Đã vượt ${linkCount} link hôm nay.`,
     ];
-    if (isVsphone && result.token) lines.push(`🎫 token: \`${result.token}\``);
-    if (isVsphone && result.userId) lines.push(`🆔 userid: \`${result.userId}\``);
-    lines.push(`🔗 Đã vượt ${linkCount} link hôm nay.`);
     return await sendAccountWithCopy(interaction, {
-        header: isVsphone ? '🎁 VSPhone thường free hôm nay' : '🎁 VMOS free hôm nay',
+        header: '🎁 VMOS free hôm nay',
         copyText: result.copyText,
         lines,
     });
@@ -1120,12 +1107,7 @@ async function claimFreeDeviceForUser(interaction, userId, type) {
 
 /** Dùng chung cho /vmosfree và nút VMOS Free trong /reg. */
 async function claimVmosFreeForUser(interaction, userId) {
-    return claimFreeDeviceForUser(interaction, userId, 'vmos');
-}
-
-/** Dùng chung cho /vsphonefree và nút VSPhone Free trong /reg. */
-async function claimVsphoneFreeForUser(interaction, userId) {
-    return claimFreeDeviceForUser(interaction, userId, 'vsphone');
+    return claimFreeDeviceForUser(interaction, userId);
 }
 
 async function regVmos(interaction, userId) {
@@ -1144,35 +1126,6 @@ async function regVmos(interaction, userId) {
             `🔑 \`${result.password}\``,
             `💰 Số dư còn lại: **${newBalance} xu**`,
         ],
-    });
-}
-
-async function regVsphone(interaction, userId) {
-    if (!vsphoneReady()) {
-        return interaction.editReply({ content: '❌ VSPhone chưa được cấu hình (thiếu VSPHONE_API_URL / VSPHONE_API_KEY).' });
-    }
-    const cost = economy.snapshot().deviceCosts.VS;
-    const currentCoins = await db.getCoins(userId);
-    if (currentCoins < cost) {
-        return interaction.editReply({ content: `❌ Bạn không đủ xu (Cần ${cost} xu). Số dư: **${currentCoins} xu**.` });
-    }
-    const result = await regVsphoneAccount();
-    const newBalance = await db.updateCoins(userId, -cost);
-    const lines = [
-        `📧 \`${result.account}\``,
-        `🔑 \`${result.password}\``,
-    ];
-    if (result.token) lines.push(`🎫 Token: \`${result.token}\``);
-    if (result.userId) lines.push(`🆔 User ID: \`${result.userId}\``);
-    lines.push(`💰 Số dư còn lại: **${newBalance} xu**`);
-    return sendAccountWithCopy(interaction, {
-        header: `Tạo VSPhone thành công! (Đã trừ ${cost} xu)`,
-        copyText: result.copyText,
-        lines,
-        extraCopy: result.account && result.password
-            ? { text: `${result.account}|${result.password}`, label: 'Copy email|pass' }
-            : null,
-        copyLabel: 'Copy đầy đủ',
     });
 }
 
@@ -1262,19 +1215,13 @@ async function handleRegButton(interaction) {
             await claimVmosFreeForUser(interaction, userId);
             return;
         }
-        if (service === 'vsphone-free') {
-            await claimVsphoneFreeForUser(interaction, userId);
-            return;
-        }
         if (service === 'vmos') await regVmos(interaction, userId);
-        else if (service === 'vsphone') await regVsphone(interaction, userId);
         else if (service === 'meows-ug') await buyMeowsForUser(interaction, userId, 'UG');
         else if (service === 'meows-vsvip') await buyMeowsForUser(interaction, userId, 'VSVIP');
         else await interaction.editReply({ content: '🚧 Dịch vụ này sắp có.' });
         const prices = economy.snapshot().deviceCosts;
         const regCost = service === 'meows-ug' ? prices.UG
-            : service === 'meows-vsvip' ? prices.VSVIP
-                : service === 'vsphone' ? prices.VS : prices.VM;
+            : service === 'meows-vsvip' ? prices.VSVIP : prices.VM;
         hook('bot:device:reg', { service, userId, cost: regCost });
     } catch (error) {
         console.error(`[reg:${service}] lỗi:`, error, error.cause);
@@ -1905,23 +1852,6 @@ async function handleInteraction(interaction) {
         }
     }
 
-    // LỆNH /vsphonefree — VSPhone thường, đồng bộ POST /api/device/vsphone-free
-    if (interaction.commandName === 'vsphonefree') {
-        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-        if (busyUsers.has(userId)) {
-            return interaction.editReply({ content: '⏳ Bạn đang có thao tác khác, thử lại sau giây lát.' });
-        }
-        busyUsers.add(userId);
-        try {
-            return await claimVsphoneFreeForUser(interaction, userId);
-        } catch (e) {
-            console.error('[vsphonefree] lỗi:', e);
-            return interaction.editReply({ content: `❌ ${e.message}`.slice(0, 1900) });
-        } finally {
-            busyUsers.delete(userId);
-        }
-    }
-
     // LỆNH /cloudstatus & /cloudphone_status — đồng bộ GET /api/status/cloud
     if (interaction.commandName === 'cloudstatus' || interaction.commandName === 'cloudphone_status') {
         await interaction.deferReply();
@@ -2322,8 +2252,7 @@ async function handleInteraction(interaction) {
             return interaction.reply({ content: '❌ UGPhone cần chọn thêm **server** (khu vực).', flags: MessageFlags.Ephemeral });
         }
         const isUG = cloudId === 'UG';
-        const isVS = cloudId === 'VS';
-        const usesLocalStorage = isUG || isVS;
+        const usesLocalStorage = isUG;
         const input = new TextInputBuilder()
             .setCustomId('input_data')
             .setLabel(usesLocalStorage ? `Local Storage (cookie) của ${CLOUD_NAMES[cloudId]}` : 'Tài khoản|Mật khẩu')

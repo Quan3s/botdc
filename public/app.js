@@ -25,7 +25,7 @@ const state = {
   shopResumeChecked: false,
   chat: { contacts: [], with: null, withAdmin: false, messages: [], poll: null, unread: 0, open: false },
   adminReviews: [],
-  deviceCosts: { VM: 60, VS: 100, VSVIP: 150, UG: 490 },
+  deviceCosts: { VM: 60, VSVIP: 150, UG: 490 },
   googleReward: 1800,
 };
 
@@ -1179,8 +1179,7 @@ function renderRecentPurchases(list) {
 function updateDailyCard(tasks) {
   const claimed = !!tasks.dailyClaimed;
   const vmosClaimed = !!tasks.freeVmosClaimed;
-  const vsphoneClaimed = !!tasks.freeVsphoneClaimed;
-  const claimedAny = vmosClaimed || vsphoneClaimed || !!tasks.freeDeviceClaimed;
+  const claimedAny = vmosClaimed || !!tasks.freeDeviceClaimed;
   // Phải vượt link lại mỗi ngày; link từ trước không còn đủ điều kiện.
   const unlocked = Number(tasks.linkCountToday || 0) > 0;
   setText('#daily-date', tasks.date || '—');
@@ -1195,13 +1194,6 @@ function updateDailyCard(tasks) {
   setText('#daily-vmos-status', t(vmosClaimed ? 'dashboard.vmosTaken'
     : claimedAny ? 'dashboard.otherFreeTaken'
       : unlocked ? 'dashboard.vmosAvailable' : 'dashboard.vmosLocked'));
-
-  const vsphoneBtn = $('#daily-vsphone-btn');
-  vsphoneBtn.disabled = claimedAny || !unlocked;
-  labelButton(vsphoneBtn, vsphoneClaimed ? 'dashboard.takenToday' : claimedAny ? 'dashboard.otherFreeTaken' : 'dashboard.getVsphone');
-  setText('#daily-vsphone-status', t(vsphoneClaimed ? 'dashboard.vsphoneTaken'
-    : claimedAny ? 'dashboard.otherFreeTaken'
-      : unlocked ? 'dashboard.vsphoneAvailable' : 'dashboard.vsphoneLocked'));
 }
 
 $('#daily-claim-btn').addEventListener('click', async () => {
@@ -1222,14 +1214,13 @@ $('#daily-claim-btn').addEventListener('click', async () => {
   }
 });
 
-/** Nhận VMOS hoặc VSPhone thường free: cùng rule ngày, chỉ 1 trong 2. */
-async function claimFreeDevice(kind, btn, box) {
-  const isVsphone = kind === 'vsphone';
+/** Nhận VMOS free theo rule ngày. VSPhone thường/free đã bị loại bỏ. */
+async function claimFreeDevice(btn, box) {
   btn.disabled = true;
   try {
-    const data = await api(`/api/device/${isVsphone ? 'vsphone' : 'vmos'}-free`, { method: 'POST' });
-    const label = t(isVsphone ? 'dashboard.freeVsphone' : 'dashboard.freeVmos', { count: num(data.linkCount) });
-    const copyClass = isVsphone ? 'js-free-vsphone-copy' : 'js-free-vmos-copy';
+    const data = await api('/api/device/vmos-free', { method: 'POST' });
+    const label = t('dashboard.freeVmos', { count: num(data.linkCount) });
+    const copyClass = 'js-free-vmos-copy';
     box.className = 'result-box';
     box.innerHTML = `<div>${esc(label)}</div>
       <div class="accounts-box">${esc(data.copyText)}</div>
@@ -1247,15 +1238,11 @@ async function claimFreeDevice(kind, btn, box) {
   }
 }
 
-async function claimVmosFree(btn, box) { return claimFreeDevice('vmos', btn, box); }
-async function claimVsphoneFree(btn, box) { return claimFreeDevice('vsphone', btn, box); }
+async function claimVmosFree(btn, box) { return claimFreeDevice(btn, box); }
 
 $('#daily-vmos-btn').addEventListener('click', () => claimVmosFree($('#daily-vmos-btn'), $('#daily-result')));
-$('#daily-vsphone-btn').addEventListener('click', () => claimVsphoneFree($('#daily-vsphone-btn'), $('#daily-result')));
 $$('[data-vmos-free]').forEach(btn => btn.addEventListener('click', () =>
   claimVmosFree(btn, $('#vmos-free-result'))));
-$$('[data-vsphone-free]').forEach(btn => btn.addEventListener('click', () =>
-  claimVsphoneFree(btn, $('#vsphone-free-result'))));
 
 $('#exchange-btn').addEventListener('click', async e => {
   const btn = e.currentTarget;
@@ -2730,19 +2717,14 @@ $('#export-revenue-btn').addEventListener('click', () => {
 // ==================== BUY DEVICE / TASKS / STATUS / GIFTS / LB / TRANSFER ====================
 function syncCloudMode() {
   const provider = $('#cloud-provider').value;
-  if (provider !== 'VS') $('#cloud-mode').value = 'buy';
-  const isGetLink = provider === 'VS' && $('#cloud-mode').value === 'getlink';
   $('#cloud-server-wrap').classList.toggle('hidden', provider !== 'UG');
-  $('#cloud-mode-wrap').classList.toggle('hidden', provider !== 'VS');
-  labelButton($('#cloud-buy-btn'), isGetLink ? 'device.getLink' : 'device.buyCloud');
-  const placeholderKey = isGetLink ? 'device.getLinkPlaceholder' : 'device.dataPlaceholder';
+  labelButton($('#cloud-buy-btn'), 'device.buyCloud');
   const input = $('#cloud-input');
-  input.setAttribute('data-i18n-placeholder', placeholderKey);
-  input.placeholder = t(placeholderKey);
+  input.setAttribute('data-i18n-placeholder', 'device.dataPlaceholder');
+  input.placeholder = t('device.dataPlaceholder');
 }
 
 $('#cloud-provider').addEventListener('change', syncCloudMode);
-$('#cloud-mode').addEventListener('change', syncCloudMode);
 syncCloudMode();
 
 $('#cloud-buy-btn').addEventListener('click', async e => {
@@ -2750,30 +2732,7 @@ $('#cloud-buy-btn').addEventListener('click', async e => {
   btn.disabled = true;
   const box = $('#cloud-result');
   const provider = $('#cloud-provider').value;
-  const isGetLink = provider === 'VS' && $('#cloud-mode').value === 'getlink';
   try {
-    if (isGetLink) {
-      const data = await api('/api/device/vsphone/getss', {
-        method: 'POST',
-        body: JSON.stringify({ inputData: $('#cloud-input').value }),
-      });
-      box.className = 'result-box';
-      box.innerHTML = `
-        ${data.shareUrl ? `<div class="share-link"><a href="${esc(data.shareUrl)}" target="_blank" rel="noopener">${esc(data.shareUrl)}</a></div>` : ''}
-        <div class="ug-fields"><b>${esc(t('device.shareInfo'))}</b>
-          ${(data.fields || []).map(f => `<div class="ug-field"><span>${esc(f.label)}</span><code${/^(token|password)$/.test(f.label) ? ' class="ug-long"' : ''}>${esc(f.value)}</code></div>`).join('')}
-        </div>
-        <div class="accounts-box">${esc(data.copyText)}</div>
-        ${data.rawResponse ? `<div class="muted" style="margin-top:10px">${esc(t('device.fullResponse'))}</div><div class="accounts-box">${esc(data.rawResponse)}</div>` : ''}
-        <div class="copy-row">
-          ${data.account && data.password ? `<button class="btn btn-soft btn-sm" id="getss-copy-pass">${icon('copy', 14)}<span>${esc(t('device.copyPass'))}</span></button>` : ''}
-          <button class="btn btn-soft btn-sm" id="getss-copy">${icon('copy', 14)}<span>${esc(t('device.copyFull'))}</span></button>
-        </div>`;
-      box.classList.remove('hidden');
-      $('#getss-copy').addEventListener('click', ev => copyText(data.copyText, ev.currentTarget));
-      $('#getss-copy-pass')?.addEventListener('click', ev => copyText(`${data.account}|${data.password}`, ev.currentTarget));
-      return;
-    }
     const data = await api('/api/device/buycloud', {
       method: 'POST',
       body: JSON.stringify({ provider, server: $('#cloud-server').value, inputData: $('#cloud-input').value }),
@@ -2796,12 +2755,10 @@ $$('[data-reg]').forEach(btn => btn.addEventListener('click', async () => {
       ${data.userId ? `<div>${esc(t('device.userIdLabel'))}: <code>${esc(data.userId)}</code></div>` : ''}
       <div class="accounts-box">${esc(data.copyText)}</div>
       <div class="copy-row">
-        ${data.service === 'vsphone' && data.account && data.password ? `<button class="btn btn-soft btn-sm" id="reg-copy-pass">${icon('copy', 14)}<span>${esc(t('device.copyPass'))}</span></button>` : ''}
-        <button class="btn btn-soft btn-sm" id="reg-copy">${icon('copy', 14)}<span>${esc(t(data.service === 'vsphone' ? 'device.copyFull' : 'shop.copyAll'))}</span></button>
+        <button class="btn btn-soft btn-sm" id="reg-copy">${icon('copy', 14)}<span>${esc(t('shop.copyAll'))}</span></button>
       </div>`;
     box.classList.remove('hidden');
     $('#reg-copy').addEventListener('click', ev => copyText(data.copyText, ev.currentTarget));
-    $('#reg-copy-pass')?.addEventListener('click', ev => copyText(`${data.account}|${data.password}`, ev.currentTarget));
     await refreshUser();
   } catch (err) { box.className = 'result-box error'; setText(box, err.message); box.classList.remove('hidden'); }
   finally { btn.disabled = false; }
@@ -3866,7 +3823,6 @@ async function loadAdminEconomy() {
     $('#admin-reward-ouo').value = c.linkRewards.ouo;
     $('#admin-reward-2ktraffic').value = c.linkRewards['2ktraffic'];
     $('#admin-cost-vm').value = c.deviceCosts.VM;
-    $('#admin-cost-vs').value = c.deviceCosts.VS;
     $('#admin-cost-vsvip').value = c.deviceCosts.VSVIP;
     $('#admin-cost-ug').value = c.deviceCosts.UG;
     $('#admin-topup-fee-bank').value = c.topupFees.bank;
@@ -3901,7 +3857,6 @@ function readEconomyForm() {
     },
     deviceCosts: {
       VM: Math.max(1, Number($('#admin-cost-vm').value) || 60),
-      VS: Math.max(1, Number($('#admin-cost-vs').value) || 100),
       VSVIP: Math.max(1, Number($('#admin-cost-vsvip').value) || 150),
       UG: Math.max(1, Number($('#admin-cost-ug').value) || 490),
     },

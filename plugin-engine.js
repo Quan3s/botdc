@@ -35,19 +35,17 @@ async function todayFreeLinkCount(key, today) {
     return counts.reduce((sum, count) => sum + (Number(count) || 0), 0);
 }
 
-/** VMOS/VSPhone free: 1 trong 2 mỗi ngày, đều cần vượt lại link trong ngày. */
-async function claimFreeDeviceForPlugin(key, type) {
+/** VMOS free: mỗi ngày cần vượt lại link trong ngày. */
+async function claimFreeDeviceForPlugin(key) {
     const today = utils.getTodayString();
-    const isVsphone = type === 'vsphone';
-    const [vmosClaimed, vsphoneClaimed, links] = await Promise.all([
+    const [vmosClaimed, links] = await Promise.all([
         db.checkDailyLimit(key, 'vmos_free', today),
-        db.checkDailyLimit(key, 'vsphone_free', today),
         todayFreeLinkCount(key, today),
     ]);
-    if (vmosClaimed > 0 || vsphoneClaimed > 0) throw new Error('Hôm nay đã lấy quà free rồi (VMOS hoặc VSPhone).');
+    if (vmosClaimed > 0) throw new Error('Hôm nay đã lấy quà free rồi.');
     if (links < 1) throw new Error('Cần vượt ít nhất 1 link hôm nay.');
-    const acc = isVsphone ? await services.regVsphoneAccount() : await services.regVmosAccount();
-    await db.increaseDailyLimit(key, isVsphone ? 'vsphone_free' : 'vmos_free', today);
+    const acc = await services.regVmosAccount();
+    await db.increaseDailyLimit(key, 'vmos_free', today);
     return { ...acc, date: today, linkCount: links };
 }
 
@@ -479,7 +477,6 @@ async function loadPlugin(row) {
             cloudNames: services.CLOUD_NAMES,
             costs: { reg: services.REG_COST, ...services.MEOWS_COSTS, ...economy.snapshot().deviceCosts },
             regVmos: () => services.regVmosAccount(),
-            regVsphone: () => services.regVsphoneAccount(),
             buyHanami: (provider, server, input) => services.buyHanami(provider, server, input),
             meows: (provider, opts = {}) => {
                 const p = String(provider || '').toUpperCase();
@@ -521,18 +518,16 @@ async function loadPlugin(row) {
             today: () => utils.getTodayString(),
             status: async (key) => {
                 const today = utils.getTodayString();
-                const [claimed, freeVmosClaimed, freeVsphoneClaimed, links] = await Promise.all([
+                const [claimed, freeVmosClaimed, links] = await Promise.all([
                     db.checkDailyLimit(key, 'daily', today),
                     db.checkDailyLimit(key, 'vmos_free', today),
-                    db.checkDailyLimit(key, 'vsphone_free', today),
                     todayFreeLinkCount(key, today),
                 ]);
                 return {
                     date: today,
                     claimed: claimed > 0,
                     freeVmosClaimed: freeVmosClaimed > 0,
-                    freeVsphoneClaimed: freeVsphoneClaimed > 0,
-                    freeDeviceClaimed: freeVmosClaimed > 0 || freeVsphoneClaimed > 0,
+                    freeDeviceClaimed: freeVmosClaimed > 0,
                     linkCount: links,
                 };
             },
@@ -543,8 +538,7 @@ async function loadPlugin(row) {
                 await db.increaseDailyLimit(key, 'daily', today);
                 return { reward, balance: await db.updateCoins(key, reward), date: today };
             },
-            claimVmos: async (key) => claimFreeDeviceForPlugin(key, 'vmos'),
-            claimVsphone: async (key) => claimFreeDeviceForPlugin(key, 'vsphone'),
+            claimVmos: async (key) => claimFreeDeviceForPlugin(key),
         },
 
         // --- tiện ích ---

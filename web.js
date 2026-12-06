@@ -55,23 +55,22 @@ async function todayLinkCount(key, today) {
 }
 
 /**
- * Quà free hôm nay: VMOS thường hoặc VSPhone thường (không phải VIP).
- * Mỗi ngày phải vượt lại ít nhất 1 link, và chỉ lấy được 1 trong 2.
+ * Quà free hôm nay: VMOS thường. Mỗi ngày phải vượt lại ít nhất 1 link.
+ * VSPhone thường/free đã bị loại bỏ; VSPhone chỉ còn bản VIP mua qua Meows.
  */
-async function claimFreeDevice(key, today, type) {
-    const [vmosClaimed, vsphoneClaimed, linkCount] = await Promise.all([
+async function claimFreeDevice(key, today) {
+    const [vmosClaimed, linkCount] = await Promise.all([
         db.checkDailyLimit(key, 'vmos_free', today),
-        db.checkDailyLimit(key, 'vsphone_free', today),
         todayLinkCount(key, today),
     ]);
-    if (vmosClaimed > 0 || vsphoneClaimed > 0) {
-        throw new Error('Hôm nay bạn đã lấy quà free rồi (VMOS hoặc VSPhone). Quay lại sau 0h giờ VN nhé!');
+    if (vmosClaimed > 0) {
+        throw new Error('Hôm nay bạn đã lấy quà free rồi. Quay lại sau 0h giờ VN nhé!');
     }
     if (linkCount < 1) {
         throw new Error('Bạn cần vượt ít nhất 1 link hôm nay để mở quà free.');
     }
-    const result = type === 'vsphone' ? await services.regVsphoneAccount() : await services.regVmosAccount();
-    await db.increaseDailyLimit(key, type === 'vsphone' ? 'vsphone_free' : 'vmos_free', today);
+    const result = await services.regVmosAccount();
+    await db.increaseDailyLimit(key, 'vmos_free', today);
     return { result, linkCount };
 }
 
@@ -1297,7 +1296,7 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
     const server = req.body.server ? String(req.body.server).toUpperCase() : null;
     const inputData = String(req.body.inputData || '').trim();
 
-    if (!['UG', 'VM', 'VS'].includes(provider)) return res.status(400).json({ error: 'Provider không hợp lệ.' });
+    if (!['UG', 'VM'].includes(provider)) return res.status(400).json({ error: 'Provider không hợp lệ.' });
     if (provider === 'UG' && !server) return res.status(400).json({ error: 'UGPhone cần chọn server.' });
     if (!inputData) return res.status(400).json({ error: 'Nhập dữ liệu (tài khoản|mật khẩu hoặc Local Storage).' });
     if (provider === 'VM' && !inputData.includes('|')) return res.status(400).json({ error: 'Định dạng: tài khoản|mật khẩu' });
@@ -1309,18 +1308,18 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
 
 router.post('/api/device/reg', requireAuth, ah(async (req, res) => {
     const service = String(req.body.service || '').toLowerCase();
-    if (!['vmos', 'vsphone'].includes(service)) return res.status(400).json({ error: 'Dịch vụ không hợp lệ.' });
+    if (service !== 'vmos') return res.status(400).json({ error: 'Dịch vụ không hợp lệ.' });
 
     const key = balanceKey(req.webUser);
     if (busyUsers.has(key)) return res.status(409).json({ error: 'Bạn đang có thao tác khác, thử lại sau.' });
 
-    const cost = economy.snapshot().deviceCosts[service === 'vmos' ? 'VM' : 'VS'];
+    const cost = economy.snapshot().deviceCosts.VM;
     const balance = await db.getCoins(key);
     if (balance < cost) return res.status(400).json({ error: `Bạn không đủ coin (cần ${cost}). Số dư: ${balance}.` });
 
     busyUsers.add(key);
     try {
-        const result = service === 'vmos' ? await services.regVmosAccount() : await services.regVsphoneAccount();
+        const result = await services.regVmosAccount();
         const newBalance = await db.updateCoins(key, -cost);
         hook('web:device:reg', { service, userKey: key, cost, newBalance });
         res.json({
@@ -1444,7 +1443,7 @@ router.post('/api/device/vmos-free', requireAuth, ah(async (req, res) => {
     const today = getTodayString();
     busyUsers.add(key);
     try {
-        const { result, linkCount } = await claimFreeDevice(key, today, 'vmos');
+        const { result, linkCount } = await claimFreeDevice(key, today);
         hook('web:device:vmos-free', { userKey: key, linkCount, date: today });
         res.json({
             ok: true,
@@ -1462,45 +1461,17 @@ router.post('/api/device/vmos-free', requireAuth, ah(async (req, res) => {
     }
 }));
 
-/** 1 VSPhone thường mới mỗi ngày (không phải VIP), không trừ xu. Chọn 1 trong 2 với VMOS. */
-router.post('/api/device/vsphone-free', requireAuth, ah(async (req, res) => {
-    const key = balanceKey(req.webUser);
-    if (busyUsers.has(key)) return res.status(409).json({ error: 'Bạn đang có thao tác khác, thử lại sau.' });
-    const today = getTodayString();
-    busyUsers.add(key);
-    try {
-        const { result, linkCount } = await claimFreeDevice(key, today, 'vsphone');
-        hook('web:device:vsphone-free', { userKey: key, linkCount, date: today });
-        res.json({
-            ok: true,
-            service: 'vsphone',
-            account: result.account,
-            password: result.password,
-            token: result.token || null,
-            userId: result.userId || null,
-            copyText: result.copyText,
-            linkCount,
-            date: today,
-        });
-    } catch (err) {
-        res.status(400).json({ error: err.message });
-    } finally {
-        busyUsers.delete(key);
-    }
-}));
-
 // ==================== NHIỆM VỤ VƯỢT LINK ====================
 router.get('/api/tasks', requireAuth, ah(async (req, res) => {
     const key = balanceKey(req.webUser);
     const today = getTodayString();
     const period = await weekly.getLinkPeriod();
     const providerIds = Object.keys(linkProviders.PROVIDERS);
-    const [star, weeklyCount, dailyClaimed, freeVmosClaimed, freeVsphoneClaimed, linkCountAllTime, ...counts] = await Promise.all([
+    const [star, weeklyCount, dailyClaimed, freeVmosClaimed, linkCountAllTime, ...counts] = await Promise.all([
         db.checkDailyLimit(key, 'star', today),
         weekly.userLinkCount(key, period),
         db.checkDailyLimit(key, 'daily', today),
         db.checkDailyLimit(key, 'vmos_free', today),
-        db.checkDailyLimit(key, 'vsphone_free', today),
         db.getAllTimeLinkCount(key),
         ...providerIds.map(id => db.checkDailyLimit(key, id, today)),
     ]);
@@ -1540,8 +1511,7 @@ router.get('/api/tasks', requireAuth, ah(async (req, res) => {
         date: today,
         dailyClaimed: dailyClaimed > 0,
         freeVmosClaimed: freeVmosClaimed > 0,
-        freeVsphoneClaimed: freeVsphoneClaimed > 0,
-        freeDeviceClaimed: freeVmosClaimed > 0 || freeVsphoneClaimed > 0,
+        freeDeviceClaimed: freeVmosClaimed > 0,
         linkCountToday,
         linkCountAllTime,
     });

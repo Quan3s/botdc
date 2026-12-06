@@ -25,7 +25,7 @@ const HANAMI_TEST_ACCOUNTS_KV = 'hanami_test_accounts';
 const REG_COST = 10; // giữ alias cũ; giá thật đọc từ economy.js
 
 // Giá mặc định mới (admin chỉnh trong Admin Hub → Kinh tế).
-const DEVICE_COSTS = { VM: 60, VS: 100, VSVIP: 150, UG: 490 };
+const DEVICE_COSTS = { VM: 60, VSVIP: 150, UG: 490 };
 
 // Dịch vụ mua nhanh qua Meows — cookie được admin lưu trong bảng kv
 const MEOWS_COOKIE_KEY = 'meows_cookie';
@@ -55,7 +55,7 @@ const HANAMI_WEB_STATUS_SOURCE = 'hanami-web';
 const HANAMI_WEB_COOKIE_KEY = 'hanami_web_cookie';
 
 // VSPhone: API chính chủ bên dưới chỉ đọc tồn PAID nên KHÔNG dùng cho Cloud Status nữa.
-// Status VSPhone lấy Meows như cũ. VSPHONE_API_KEY chỉ dùng cho mua nhanh.
+// Status VSPhone lấy Meows như cũ; tài khoản VSPhone chỉ còn bán qua Meows (VSPhone VIP).
 const VSPHONE_API_BASE = 'https://api.vsphone.com';
 const VSPHONE_CLOUD_GOODS_PATH = '/vsphone/api/padApi/getCloudGoodList';
 const VSPHONE_CLOUD_ANDROID_VERSION = '13';
@@ -65,11 +65,7 @@ const VSPHONE_CLOUD_SOURCE = 'vsphone';
 const VSPHONE_API_HOST = 'api.vsphone.com';
 const VSPHONE_CONTENT_TYPE = 'application/json;charset=UTF-8';
 
-function vsphoneReady() {
-    return !!(process.env.VSPHONE_API_URL && process.env.VSPHONE_API_KEY);
-}
-
-/** Key API chính chủ VSPhone (khác với VSPHONE_API_KEY dùng cho mua nhanh). */
+/** Key API chính chủ VSPhone (dùng cho Cloud Status). */
 function vsphoneOfficialReady() {
     return !!(process.env.VSPHONE_ACCESS_KEY && process.env.VSPHONE_SECRET_KEY);
 }
@@ -186,28 +182,6 @@ async function regVmosAccount() {
     if (!data.content) throw new Error('Không lấy được dữ liệu.');
     const [mail, ...passParts] = data.content.split('|');
     return { account: mail, password: passParts.join('|'), copyText: data.content };
-}
-
-/** Đăng ký 1 tài khoản VSPhone. Trả về { account, password, token, userId, copyText }. */
-async function regVsphoneAccount() {
-    if (!vsphoneReady()) throw new Error('VSPhone chưa được cấu hình (thiếu VSPHONE_API_URL / VSPHONE_API_KEY).');
-    const response = await fetch(process.env.VSPHONE_API_URL, {
-        headers: { 'x-api-key': process.env.VSPHONE_API_KEY },
-        signal: AbortSignal.timeout(90000),
-    });
-    const raw = await response.text();
-    let data;
-    try { data = JSON.parse(raw); } catch (e) { throw new Error(`API VSPhone không trả JSON (HTTP ${response.status})`); }
-    if (!data.ok || !data.email || !data.password) {
-        throw new Error(data.error || data.message || `API VSPhone trả lỗi (HTTP ${response.status})`);
-    }
-    const account = {
-        account: data.email,
-        password: data.password,
-        token: data.token || null,
-        userId: data.userId || data.user_id || data.userid || null,
-    };
-    return { ...account, copyText: accountCopyText(account) };
 }
 
 // ==================== MEOWS (UGPhone / VSPhone VIP) ====================
@@ -729,6 +703,7 @@ async function buyMeows(provider) {
             token: ug ? ug.token : null,
             userId: ug ? ug.id : null,
             copyText,
+            cookie: payload || null,
             fields: ug ? ug.fields : [],
             injectSnippet: inject.snippet,
             injectRawUrl: inject.rawUrl || null,
@@ -1520,7 +1495,7 @@ function vsphoneConfigSoldOut(config) {
 
 /**
  * Gọi API chính chủ VSPhone Cloud để đọc tồn kho máy.
- * Không dùng VSPHONE_API_KEY (chỉ dùng cho mua nhanh) và không đụng Hanami.
+ * Không đụng Hanami; tài khoản VSPhone chỉ còn bán qua Meows (VSPhone VIP).
  */
 async function fetchVsphoneCloudStock({
     fetcher = (url, options) => fetch(url, options),
@@ -2181,12 +2156,10 @@ module.exports = {
     HANAMI_WEB_STATUS_SOURCE,
     HANAMI_WEB_COOKIE_KEY,
     DEVICE_LOGOS,
-    vsphoneReady,
     buyHanami,
     buyHanamiOnce,
     isHanamiCommandError,
     regVmosAccount,
-    regVsphoneAccount,
     normalizeMeowsCookie,
     getMeowsCookie,
     requestWithFallback,
