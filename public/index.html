@@ -603,6 +603,10 @@
           <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-cookie"></use></svg>
           <span class="count-badge" id="cookieCount">0</span>
         </button>
+            <button class="icon-btn cookie-manage-btn" id="vsphoneBtn" type="button" title="Quản lý link VSPhone" aria-label="Quản lý link VSPhone">
+          <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-cloud"></use></svg>
+          <span class="count-badge" id="vsphoneCount">0</span>
+        </button>
           </div>
         </div>
 
@@ -610,7 +614,7 @@
       <div class="workspace-title">
         <span class="eyebrow"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-cloud"></use></svg> CLOUD MANAGER</span>
         <h1>Quản lý Cloud Phone</h1>
-        <p>Dán cookie UGPhone để máy xuất hiện ngay trong lưới. Bấm vào màn hình để stream, hoặc mở toàn màn hình.</p>
+        <p>Dán cookie UGPhone hoặc thêm link VSPhone để máy xuất hiện ngay trong lưới. Bấm vào màn hình để stream, hoặc mở toàn màn hình.</p>
       </div>
       <div class="kpis">
         <div class="kpi glass">
@@ -789,6 +793,46 @@
         <button class="btn btn-soft" id="addAnotherBtn" type="button"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-plus"></use></svg> Thêm cookie</button>
       </div>
     </div>
+  </div>
+</div>
+
+<!-- ============ VSPHONE LINK MODAL ============ -->
+<div class="modal hidden" id="vsphoneModal" role="dialog" aria-modal="true" aria-labelledby="vsphoneModalTitle">
+  <div class="modal-card cookie-modal">
+    <div class="modal-head">
+      <div class="modal-title">
+        <span class="modal-icon"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-cloud"></use></svg></span>
+        <div>
+          <h3 id="vsphoneModalTitle">Link VSPhone</h3>
+          <p>Dán link chia sẻ VSPhone để stream bằng iframe ngay trong lưới Cloud Manager.</p>
+        </div>
+      </div>
+      <button class="icon-btn" type="button" data-close="vsphoneModal" aria-label="Đóng">
+        <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-x"></use></svg>
+      </button>
+    </div>
+
+    <form class="pane" id="vsphoneAddPane" autocomplete="off">
+      <label class="field">
+        <span>Tên gợi nhớ</span>
+        <input id="vsphoneName" type="text" maxlength="60" placeholder="Ví dụ: VSPhone 1, Farm 2…">
+      </label>
+      <label class="field">
+        <span>Link VSPhone</span>
+        <textarea id="vsphoneUrl" spellcheck="false" placeholder="https://cloud.vsphone.com/screen/share/…"></textarea>
+      </label>
+      <div class="field-hint">
+        <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-info"></use></svg>
+        <span>Dán link chia sẻ từ VSPhone. Nếu trang chặn nhúng iframe, dùng nút mở tab mới trên card.</span>
+      </div>
+      <div class="form-error" id="vsphoneError" role="alert"></div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" type="button" data-close="vsphoneModal">Đóng</button>
+        <button class="btn btn-primary" type="submit"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-plus"></use></svg> Lưu link</button>
+      </div>
+    </form>
+
+    <div class="cookie-list" id="vsphoneList"></div>
   </div>
 </div>
 
@@ -1262,6 +1306,15 @@
                 <button id="admin-2k-clear-btn" class="btn btn-danger"><span class="ico" data-icon="close"></span><span data-i18n="admin.twokKeyClear">Xoá key</span></button>
               </div>
               <div id="admin-2k-result" class="result-box hidden"></div>
+              <hr />
+              <div class="card-head"><h3><span data-i18n="admin.ctvmKeyTitle">API key CTVM (claim VMOS)</span></h3><span id="ctvm-key-status" class="pill" data-i18n="admin.ctvmKeyMissing">Chưa có API key</span></div>
+              <p class="muted" data-i18n="admin.ctvmKeyDesc">Dán x-api-key của API claim máy VMOS. Lưu vào database hoặc dùng env CTVM_API_KEY; đổi không cần deploy lại.</p>
+              <label><span data-i18n="admin.ctvmKey">API key</span><input id="admin-ctvm-key" type="password" placeholder="x-api-key..." autocomplete="off" /></label>
+              <div class="device-actions">
+                <button id="admin-ctvm-save-btn" class="btn btn-primary"><span class="ico" data-icon="check"></span><span data-i18n="admin.ctvmKeySave">Lưu key</span></button>
+                <button id="admin-ctvm-clear-btn" class="btn btn-danger"><span class="ico" data-icon="close"></span><span data-i18n="admin.ctvmKeyClear">Xoá key</span></button>
+              </div>
+              <div id="admin-ctvm-result" class="result-box hidden"></div>
             </div>
             <div class="card">
               <div class="card-head"><h3><span class="ico" data-icon="bolt"></span><span data-i18n="admin.quickServices">Dịch vụ nhanh</span></h3></div>
@@ -1374,8 +1427,8 @@
               <div id="admin-migration-result" class="result-box hidden"></div>
             </div>
             <div class="card">
-              <div class="card-head"><h3><span class="ico" data-icon="device"></span><span data-i18n="admin.hanamiAccountsTitle">Kho test VMOS Cloud (Hanami)</span></h3></div>
-              <p class="muted" data-i18n="admin.hanamiAccountsDesc">Kho này chỉ dùng cho luồng <strong>mua cloud qua Hanami</strong>. Cloud Status VMOS giờ lấy từ API chính chủ, không dùng kho này. Để trống = tự lấy qua API get-key; ghi đè: mỗi dòng 1 tài khoản <code>email|password</code>.</p>
+              <div class="card-head"><h3><span class="ico" data-icon="device"></span><span data-i18n="admin.hanamiAccountsTitle">Kho test VMOS Cloud (CTVM)</span></h3></div>
+              <p class="muted" data-i18n="admin.hanamiAccountsDesc">Kho này chỉ dùng cho luồng <strong>claim máy VMOS qua CTVM</strong>. Cloud Status VMOS lấy từ API chính chủ, không dùng kho này. Để trống = tự lấy qua API get-key; ghi đè: mỗi dòng 1 tài khoản <code>email|password</code>.</p>
               <label><span data-i18n="admin.hanamiAccountsLabel">Override tài khoản test (tùy chọn)</span><textarea id="admin-hanami-accounts" rows="4" data-i18n-placeholder="admin.hanamiAccountsPlaceholder" placeholder="Để trống = tự lấy qua API get-key"></textarea></label>
               <button id="admin-hanami-accounts-save" class="btn btn-primary"><span class="ico" data-icon="check"></span><span data-i18n="admin.save">Lưu kho test</span></button>
               <div id="admin-hanami-accounts-result" class="result-box hidden"></div>

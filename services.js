@@ -207,6 +207,140 @@ async function regVmosAccount() {
     return { account: mail, password: passParts.join('|'), copyText: data.content };
 }
 
+// ==================== CTVM: CLAIM MÁY VMOS (thay Hanami cho VMOS) ====================
+// Docs API: POST /claim-trial { account: "email|password" } (hoặc { email, password },
+// hoặc { accounts: [...] }), header x-api-key. GET /health trả active/queued/concurrency/RAM/maxAttempts.
+// API tự retry tối đa 3 lần khi lỗi, nên phía bot không retry thêm để tránh claim trùng.
+const CTVM_DEFAULT_BASE = 'https://ctvm-production.up.railway.app';
+const CTVM_TIMEOUT_MS = 120000;
+// Key ưu tiên lưu trong Admin → Cookie, fallback env CTVM_API_KEY.
+const CTVM_API_KEY_KV = 'ctvm_api_key';
+
+/** Base URL API claim VMOS; đổi bằng env CTVM_URL khi cần. */
+function ctvmBaseUrl() {
+    return String(process.env.CTVM_URL || CTVM_DEFAULT_BASE).replace(/\/+$/, '');
+}
+
+async function getCtvmApiKey() {
+    try {
+        const stored = String((await db.getKv(CTVM_API_KEY_KV)) || '').trim();
+        if (stored) return stored;
+    } catch (e) { /* KV lỗi thì dùng env */ }
+    return String(process.env.CTVM_API_KEY || '').trim();
+}
+
+/** Tách "email|password" (hoặc chỉ email) từ dữ liệu người dùng nhập. */
+function splitVmosAccount(inputData) {
+    const text = String(inputData || '').trim();
+    const index = text.indexOf('|');
+    if (index === -1) return { email: text, password: '' };
+    return { email: text.slice(0, index).trim(), password: text.slice(index + 1).trim() };
+}
+
+/** Chỉ thông báo hết máy rõ ràng mới coi là hết hàng; lỗi khác phải retry. */
+function isCtvmOutOfStock(text) {
+    const normalized = normalizeHanamiText(text);
+    return /het (may|hang|trial)|out of stock|no (machine|device|trial)|khong con (may|trial)/.test(normalized);
+}
+
+/**
+ * Claim 1 máy VMOS trial cho tài khoản (thay Hanami buy_device_cloud cho VMOS).
+ * Trả cùng shape với buyHanami: { ok, message, raw, data, source, outOfStock, retryable, attempts }.
+ * Lưu ý: tài khoản phải >= 10 phút tuổi thì VMOS mới cho đăng nhập bằng mật khẩu.
+ */
+async function claimVmosTrial(inputData, {
+    apiKey = null,
+    url = `${ctvmBaseUrl()}/claim-trial`,
+    fetcher = (target, options) => fetch(target, options),
+    timeoutMs = CTVM_TIMEOUT_MS,
+} = {}) {
+    const { email, password } = splitVmosAccount(inputData);
+    const base = {
+        ok: false, message: '', raw: '', data: null, source: 'ctvm',
+        outOfStock: false, retryable: false, attempts: 1,
+        account: email, claimed: false, alreadyClaimed: false,
+    };
+    if (!email) return { ...base, message: 'Thiếu tài khoản VMOS. Nhập dạng: email|mật khẩu' };
+    const key = apiKey == null ? await getCtvmApiKey() : String(apiKey).trim();
+    if (!key) return { ...base, message: 'Bot chưa cấu hình API key CTVM (Admin → Cookie hoặc env CTVM_API_KEY).' };
+
+    let response;
+    let raw;
+    try {
+        response = await fetcher(url, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+                'x-api-key': key,
+                'User-Agent': 'Mozilla/5.0',
+            },
+            body: JSON.stringify(password ? { account: `${email}|${password}` } : { account: email }),
+            signal: AbortSignal.timeout(timeoutMs),
+        });
+        raw = await response.text();
+    } catch (e) {
+        return { ...base, message: `Không gọi được API claim VMOS: ${e.message}`, retryable: true };
+    }
+
+    let data = null;
+    try { data = JSON.parse(raw); } catch (e) { data = null; }
+    if (!data || typeof data !== 'object') {
+        const snippet = String(raw || '').replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')
+            .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+        return {
+            ...base, raw,
+            message: `API claim VMOS trả về không phải JSON (HTTP ${response.status})${snippet ? `: ${snippet}` : ''}`,
+            retryable: true,
+        };
+    }
+
+    if (response.status === 401) {
+        return { ...base, data, raw, message: 'API key CTVM không hợp lệ (HTTP 401 invalid api key).' };
+    }
+
+    const account = String(data.email || email);
+    const detail = data.claimResult ? collectStrings(data.claimResult).join(' · ').slice(0, 400) : '';
+    const claimed = data.claimed === true;
+    const alreadyClaimed = data.alreadyClaimed === true;
+    if (data.ok === true && (claimed || alreadyClaimed)) {
+        return {
+            ...base, ok: true, data, raw, claimed, alreadyClaimed, account,
+            message: alreadyClaimed
+                ? `Tài khoản ${account} đã claim trial VMOS trước đó.`
+                : `Đã claim máy VMOS cho ${account}.${detail ? ` ${detail}` : ''}`,
+        };
+    }
+
+    let message = String(data.error || data.message || detail || '').trim()
+        || `Claim VMOS thất bại (HTTP ${response.status}).`;
+    if (/otp|dang nhap|login|mat khau|password/.test(normalizeHanamiText(message))) {
+        message += ' Lưu ý: tài khoản phải >= 10 phút tuổi thì VMOS mới cho đăng nhập bằng mật khẩu.';
+    }
+    const outOfStock = isCtvmOutOfStock(message);
+    return { ...base, data, raw, message: message.slice(0, 500), outOfStock, retryable: !outOfStock };
+}
+
+/** Trạng thái API claim VMOS: active, queued, concurrency, RAM, maxAttempts. */
+async function getCtvmHealth({
+    url = `${ctvmBaseUrl()}/health`,
+    fetcher = (target, options) => fetch(target, options),
+    timeoutMs = 15000,
+} = {}) {
+    try {
+        const response = await fetcher(url, {
+            headers: { Accept: 'application/json' },
+            signal: AbortSignal.timeout(timeoutMs),
+        });
+        const raw = await response.text();
+        let data = null;
+        try { data = JSON.parse(raw); } catch (e) { data = null; }
+        return { ok: response.ok && !!data && data.ok !== false, status: response.status, data, raw };
+    } catch (e) {
+        return { ok: false, status: 0, data: null, raw: '', error: e.message };
+    }
+}
+
 // ==================== MEOWS (UGPhone / VSPhone VIP) ====================
 
 /** Chấp nhận token thường, `.COOKIESECURITY=...` hoặc cả header Cookie đầy đủ. */
@@ -2098,11 +2232,15 @@ function waitMs(ms) {
 }
 
 /**
- * Thử mua VM bằng 1 tài khoản trong kho test. Chỉ sang tài khoản tiếp theo SAU khi mua thành công.
- * Lỗi thường (kể cả "lỗi khi thực hiện câu lệnh") -> gửi lại cùng tài khoản, KHÔNG đánh dấu hết máy.
- * Chỉ cụm HANAMI_OUT_OF_STOCK mới đánh dấu offline/hết máy. Mỗi lần probe cách nhau 5 phút.
+ * Thử claim VM bằng 1 tài khoản trong kho test. Chỉ sang tài khoản tiếp theo SAU khi claim thành công.
+ * Lỗi thường -> gửi lại cùng tài khoản, KHÔNG đánh dấu hết máy.
+ * Chỉ thông báo hết máy của CTVM mới đánh dấu offline/hết máy. Mỗi lần probe cách nhau 5 phút.
  */
-async function probeVmosCloudStatus({ force = false, buy = buyHanami, fetchAccount = regVmosAccount } = {}) {
+async function probeVmosCloudStatus({
+    force = false,
+    buy = (cloudId, server, inputData, opts) => claimVmosTrial(inputData, opts),
+    fetchAccount = regVmosAccount,
+} = {}) {
     const now = Date.now();
     if (!force && hanamiProbeCache && now - hanamiProbeCache.at < HANAMI_PROBE_TTL_MS) {
         return hanamiProbeCache.value;
@@ -2110,7 +2248,7 @@ async function probeVmosCloudStatus({ force = false, buy = buyHanami, fetchAccou
     if (hanamiProbePromise) return hanamiProbePromise;
 
     hanamiProbePromise = (async () => {
-        // Kho tự động: Hanami gọi API get-key (cùng luồng Buy Device → VMOS).
+        // Kho tự động: Buy Device → VMOS gọi API get-key.
         // env/KV chỉ là override tay, để trống thì dùng auto.
         const manualAccounts = await getHanamiTestAccounts();
         const state = await readHanamiProbeState();
@@ -2197,8 +2335,8 @@ async function probeVmosCloudStatus({ force = false, buy = buyHanami, fetchAccou
                 retryable: true,
             });
         }
-        if (!process.env.HANAMI_TOKEN) {
-            return await saveValue({ status: 'offline', message: 'Bot chưa cấu hình HANAMI_TOKEN.' });
+        if (!(await getCtvmApiKey())) {
+            return await saveValue({ status: 'offline', message: 'Bot chưa cấu hình API key CTVM (Admin → Cookie hoặc env CTVM_API_KEY).' });
         }
 
         const account = manual ? manualAccounts[accountIndex] : autoAccount;
@@ -2217,7 +2355,7 @@ async function probeVmosCloudStatus({ force = false, buy = buyHanami, fetchAccou
         if (result.ok) {
             return await saveValue({
                 status: 'online',
-                message: 'Có máy — Hanami mua VM thành công. Đang chuyển sang tài khoản test tiếp theo.',
+                message: 'Có máy — claim VMOS thành công. Đang chuyển sang tài khoản test tiếp theo.',
                 hasMachine: true,
                 retryable: false,
                 outOfStock: false,
@@ -2240,7 +2378,7 @@ async function probeVmosCloudStatus({ force = false, buy = buyHanami, fetchAccou
         // Mọi lỗi khác: retry, giữ nguyên tài khoản cho đến khi mua thành công.
         return await saveValue({
             status: state.hasMachine ? 'online' : 'offline',
-            message: `Lỗi khi thực hiện lệnh Hanami (${String(result.message || '').slice(0, 180)}) — giữ tài khoản này, sẽ thử lại.`,
+            message: `Lỗi khi claim VMOS (${String(result.message || '').slice(0, 180)}) — giữ tài khoản này, sẽ thử lại.`,
             retryable: true,
             outOfStock: false,
             account: account.label,
@@ -2278,6 +2416,11 @@ module.exports = {
     buyHanamiOnce,
     isHanamiCommandError,
     regVmosAccount,
+    claimVmosTrial,
+    getCtvmHealth,
+    getCtvmApiKey,
+    CTVM_API_KEY_KV,
+    splitVmosAccount,
     normalizeMeowsCookie,
     getMeowsCookie,
     requestWithFallback,

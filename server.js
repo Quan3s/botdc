@@ -27,7 +27,7 @@ try {
 } catch (e) {
     console.warn('[marketplace] module chưa sẵn sàng:', e.message);
 }
-const { HANAMI_URL, CLOUD_NAMES, REG_COST, MEOWS_COSTS, MEOWS_NAMES, buyHanami, regVmosAccount } = services;
+const { HANAMI_URL, CLOUD_NAMES, REG_COST, MEOWS_COSTS, MEOWS_NAMES, buyHanami, claimVmosTrial, getCtvmApiKey, regVmosAccount } = services;
 const PAY_MIN = 10;          // số xu tối thiểu mỗi lần /pay
 const PAY_FEE_RATE = 0.05;   // phí chuyển 5%
 const LEADERBOARD_INTERVAL_MS = 10 * 60 * 1000; // cập nhật bảng xếp hạng mỗi 10 phút
@@ -968,7 +968,7 @@ client.once('ready', async () => {
     }
 });
 
-// ===== MUA CLOUD QUA HANAMI (dùng services.buyHanami) =====
+// ===== MUA CLOUD (VMOS: CTVM claim trial, UGPhone: Hanami) =====
 
 async function handleBuycloudModal(interaction) {
     const [, cloudId, serverRaw] = interaction.customId.split(':');
@@ -976,15 +976,18 @@ async function handleBuycloudModal(interaction) {
     const inputData = interaction.fields.getTextInputValue('input_data').trim();
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {
-        if (!process.env.HANAMI_TOKEN) return await interaction.editReply({ content: '❌ Bot chưa cấu hình HANAMI_TOKEN.' });
+        if (cloudId === 'UG' && !process.env.HANAMI_TOKEN) return await interaction.editReply({ content: '❌ Bot chưa cấu hình HANAMI_TOKEN.' });
+        if (cloudId === 'VM' && !(await getCtvmApiKey())) return await interaction.editReply({ content: '❌ Bot chưa cấu hình API key CTVM (Admin → Cookie hoặc env CTVM_API_KEY).' });
         if (cloudId !== 'UG' && !inputData.includes('|')) {
             return await interaction.editReply({ content: '❌ Sai định dạng. Nhập theo dạng: `tài khoản|mật khẩu`' });
         }
-        const result = await buyHanami(cloudId, server, inputData);
+        const result = cloudId === 'VM'
+            ? await claimVmosTrial(inputData)
+            : await buyHanami(cloudId, server, inputData);
         if (result.ok) {
             await interaction.editReply({ content: `✅ **Mua ${CLOUD_NAMES[cloudId]} thành công!**${server ? ` (${server})` : ''}\n${result.message}` });
         } else {
-            await interaction.editReply({ content: `❌ Lỗi từ Hanami: ${result.message}`.slice(0, 1900) });
+            await interaction.editReply({ content: `❌ Lỗi từ ${cloudId === 'VM' ? 'CTVM' : 'Hanami'}: ${result.message}`.slice(0, 1900) });
         }
     } catch (error) {
         console.error('[buycloud] lỗi:', error, error.cause);
