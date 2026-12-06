@@ -7,6 +7,7 @@
   const LS_VSPHONE = 'vsphone.links.v1';
   const LS_PREFS = 'asynctas.ug.prefs.v1';
   const TRIAL_COOLDOWN = 10 * 60 * 1000;
+  const PENDING_COOLDOWN = 30 * 60 * 1000;
   const AUTO_TRIAL_INTERVAL = 10 * 60 * 1000;
 
   const icon = (name, size = 18) =>
@@ -59,6 +60,7 @@
           value: item.value ?? {},
           deviceCount: Number(item.deviceCount) || 0,
           trialAt: Number(item.trialAt) || 0,
+          pendingAt: Number(item.pendingAt) || 0,
           trialError: String(item.trialError || ''),
         }));
     } catch {
@@ -79,6 +81,7 @@
       autoTrial: false,
       viewMode: 'grid',
       gridCols: 0,
+      trialRegion: 'SG',
     };
     try {
       const raw = JSON.parse(localStorage.getItem(LS_PREFS) || '{}');
@@ -151,6 +154,12 @@
       } catch { return {}; }
     }
     return {};
+  }
+
+  /** Trial mua qua Meows cần cookie UGPhone thật của tài khoản. */
+  function hasUgCookie(cookie) {
+    const value = cookieObject(cookie);
+    return !!(value['UGPHONE-Token'] && value['UGPHONE-ID']);
   }
 
   function isOnline(device) {
@@ -1259,6 +1268,9 @@
     return cookies.filter((cookie) => {
       const devices = sessions.get(cookie.id)?.devices || [];
       if (devices.length) return false;
+      if (!hasUgCookie(cookie)) return false;
+      // Đã mua nhưng chưa thấy máy: không mua lại cho cùng tài khoản.
+      if (cookie.pendingAt && now - cookie.pendingAt < PENDING_COOLDOWN) return false;
       if (respectCooldown && cookie.trialAt && now - cookie.trialAt < TRIAL_COOLDOWN) return false;
       return true;
     });
@@ -1267,7 +1279,7 @@
   function renderTrialList() {
     const list = $('#trialList');
     if (!cookies.length) {
-      list.innerHTML = '<div class="cookie-empty">Chưa có cookie. Bấm “Chạy ngay” để mua trial mới qua Meows.</div>';
+      list.innerHTML = '<div class="cookie-empty">Chưa có cookie UGPhone. Thêm cookie trước khi mua trial qua Meows.</div>';
     } else {
       const now = Date.now();
       list.innerHTML = cookies.map((cookie) => {
@@ -1277,11 +1289,17 @@
         const initial = String(cookie.name || '?').trim().charAt(0).toUpperCase() || '?';
         let stateClass = '';
         let stateLabel = 'Chưa có máy';
-        let detail = devices.length ? `${online}/${devices.length} online` : 'Chưa có máy · mua trial qua Meows';
+        let detail = devices.length
+          ? `${online}/${devices.length} online`
+          : (hasUgCookie(cookie) ? 'Chưa có máy · mua trial qua Meows' : 'Chưa có cookie UGPhone');
 
         if (devices.length) {
           stateClass = 'ok';
           stateLabel = `${devices.length} máy`;
+        } else if (cookie.pendingAt && now - cookie.pendingAt < PENDING_COOLDOWN) {
+          stateClass = 'wait';
+          stateLabel = 'Chờ máy';
+          detail = cookie.trialError || 'Đã mua tài khoản, đang chờ máy xuất hiện…';
         } else if (cookie.trialError) {
           stateClass = 'err';
           stateLabel = 'Lỗi';
@@ -1299,7 +1317,7 @@
             <small title="${esc(detail)}">${esc(detail)}</small>
           </div>
           <span class="trial-state ${stateClass}">${esc(stateLabel)}</span>
-          <button class="btn btn-soft btn-sm" type="button" data-trial-one="${esc(cookie.id)}" ${devices.length || trialRunning ? 'disabled' : ''}>
+          <button class="btn btn-soft btn-sm" type="button" data-trial-one="${esc(cookie.id)}" ${devices.length || trialRunning || !hasUgCookie(cookie) ? 'disabled' : ''}>
             ${icon('i-gift', 13)} Mua
           </button>
         </div>`;
@@ -1349,7 +1367,8 @@
     $$('[data-trial-one]').forEach((button) => {
       const cookie = cookies.find((item) => item.id === button.dataset.trialOne);
       const hasDevices = (sessions.get(cookie?.id)?.devices || []).length > 0;
-      button.disabled = trialRunning || hasDevices;
+      const pending = cookie?.pendingAt && Date.now() - cookie.pendingAt < PENDING_COOLDOWN;
+      button.disabled = trialRunning || hasDevices || pending || !hasUgCookie(cookie);
     });
   }
 
@@ -1361,25 +1380,13 @@
       return;
     }
 
-    let list = targets.filter((cookie) => !(sessions.get(cookie.id)?.devices || []).length);
-    let createdCookie = null;
+    const list = targets.filter((cookie) =>
+      !(sessions.get(cookie.id)?.devices || []).length && hasUgCookie(cookie));
     if (!list.length) {
-      if (cookies.length) {
-        toast('Mọi cookie đã có máy — không cần mua trial.', 'info');
-        return;
-      }
-      createdCookie = {
-        id: uid(),
-        name: 'Meows trial 1',
-        value: {},
-        deviceCount: 0,
-        trialAt: 0,
-        trialError: '',
-      };
-      cookies.push(createdCookie);
-      saveCookies();
-      renderCookieList();
-      list = [createdCookie];
+      toast(cookies.length
+        ? 'Không có tài khoản nào cần mua trial (đã có máy, đang chờ máy hoặc thiếu cookie).'
+        : 'Thêm cookie UGPhone trước khi mua trial.', 'info');
+      return;
     }
 
     trialRunning = true;
@@ -1395,20 +1402,31 @@
       addTrialLog(`> ${cookie.name}: gửi Meows…`);
 
       try {
-        const response = await api('/cloud-manager/api/trial', { clientId: cookie.id });
+        const response = await api('/cloud-manager/api/trial', {
+          clientId: cookie.id,
+          cookie: cookie.value,
+          region: prefs.trialRegion,
+        });
         if (response.ok) {
-          if (response.cookie && typeof response.cookie === 'object') cookie.value = response.cookie;
           const devices = Array.isArray(response.devices) ? response.devices : [];
           sessions.set(cookie.id, { devices, error: null, loadedAt: Date.now() });
           cookie.deviceCount = devices.length;
           cookie.trialError = '';
+          cookie.pendingAt = 0;
+          cookie.pendingOrder = '';
           for (const device of devices) {
             ttlState.set(key(cookie.id, device.service_id), { ttl: remainingOf(device), at: Date.now() });
           }
           success += 1;
-          addTrialLog(`OK ${cookie.name}: ${devices.length ? `${devices.length} máy` : 'đã mua, chờ máy xuất hiện'}`);
-          if (!devices.length) setTimeout(() => loadAll({ silent: true }), 2500);
+          addTrialLog(`OK ${cookie.name}: ${devices.length} máy${response.orderId ? ` (đơn ${response.orderId})` : ''}`);
         } else {
+          // Meows chỉ xác nhận đơn, máy có thể chưa sẵn sàng: hiện Chờ máy,
+          // không báo thành công và không mua lại cho cùng dòng.
+          if (response.pending) {
+            cookie.pendingAt = Date.now();
+            cookie.pendingOrder = response.orderId || '';
+            setTimeout(() => loadAll({ silent: true }), 20000);
+          }
           cookie.trialError = response.error || 'Không mua được trial.';
           addTrialLog(`LOI ${cookie.name}: ${cookie.trialError}`);
         }
@@ -1420,12 +1438,6 @@
       saveCookies();
       renderTrialList();
       renderCookieList();
-    }
-
-    if (createdCookie && !success) {
-      cookies = cookies.filter((cookie) => cookie.id !== createdCookie.id);
-      sessions.delete(createdCookie.id);
-      saveCookies();
     }
 
     trialRunning = false;
@@ -1772,6 +1784,11 @@
     $('#refreshSelect').value = String([0, 15, 30, 60, 120].includes(Number(prefs.autoRefresh)) ? prefs.autoRefresh : 0);
     $('#autoTrialToggle').checked = !!prefs.autoTrial;
     $('#trialOnDot').classList.toggle('hidden', !prefs.autoTrial);
+    const region = $('#trialRegion');
+    if (region) {
+      if (!['SG', 'HK', 'JP', 'DE', 'US'].includes(prefs.trialRegion)) prefs.trialRegion = 'SG';
+      region.value = prefs.trialRegion;
+    }
     setFilter(prefs.filter, { save: false });
   }
 
@@ -1989,6 +2006,10 @@
   $('#closeTrialBtn').addEventListener('click', () => closeModal('trialModal'));
   $('#runTrialBtn').addEventListener('click', () => runTrialFor(eligibleCookies()));
   $('#autoTrialToggle').addEventListener('change', (event) => setAutoTrial(event.target.checked));
+  $('#trialRegion').addEventListener('change', () => {
+    prefs.trialRegion = $('#trialRegion').value;
+    savePrefs();
+  });
 
   $$('#view-cloud-manager [data-close]').forEach((button) => {
     button.addEventListener('click', () => closeModal(button.dataset.close));

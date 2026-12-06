@@ -209,23 +209,12 @@ function pruneTrialHistory(key, now = Date.now()) {
   return recent;
 }
 
-function trialCookieFromMeows(result) {
-  let raw = result && result.cookie;
-  if (typeof raw === 'string') raw = parseLooseJson(raw);
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  try {
-    const cookie = parseCookie(raw);
-    return cookie['UGPHONE-Token'] && cookie['UGPHONE-ID'] ? cookie : null;
-  } catch {
-    return null;
-  }
-}
-
 async function apiTrial(req, res) {
+  const body = req.body || {};
   const ip = String(req.ip || 'global').slice(0, 120);
   // The dashboard sends the row id so each trial row gets its own cooldown
   // while one client can still buy for several empty rows in one run.
-  const clientId = String((req.body || {}).clientId || '').trim().slice(0, 80);
+  const clientId = String(body.clientId || '').trim().slice(0, 80);
   const cooldownKey = clientId ? `${ip}|${clientId}` : ip;
 
   if (trialLocks.has(ip)) {
@@ -237,6 +226,16 @@ async function apiTrial(req, res) {
       ok: false,
       error: 'Vừa thử mua trial cho tài khoản này. Chờ vài giây rồi thử lại.',
     });
+  }
+
+  let cookie;
+  try {
+    cookie = parseCookie(body.cookie);
+  } catch (error) {
+    return res.json({ ok: false, error: `Cookie UGPhone không hợp lệ: ${error.message}` });
+  }
+  if (!cookie['UGPHONE-Token'] || !cookie['UGPHONE-ID']) {
+    return res.json({ ok: false, error: 'Cần cookie UGPhone (UGPHONE-Token + UGPHONE-ID) trước khi mua trial.' });
   }
 
   let meowsCookie = '';
@@ -265,20 +264,13 @@ async function apiTrial(req, res) {
   recentTrials.push(Date.now());
   trialHistory.set(ip, recentTrials);
   try {
-    const result = await services.buyMeows('UG');
-    const cookie = trialCookieFromMeows(result);
-    if (!cookie) {
-      return res.json({
-        ok: false,
-        error: 'Meows đã mua nhưng không tách được Local Storage UGPhone. Kiểm tra lại response Meows.',
-        source: result.source,
-      });
-    }
+    const purchase = await services.buyMeowsUgTrial(cookie, body.region);
+    const orderId = purchase.orderId;
 
-    // Meows returns as soon as the purchase succeeds; the device can take a
-    // few seconds to show up in deviceList.
+    // Meows chỉ xác nhận đơn (step=payment), KHÔNG có nghĩa máy đã sẵn sàng.
+    // Poll deviceList ~20s trước khi kết luận.
     let devices = [];
-    for (let i = 0; i < 8; i += 1) {
+    for (let i = 0; i < 10; i += 1) {
       try {
         const list = await listDevices(cookie);
         if (String(list.code) === '200') {
@@ -286,16 +278,32 @@ async function apiTrial(req, res) {
           if (devices.length) break;
         }
       } catch { /* keep polling */ }
-      await sleep(1500);
+      if (i < 9) await sleep(2000);
+    }
+
+    if (!devices.length) {
+      // Không báo thành công khi chưa có máy. Client giữ trạng thái Chờ máy
+      // và không gọi mua lại cho cùng một dòng trong thời gian chờ.
+      return res.json({
+        ok: false,
+        pending: true,
+        orderId,
+        network: purchase.network,
+        error: `Meows đã tạo đơn trial${orderId ? ` #${orderId}` : ''} nhưng tài khoản UGPhone chưa có máy. Thử lại sau ít phút.`,
+        devices: [],
+        source: purchase.source,
+        message: purchase.message,
+      });
     }
 
     return res.json({
       ok: true,
-      message: result.message,
-      cookie,
+      orderId,
+      network: purchase.network,
+      message: purchase.message,
       devices,
-      source: result.source,
-      pending: devices.length === 0,
+      source: purchase.source,
+      pending: false,
     });
   } catch (error) {
     return res.json({

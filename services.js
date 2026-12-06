@@ -477,6 +477,21 @@ function parseUgPhonePayload(node, depth = 0) {
     return null;
 }
 
+/**
+ * Meows có thể trả envelope "thành công" kèm thông báo lỗi (hết máy, hết credit…)
+ * mà không có Local Storage. Chỉ coi là mua được khi tách đủ token + id.
+ * Trả { payload, ug } hoặc throw lỗi kèm response để caller báo đúng sự thật.
+ */
+function parseUgPurchase(data, raw) {
+    const payload = parseUgPhonePayload(data || raw);
+    const ug = payload ? ugPhoneInfo(payload) : null;
+    if (!payload || !ug || !ug.id || !ug.token) {
+        const detail = String(raw || '').replace(/\s+/g, ' ').slice(0, 300);
+        throw new Error(`Meows báo mua thành công nhưng không trả Local Storage UGPhone hợp lệ. Response: ${detail}`);
+    }
+    return { payload, ug };
+}
+
 /** Tách field cần dùng từ Local Storage UGPhone để FE/Bot hiển thị gọn. */
 function ugPhoneInfo(payload) {
     const pick = (keys, source) => {
@@ -882,12 +897,9 @@ async function buyMeows(provider, { waitMs = 0 } = {}) {
 
     // UGPhone trả Local Storage trong "Nội dung chính" — tách riêng, không đổ cả raw JSON.
     if (key === 'UG') {
-        const payload = parseUgPhonePayload(data || raw);
-        const ug = payload ? ugPhoneInfo(payload) : null;
+        const { payload, ug } = parseUgPurchase(data, raw);
         // Dù API đổi format vẫn trả kind=ugphone + script để FE luôn có nút Copy.
-        const copyText = ug
-            ? ug.copyText
-            : (data ? JSON.stringify(data, null, 2) : String(raw || ''));
+        const copyText = ug.copyText;
         const inject = await buildUgInjectSnippet({ copyText });
         return {
             ok: true,
@@ -901,7 +913,7 @@ async function buyMeows(provider, { waitMs = 0 } = {}) {
             fields: ug ? ug.fields : [],
             injectSnippet: inject.snippet,
             injectRawUrl: inject.rawUrl || null,
-            injectError: inject.error || (payload ? null : 'Không tách được Local Storage UGPhone từ response'),
+            injectError: inject.error || null,
             injectFallback: !!inject.fallback,
             youtubeUrl: inject.youtubeUrl,
             discordUrl: inject.discordUrl,
@@ -923,6 +935,79 @@ async function buyMeows(provider, { waitMs = 0 } = {}) {
         copyText: hasAccount ? accountCopyText(info) : (info.copyText || rawText),
         details: data || raw,
         message: (data && (data.message || data.msg)) || 'Mua thành công',
+        source: result.source,
+    };
+}
+
+// ==================== MEOWS: MUA TRIAL UGPHONE ====================
+// POST /api/ugphone/buy-trial { region, cookie } — cookie là Local Storage UGPhone
+// của tài khoản cần thêm máy. Response chỉ xác nhận đơn (step=payment), không phải
+// máy đã sẵn sàng; caller phải kiểm tra deviceList trước khi báo thành công.
+const MEOWS_UG_TRIAL_URL = 'https://meows.vn/api/ugphone/buy-trial';
+const UG_TRIAL_REGIONS = {
+    SG: '🇸🇬 | Singapore',
+    HK: '🇭🇰 | Hong Kong',
+    JP: '🇯🇵 | Japan',
+    DE: '🇩🇪 | Germany',
+    US: '🇺🇸 | United States',
+};
+
+/** Nhận mã khu vực (SG) hoặc chuỗi hiển thị đầy đủ ("🇸🇬 | Singapore"). */
+function ugTrialRegion(value) {
+    const raw = String(value || '').trim();
+    const fallback = process.env.UG_TRIAL_REGION || UG_TRIAL_REGIONS.SG;
+    if (!raw) return fallback;
+    if (raw.includes('|')) return raw;
+    return UG_TRIAL_REGIONS[raw.toUpperCase()] || raw;
+}
+
+/** Mua trial UGPhone qua Meows cho tài khoản đã có cookie. */
+async function buyMeowsUgTrial(cookie, region = 'SG', {
+    request = requestWithFallback,
+    meowsCookie = undefined,
+} = {}) {
+    const sessionCookie = meowsCookie === undefined ? await getMeowsCookie() : meowsCookie;
+    if (!sessionCookie) throw new Error('Admin chưa lưu cookie dịch vụ nhanh (Quản trị → Cookie).');
+
+    let account = cookie;
+    if (typeof account === 'string') {
+        const parsed = parseLooseJson(account);
+        account = parsed && typeof parsed === 'object' ? parsed : null;
+    }
+    if (!account || typeof account !== 'object' || Array.isArray(account)) {
+        throw new Error('Cookie UGPhone không hợp lệ.');
+    }
+
+    const result = await request(MEOWS_UG_TRIAL_URL, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            Origin: 'https://meows.vn',
+            Referer: 'https://meows.vn/client/cloud-manager',
+            'User-Agent': MEOWS_UA,
+            Cookie: sessionCookie,
+        },
+        body: JSON.stringify({ region: ugTrialRegion(region), cookie: account }),
+        signal: AbortSignal.timeout(60000),
+        timeout: 60000,
+    }, { includeWww: false });
+
+    let data = null;
+    try { data = JSON.parse(result.raw); } catch (e) { /* giữ raw để báo lỗi */ }
+    const error = meowsApiError({ ok: result.ok, status: result.status }, data, result.raw);
+    if (error) {
+        const detail = result.raw ? ` (body: ${result.raw.replace(/\s+/g, ' ').slice(0, 200)})` : '';
+        throw new Error(`${error}${detail} [nguồn: ${result.source}]`);
+    }
+
+    return {
+        ok: true,
+        orderId: (data && (data.order_id || data.orderId)) || null,
+        step: (data && data.step) || null,
+        network: (data && data.network) || null,
+        message: (data && (data.message || data.msg)) || 'Đã gửi yêu cầu mua trial',
+        data,
         source: result.source,
     };
 }
@@ -2430,8 +2515,12 @@ module.exports = {
     hanamiWebStatusToState,
     parseLooseJson,
     parseUgPhonePayload,
+    parseUgPurchase,
     ugPhoneInfo,
     buyMeows,
+    buyMeowsUgTrial,
+    ugTrialRegion,
+    UG_TRIAL_REGIONS,
     getUmoTask,
     waitForUmoTask,
     parseVsphoneFastResponse,

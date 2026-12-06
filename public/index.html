@@ -844,7 +844,7 @@
         <span class="modal-icon gold"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-gift"></use></svg></span>
         <div>
           <h3 id="trialModalTitle">Auto trial</h3>
-          <p>Mua trial UGPhone qua Meows cho tài khoản chưa có máy. Cookie Meows nằm ở server.</p>
+          <p>Mua trial UGPhone qua Meows cho tài khoản đã có cookie. Cookie Meows nằm ở server; máy xuất hiện trong danh sách thiết bị mới tính thành công.</p>
         </div>
       </div>
       <button class="icon-btn" type="button" data-close="trialModal" aria-label="Đóng">
@@ -859,8 +859,18 @@
 
     <div class="trial-config">
       <label class="switch-row">
-        <span class="switch-text"><b>Tự động mỗi 10 phút</b><small>Chỉ chạy cho tài khoản đang trống máy. Trial mua qua Meows sẽ thay cookie của dòng đó.</small></span>
+        <span class="switch-text"><b>Tự động mỗi 10 phút</b><small>Chỉ chạy cho tài khoản đã có cookie UGPhone và đang trống máy. Trial mua qua Meows, máy xuất hiện mới tính thành công.</small></span>
         <span class="switch"><input type="checkbox" id="autoTrialToggle"><span class="switch-track"></span></span>
+      </label>
+      <label class="field">
+        <span>Khu vực</span>
+        <select id="trialRegion">
+          <option value="SG">🇸🇬 Singapore</option>
+          <option value="HK">🇭🇰 Hong Kong</option>
+          <option value="JP">🇯🇵 Japan</option>
+          <option value="DE">🇩🇪 Germany</option>
+          <option value="US">🇺🇸 United States</option>
+        </select>
       </label>
     </div>
 
