@@ -71,6 +71,23 @@ async function publish({ message, by = '', ttlMs = DEFAULT_TTL_MS } = {}) {
     return { notification, discord };
 }
 
+// Trang web poll /api/notification mỗi 5s/user. Không đọc Gist mỗi lần:
+// cache chung 60s (chỉ 1 request Gist/phút/instance), ghi mới thì xoá cache.
+const NOTICES_CACHE_MS = 60 * 1000;
+let noticesCache = { at: 0, rows: [] };
+
+async function readNoticeRows() {
+    const now = Date.now();
+    if (noticesCache.at && now - noticesCache.at < NOTICES_CACHE_MS) return noticesCache.rows;
+    let rows = noticesCache.rows;
+    try {
+        const loaded = await gistStore.readJson(NOTICE_NAMESPACE, []);
+        rows = Array.isArray(loaded) ? loaded : [];
+    } catch (e) { /* giữ cache cũ khi Gist lỗi */ }
+    noticesCache = { at: now, rows };
+    return rows;
+}
+
 /** Lưu 1 thông báo riêng cho user vào Gist (tồn tại 7 ngày mặc định). */
 async function pushUserNotice(userId, message, { ttlMs = NOTICE_TTL_MS } = {}) {
     const id = String(userId || '').trim();
@@ -84,6 +101,7 @@ async function pushUserNotice(userId, message, { ttlMs = NOTICE_TTL_MS } = {}) {
         expiresAt: new Date(Date.now() + Math.max(60 * 1000, Number(ttlMs) || NOTICE_TTL_MS)).toISOString(),
     };
     await gistStore.appendJson(NOTICE_NAMESPACE, entry, 1000);
+    noticesCache = { at: 0, rows: [] }; // lần đọc sau lấy dữ liệu mới
     return entry;
 }
 
@@ -92,8 +110,7 @@ async function listUserNotices(userIds) {
     const keys = new Set((Array.isArray(userIds) ? userIds : [userIds])
         .map(value => String(value || '').trim()).filter(Boolean));
     if (!keys.size) return [];
-    let rows = [];
-    try { rows = await gistStore.readJson(NOTICE_NAMESPACE, []); } catch (e) { return []; }
+    const rows = await readNoticeRows();
     const now = Date.now();
     return (Array.isArray(rows) ? rows : [])
         .filter(row => row && keys.has(String(row.userId)) && (!row.expiresAt || Date.parse(row.expiresAt) > now))
