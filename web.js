@@ -21,6 +21,7 @@ const card2k = require('./card2k');
 const marketplace = require('./marketplace');
 const gmailTasks = require('./gmail-tasks');
 const meowsShop = require('./meows-shop');
+const giftcodes = require('./giftcodes');
 const notifications = require('./notifications');
 const twofa = require('./twofa');
 const invites = require('./invites');
@@ -37,6 +38,12 @@ const busyUsers = new Set();
 const lastActiveWrites = new Map();
 const LAST_ACTIVE_TTL_MS = 60 * 1000;
 
+// server.js gắn điều khiển bot (status/restart) sau khi tạo Discord client.
+let botControl = null;
+function setBotControl(control) {
+    botControl = control && typeof control === 'object' ? control : null;
+}
+
 // ==================== TIỆN ÍCH ====================
 function ah(fn) {
     return (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -45,6 +52,25 @@ function ah(fn) {
 /** Fire-and-forget hook cho plugin. emit() tự catch lỗi, không làm chậm request. */
 function hook(event, payload = {}) {
     pluginEngine.emit(event, payload);
+}
+
+/** Ghi lịch sử mua chung cho Buy Device; lỗi ghi không làm hỏng giao dịch. */
+async function recordDevicePurchase(webUser, { itemId, itemName, price, accounts }) {
+    try {
+        return await db.createPurchase({
+            id: randomId(),
+            web_user_id: webUser.id,
+            item_id: itemId,
+            item_name: itemName,
+            quantity: 1,
+            unit_price: Number(price) || 0,
+            total_price: Number(price) || 0,
+            accounts: String(accounts || '').slice(0, 4000),
+        });
+    } catch (e) {
+        console.error('[device] không lưu được lịch sử mua:', e.message);
+        return null;
+    }
 }
 
 /** Tổng link user đã vượt trong ngày (cộng mọi provider), dùng cho quà free. */
@@ -988,13 +1014,20 @@ router.post('/api/giftcode', requireAuth, ah(async (req, res) => {
 
     const code = String(req.body.code || '').trim();
     if (!code) return res.status(400).json({ error: 'Nhập mã gift code.' });
-    const amount = await db.redeemGiftCode(code);
-    if (!amount) return res.status(400).json({ error: 'Gift code không hợp lệ hoặc đã được dùng.' });
 
     const key = balanceKey(req.webUser);
+    let redeemed;
+    try {
+        redeemed = await giftcodes.redeem(key, code);
+    } catch (e) {
+        return res.status(400).json({ error: e.message });
+    }
+    if (!redeemed) return res.status(400).json({ error: 'Gift code không hợp lệ hoặc đã được dùng.' });
+
+    const amount = redeemed.amount;
     const newBalance = await db.updateCoins(key, amount);
-    hook('web:giftcode', { code, amount, userKey: key });
-    res.json({ ok: true, amount, newBalance });
+    hook('web:giftcode', { code: redeemed.code, amount, userKey: key, kind: redeemed.kind });
+    res.json({ ok: true, amount, newBalance, kind: redeemed.kind });
 }));
 
 // ==================== SHOP ====================
@@ -1145,21 +1178,40 @@ router.get('/api/purchases', requireAuth, ah(async (req, res) => {
         await Promise.all(pendingApi.map(p => meowsShop.refreshPurchase(p).catch(() => null)));
         purchases = await db.getPurchasesByUser(req.webUser.id, 100);
     }
+    // Gộp đơn marketplace/seller shop (bảng orders) vào cùng lịch sử mua.
+    const orderRows = await db.listOrders({ buyer_id: req.webUser.id }, 100).catch(() => []);
+    const purchasesView = purchases.map(p => {
+        const accounts = String(p.accounts || '').split('\n').filter(Boolean);
+        return {
+            id: p.id,
+            itemName: p.item_name,
+            quantity: Number(p.quantity) || 0,
+            unitPrice: Number(p.unit_price) || 0,
+            totalPrice: Number(p.total_price) || 0,
+            accounts,
+            pending: !accounts.length && !!String(p.api_order_id || '').trim(),
+            apiOrderId: p.api_order_id ? String(p.api_order_id) : '',
+            createdAt: p.created_at,
+        };
+    });
+    const ordersView = (orderRows || []).map(o => ({
+        id: o.id,
+        itemName: o.item_name || 'Marketplace order',
+        quantity: Number(o.quantity) || 1,
+        unitPrice: Math.floor((Number(o.total) || 0) / (Number(o.quantity) || 1)),
+        totalPrice: Number(o.total) || 0,
+        accounts: String(o.accounts || '').split('\n').filter(Boolean),
+        pending: String(o.status || '') === 'pending',
+        apiOrderId: '',
+        createdAt: o.created_at,
+        marketplace: true,
+        shopName: o.shop_name || '',
+        currency: o.currency || 'coin',
+        status: o.status || '',
+    }));
     res.json({
-        purchases: purchases.map(p => {
-            const accounts = String(p.accounts || '').split('\n').filter(Boolean);
-            return {
-                id: p.id,
-                itemName: p.item_name,
-                quantity: Number(p.quantity) || 0,
-                unitPrice: Number(p.unit_price) || 0,
-                totalPrice: Number(p.total_price) || 0,
-                accounts,
-                pending: !accounts.length && !!String(p.api_order_id || '').trim(),
-                apiOrderId: p.api_order_id ? String(p.api_order_id) : '',
-                createdAt: p.created_at,
-            };
-        }),
+        purchases: [...purchasesView, ...ordersView]
+            .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0)),
     });
 }));
 
@@ -1316,6 +1368,12 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
         ? await services.claimVmosTrial(inputData)
         : await services.buyHanami(provider, server, inputData);
     if (!result.ok) return res.status(400).json({ error: result.message });
+    await recordDevicePurchase(req.webUser, {
+        itemId: `cloud-${provider.toLowerCase()}`,
+        itemName: `${services.CLOUD_NAMES[provider]} trial`,
+        price: 0,
+        accounts: result.message,
+    });
     res.json({ ok: true, message: result.message, provider: services.CLOUD_NAMES[provider], server });
 }));
 
@@ -1334,6 +1392,12 @@ router.post('/api/device/reg', requireAuth, ah(async (req, res) => {
     try {
         const result = await services.regVmosAccount();
         const newBalance = await db.updateCoins(key, -cost);
+        await recordDevicePurchase(req.webUser, {
+            itemId: 'device-vmos',
+            itemName: 'VMOS account',
+            price: cost,
+            accounts: result.copyText || `${result.account}|${result.password}`,
+        });
         hook('web:device:reg', { service, userKey: key, cost, newBalance });
         res.json({
             ok: true,
@@ -1366,6 +1430,12 @@ router.post('/api/device/meows', requireAuth, ah(async (req, res) => {
     try {
         const result = await services.buyMeows(provider);
         const newBalance = await db.updateCoins(key, -cost);
+        await recordDevicePurchase(req.webUser, {
+            itemId: `device-${provider.toLowerCase()}`,
+            itemName: services.MEOWS_NAMES[provider] || provider,
+            price: cost,
+            accounts: result.copyText || [result.account, result.password].filter(Boolean).join('|') || result.message,
+        });
         hook('web:device:meows', { provider, userKey: key, cost, newBalance, source: result.source });
         if (result.kind === 'umocloud-task' && result.taskId) {
             // UmoCloud chạy nền: giữ task + giá đã trừ để route poll hoàn xu nếu lỗi.
@@ -2141,7 +2211,9 @@ router.delete('/api/admin/social-links', requireAdmin, ah(async (req, res) => {
 /** Mọi user đã đăng nhập polling lấy thông báo đang hoạt động để hiện toast. */
 router.get('/api/notification', requireAuth, ah(async (req, res) => {
     res.set('Cache-Control', 'no-store');
-    res.json({ notification: await notifications.current() });
+    const user = req.webUser;
+    const notices = await notifications.listUserNotices([user.id, user.discord_id, balanceKey(user)]);
+    res.json({ notification: await notifications.current(), notices });
 }));
 
 router.post('/api/admin/notification', requireAdmin, ah(async (req, res) => {
@@ -2288,6 +2360,119 @@ router.delete('/api/admin/ctvm/key', requireAdmin, ah(async (req, res) => {
     const configured = !!process.env.CTVM_API_KEY;
     hook('web:admin:ctvm:key', { by: req.webUser.id, configured });
     res.json({ ok: true, configured });
+}));
+
+// ==================== ADMIN: TERMINAL ====================
+// Chạy lệnh của bot/web (không phải shell). Dispatcher nằm ở server.js vì
+// cần Discord client, DB và các helper admin; web chỉ chuyển lệnh.
+router.post('/api/admin/terminal', requireAdmin, ah(async (req, res) => {
+    const command = String(req.body.command || '').trim();
+    if (!command) return res.status(400).json({ error: 'Nhập lệnh cần chạy.' });
+    if (command.length > 500) return res.status(400).json({ error: 'Lệnh quá dài (tối đa 500 ký tự).' });
+    if (!botControl || typeof botControl.runCommand !== 'function') {
+        return res.status(503).json({ error: 'Bot chưa khởi động trong tiến trình này.' });
+    }
+    const result = await botControl.runCommand(command, req.webUser);
+    hook('web:admin:terminal', { by: req.webUser.id, command: command.slice(0, 200), ok: result.ok !== false });
+    res.json(result);
+}));
+
+// ==================== ADMIN: GIFTCODE ====================
+// single = mã dùng 1 lần (bảng gift_codes); event = nhiều user, mỗi user 1 lần,
+// giới hạn theo thời gian hoặc số user (KV giftcode_events).
+router.get('/api/admin/giftcodes/events', requireAdmin, ah(async (req, res) => {
+    res.json({ events: await giftcodes.listEvents() });
+}));
+
+router.post('/api/admin/giftcodes', requireAdmin, ah(async (req, res) => {
+    const kind = String(req.body.kind || 'single').toLowerCase();
+    const amount = Math.floor(Number(req.body.amount));
+    if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ error: 'Số xu phải > 0.' });
+
+    if (kind === 'event') {
+        let event;
+        try {
+            event = await giftcodes.createEvent({
+                code: req.body.code,
+                amount,
+                maxUses: req.body.maxUses,
+                ttlMs: Number(req.body.ttlMinutes) > 0 ? Number(req.body.ttlMinutes) * 60 * 1000 : 0,
+                createdBy: req.webUser.id,
+            });
+        } catch (e) {
+            return res.status(400).json({ error: e.message });
+        }
+        hook('web:admin:giftcode:event', { code: event.code, amount, by: req.webUser.id });
+        return res.json({ ok: true, kind, event });
+    }
+
+    const count = Math.max(1, Math.min(50, Math.floor(Number(req.body.count) || 1)));
+    const codes = [];
+    for (let i = 0; i < count; i += 1) {
+        const code = giftcodes.generateCode();
+        await db.createGiftCode(code, amount);
+        codes.push(code);
+    }
+    hook('web:admin:giftcode', { count, amount, by: req.webUser.id });
+    res.json({ ok: true, kind: 'single', codes, amount });
+}));
+
+router.delete('/api/admin/giftcodes/events/:code', requireAdmin, ah(async (req, res) => {
+    const removed = await giftcodes.removeEvent(req.params.code);
+    if (!removed) return res.status(404).json({ error: 'Không tìm thấy event giftcode.' });
+    hook('web:admin:giftcode:event-remove', { code: req.params.code, by: req.webUser.id });
+    res.json({ ok: true });
+}));
+
+// ==================== ADMIN: DISCORD STATUS / RESTART ====================
+router.get('/api/admin/discord/status', requireAdmin, ah(async (req, res) => {
+    if (!botControl || typeof botControl.status !== 'function') {
+        return res.status(503).json({ error: 'Bot chưa khởi động trong tiến trình này.' });
+    }
+    res.json({ ok: true, ...(await botControl.status()) });
+}));
+
+router.post('/api/admin/discord/restart', requireAdmin, ah(async (req, res) => {
+    if (!botControl || typeof botControl.restart !== 'function') {
+        return res.status(503).json({ error: 'Bot chưa khởi động trong tiến trình này.' });
+    }
+    const result = await botControl.restart();
+    hook('web:admin:discord:restart', { by: req.webUser.id, ok: result && result.ok !== false });
+    res.json({ ok: true, ...(result || {}) });
+}));
+
+// ==================== ADMIN: COOKIE STATUS ====================
+// Kiểm tra cookie Meows / Hanami Web còn hạn và API key CTVM còn gọi được không.
+router.get('/api/admin/cookies/status', requireAdmin, ah(async (req, res) => {
+    const [meows, ctvmKey] = await Promise.all([
+        services.checkMeowsCookie(),
+        services.getCtvmApiKey(),
+    ]);
+    let hanami;
+    try {
+        const data = await services.fetchHanamiWebStatus({ service: 'vmoscloud' });
+        hanami = data
+            ? { configured: true, ok: true, message: 'Cookie Hanami Web còn dùng được.', data }
+            : { configured: false, ok: false, message: 'Chưa lưu cookie Hanami Web.' };
+    } catch (e) {
+        hanami = { configured: true, ok: false, message: String(e.message || e).slice(0, 200) };
+    }
+    const health = await services.getCtvmHealth();
+    res.json({
+        ok: true,
+        meows,
+        hanami,
+        ctvm: {
+            configured: !!ctvmKey,
+            ok: !!ctvmKey && health.ok,
+            message: !ctvmKey
+                ? 'Chưa lưu API key CTVM.'
+                : (health.ok
+                    ? `API sống · active ${health.data?.active ?? 0} · queued ${health.data?.queued ?? 0}`
+                    : (health.error || `HTTP ${health.status}`)),
+            data: health.data || null,
+        },
+    });
 }));
 
 // Proxy SOCKS5 cho Cloud Status (WARP). Env MEOWS_STATUS_PROXY có ưu tiên cao hơn.
@@ -2944,4 +3129,4 @@ async function invokeApi(method, routePath, options = {}) {
     return res.body;
 }
 
-module.exports = { router, isDiscordAdmin, balanceKey, COOKIE_NAME, requireAuth, requireAdmin, publicUser, invokeApi };
+module.exports = { router, isDiscordAdmin, balanceKey, COOKIE_NAME, requireAuth, requireAdmin, publicUser, invokeApi, setBotControl };

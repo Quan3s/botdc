@@ -151,6 +151,13 @@ async function approveSeller(sellerIdOrDiscordId, adminId = null) {
     if (seller) seller = await db.updateSeller(userId, { status: 'active' }) || { ...seller, status: 'active' };
     else seller = await db.upsertSeller({ user_id: userId, status: 'active' });
     hook('web:seller:approved', { id: userId, by: adminId });
+    // Thông báo bền 7 ngày (Gist) để user thấy lại sau khi toast biến mất.
+    try {
+        const notifications = require('./notifications');
+        await notifications.pushUserNotice(userId, 'Bạn đã được duyệt làm seller. Vào Seller Dashboard để bắt đầu bán hàng.');
+    } catch (e) {
+        console.error('[seller] không lưu được thông báo duyệt:', e.message);
+    }
     return { ok: true, seller: { ...seller, status: 'active' } };
 }
 
