@@ -21,7 +21,7 @@ function reward() {
         return REWARD;
     }
 }
-const PASSWORD = 'Domixi3667khoga@';
+const PASSWORD = 'KingDevShop@1';
 const PREFIX = 'gmail_task:';
 const SYSTEM_ID = 'system';
 const MAX_REASON = 500;
