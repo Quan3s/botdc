@@ -953,7 +953,10 @@ function loadAdminPanel(name) {
     loadHanamiWebCookie().catch(() => {});
     load2KKey().catch(() => {});
     loadCtvmKey().catch(() => {});
-  } else if (name === 'google') loadAdminGmail().catch(err => toast(err.message, 'error'));
+  } else if (name === 'discord') loadDiscordStatus().catch(() => {});
+  else if (name === 'giftcode') { giftKindFields(); loadGiftEvents().catch(() => {}); }
+  else if (name === 'terminal') $('#admin-terminal-cmd')?.focus();
+  else if (name === 'google') loadAdminGmail().catch(err => toast(err.message, 'error'));
   else if (name === 'market') loadAdminMarket().catch(() => {});
   else if (name === 'appearance') {
     loadAdminBackground().catch(() => {});
@@ -3758,6 +3761,18 @@ async function loadAdminGmail() {
   renderAdminGmail();
 }
 
+$('#admin-gmail-copy-pending').addEventListener('click', async () => {
+  try {
+    if (!adminGmailCache.length) await loadAdminGmail();
+    const emails = adminGmailCache.filter(task => task.status === 'pending').map(task => task.email).filter(Boolean);
+    if (!emails.length) return toast('Không có Gmail chờ duyệt.', 'info');
+    await navigator.clipboard.writeText(emails.join('\n'));
+    toast(`Đã copy ${emails.length} Gmail chờ duyệt.`, 'ok');
+  } catch (err) {
+    toast(err.message || 'Không copy được.', 'error');
+  }
+});
+
 function renderAdminGmail() {
   const list = $('#admin-gmail-list');
   if (!list) return;
@@ -4295,6 +4310,195 @@ $('#admin-ctvm-clear-btn').addEventListener('click', async e => {
   finally { btn.disabled = false; }
 });
 
+// ==================== ADMIN: TERMINAL ====================
+async function runAdminTerminal() {
+  const input = $('#admin-terminal-cmd');
+  const out = $('#admin-terminal-output');
+  const command = input.value.trim();
+  if (!command) return;
+  const btn = $('#admin-terminal-run');
+  btn.disabled = true;
+  out.textContent += `\n$ ${command}\n`;
+  out.scrollTop = out.scrollHeight;
+  try {
+    const data = await api('/api/admin/terminal', { method: 'POST', body: JSON.stringify({ command }) });
+    out.textContent += `${data.output || '(không có output)'}\n`;
+  } catch (err) {
+    out.textContent += `[loi] ${err.message}\n`;
+  } finally {
+    btn.disabled = false;
+    out.scrollTop = out.scrollHeight;
+  }
+}
+
+$('#admin-terminal-run').addEventListener('click', runAdminTerminal);
+$('#admin-terminal-cmd').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); runAdminTerminal(); }
+});
+$('#admin-terminal-clear').addEventListener('click', () => { $('#admin-terminal-output').textContent = ''; });
+
+// ==================== ADMIN: DISCORD STATUS / RESTART ====================
+function formatUptime(ms) {
+  const total = Math.floor((Number(ms) || 0) / 1000);
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor((total % 86400) / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  if (days) return `${days}n ${hours}g ${minutes}p`;
+  if (hours) return `${hours}g ${minutes}p`;
+  if (minutes) return `${minutes}p ${seconds}s`;
+  return `${seconds}s`;
+}
+
+async function loadDiscordStatus() {
+  const info = $('#discord-status-info');
+  const pill = $('#discord-status-pill');
+  try {
+    const data = await api('/api/admin/discord/status');
+    pill.textContent = data.ready ? 'Online' : 'Offline';
+    const rows = [
+      ['Tài khoản', data.tag || '—'],
+      ['Ping', data.ping != null ? `${data.ping} ms` : '—'],
+      ['Uptime', data.uptimeMs ? formatUptime(data.uptimeMs) : '—'],
+      ['Servers', data.guilds ?? '—'],
+      ['Channels', data.channels ?? '—'],
+      ['Slash commands', data.commands ?? '—'],
+      ['Đang restart', data.restarting ? 'Có' : 'Không'],
+    ];
+    info.innerHTML = rows.map(([k, v]) => `<div class="mini-row"><span>${esc(k)}</span><b>${esc(String(v))}</b></div>`).join('');
+  } catch (err) {
+    pill.textContent = 'Lỗi';
+    info.innerHTML = `<div class="empty">${esc(err.message)}</div>`;
+  }
+}
+
+// ==================== ADMIN: GIFTCODE ====================
+function giftKindFields() {
+  const event = $('#gift-kind').value === 'event';
+  $('#gift-single-fields').classList.toggle('hidden', event);
+  $('#gift-event-fields').classList.toggle('hidden', !event);
+}
+
+async function loadGiftEvents() {
+  const box = $('#gift-events');
+  try {
+    const data = await api('/api/admin/giftcodes/events');
+    const events = data.events || [];
+    box.innerHTML = events.length ? events.map(e => {
+      const expiry = e.expiresAt ? new Date(e.expiresAt).toLocaleString('vi-VN') : 'vĩnh viễn';
+      const state = e.active ? 'Đang hoạt động' : (e.expired ? 'Hết hạn' : 'Hết lượt');
+      return `<div class="mini-row">
+        <span><b>${esc(e.code)}</b> · ${esc(String(e.amount))} xu</span>
+        <span class="pill">${esc(String(e.used))}/${esc(String(e.maxUses || '∞'))} user</span>
+        <small class="muted">${esc(state)} · ${esc(expiry)}</small>
+        <button class="btn btn-ghost btn-sm" type="button" data-gift-del="${esc(e.code)}"><span class="ico">${icon('trash', 14)}</span></button>
+      </div>`;
+    }).join('') : `<div class="empty">Chưa có event giftcode.</div>`;
+
+    box.querySelectorAll('[data-gift-del]').forEach(btn => btn.addEventListener('click', async () => {
+      if (!window.confirm(`Xoá event giftcode ${btn.dataset.giftDel}?`)) return;
+      try {
+        await api(`/api/admin/giftcodes/events/${encodeURIComponent(btn.dataset.giftDel)}`, { method: 'DELETE' });
+        await loadGiftEvents();
+      } catch (err) { toast(err.message, 'error'); }
+    }));
+  } catch (err) {
+    box.innerHTML = `<div class="empty">${esc(err.message)}</div>`;
+  }
+}
+
+$('#gift-kind').addEventListener('change', giftKindFields);
+$('#gift-events-refresh').addEventListener('click', () => loadGiftEvents().catch(() => {}));
+$('#gift-create-btn').addEventListener('click', async e => {
+  const btn = e.currentTarget;
+  const box = $('#gift-result');
+  btn.disabled = true;
+  try {
+    const kind = $('#gift-kind').value;
+    const data = await api('/api/admin/giftcodes', {
+      method: 'POST',
+      body: JSON.stringify({
+        kind,
+        amount: Number($('#gift-amount').value),
+        count: Number($('#gift-count').value),
+        code: $('#gift-code').value.trim(),
+        maxUses: Number($('#gift-max-uses').value),
+        ttlMinutes: Number($('#gift-ttl').value),
+      }),
+    });
+    box.className = 'result-box';
+    if (data.kind === 'event') {
+      box.innerHTML = `Đã tạo event <b>${esc(data.event.code)}</b> · ${esc(String(data.event.amount))} xu · tối đa ${esc(String(data.event.maxUses || '∞'))} user.`;
+    } else {
+      box.innerHTML = `Đã tạo ${data.codes.length} code (${esc(String(data.amount))} xu):<pre style="white-space:pre-wrap">${esc(data.codes.join('\n'))}</pre>`;
+    }
+    box.classList.remove('hidden');
+    await loadGiftEvents();
+  } catch (err) {
+    box.className = 'result-box error';
+    box.textContent = err.message;
+    box.classList.remove('hidden');
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// ==================== ADMIN: COOKIE STATUS ====================
+async function loadCookieStatus() {
+  const list = $('#cookie-status-list');
+  const pill = $('#cookie-status-pill');
+  const btn = $('#cookie-status-check');
+  list.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
+  pill.textContent = '…';
+  btn.disabled = true;
+  try {
+    const data = await api('/api/admin/cookies/status');
+    const rows = [
+      ['Meows cookie', data.meows],
+      ['Hanami Web cookie', data.hanami],
+      ['CTVM API key', data.ctvm],
+    ];
+    list.innerHTML = rows.map(([label, item]) => {
+      const state = !item.configured ? 'Chưa có' : (item.ok ? 'OK' : 'Lỗi');
+      const cls = !item.configured ? '' : (item.ok ? 'ok' : 'err');
+      return `<div class="mini-row">
+        <span>${esc(label)} <span class="pill ${cls}">${esc(state)}</span></span>
+        <small class="muted">${esc(item.message || '')}</small>
+      </div>`;
+    }).join('');
+    const bad = rows.filter(([, item]) => item.configured && !item.ok).length;
+    pill.textContent = bad ? `${bad} lỗi` : 'OK';
+  } catch (err) {
+    pill.textContent = 'Lỗi';
+    list.innerHTML = `<div class="empty">${esc(err.message)}</div>`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+$('#cookie-status-check').addEventListener('click', () => loadCookieStatus().catch(() => {}));
+
+$('#discord-status-refresh').addEventListener('click', () => loadDiscordStatus().catch(() => {}));
+$('#discord-restart-btn').addEventListener('click', async e => {
+  if (!window.confirm('Khởi động lại bot Discord? Web vẫn chạy bình thường.')) return;
+  const btn = e.currentTarget;
+  const box = $('#discord-restart-result');
+  btn.disabled = true;
+  try {
+    const data = await api('/api/admin/discord/restart', { method: 'POST' });
+    box.className = 'result-box';
+    box.textContent = data.message || 'Đã khởi động lại.';
+    box.classList.remove('hidden');
+    await loadDiscordStatus();
+  } catch (err) {
+    box.className = 'result-box error';
+    box.textContent = err.message;
+    box.classList.remove('hidden');
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 $('#admin-status-proxy-save-btn').addEventListener('click', async e => {
   const btn = e.currentTarget;
   const box = $('#admin-status-proxy-result');
@@ -4784,7 +4988,9 @@ async function sendChatMessage() {
 
 // ==================== SERVER NOTIFICATION (ADMIN -> TOÀN SERVER) ====================
 const NOTIFICATION_SEEN_KEY = 'asynctas_notification_seen';
+const NOTICE_SEEN_KEY = 'asynctas_notice_seen';
 let notificationSyncing = false;
+let currentNotices = [];
 
 function getSeenNotificationId() {
   try { return localStorage.getItem(NOTIFICATION_SEEN_KEY) || ''; } catch (e) { return ''; }
@@ -4793,6 +4999,20 @@ function getSeenNotificationId() {
 function markNotificationSeen(id) {
   if (!id) return;
   try { localStorage.setItem(NOTIFICATION_SEEN_KEY, String(id)); } catch (e) { /* ignore */ }
+}
+
+function getSeenNoticeIds() {
+  try {
+    const list = JSON.parse(localStorage.getItem(NOTICE_SEEN_KEY) || '[]');
+    return new Set(Array.isArray(list) ? list.map(String) : []);
+  } catch (e) { return new Set(); }
+}
+
+function markNoticesSeen(ids) {
+  if (!ids || !ids.length) return;
+  const seen = getSeenNoticeIds();
+  ids.forEach(id => seen.add(String(id)));
+  try { localStorage.setItem(NOTICE_SEEN_KEY, JSON.stringify([...seen].slice(-300))); } catch (e) { /* ignore */ }
 }
 
 /** Admin bấm nút chuông: soạn nội dung rồi gửi cả web + Discord. */
@@ -4849,12 +5069,21 @@ let currentNotification = null;
 function renderNotificationMenu() {
   const list = $('#notification-list');
   if (!list) return;
-  const notice = currentNotification;
-  if (!notice || !notice.message) { list.innerHTML = `<div class="empty">${esc(t('notification.empty'))}</div>`; return; }
-  const when = notice.createdAt
-    ? new Date(notice.createdAt).toLocaleString(getLanguage() === 'en' ? 'en-US' : 'vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })
+  const items = [];
+  if (currentNotification && currentNotification.message) {
+    items.push({ id: currentNotification.id, message: currentNotification.message, createdAt: currentNotification.createdAt });
+  }
+  for (const notice of currentNotices) {
+    if (notice && notice.message) items.push({ id: notice.id, message: notice.message, createdAt: notice.createdAt });
+  }
+  if (!items.length) { list.innerHTML = `<div class="empty">${esc(t('notification.empty'))}</div>`; return; }
+  const formatWhen = (value) => value
+    ? new Date(value).toLocaleString(getLanguage() === 'en' ? 'en-US' : 'vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })
     : '';
-  list.innerHTML = `<div class="notification-item">${esc(notice.message)}${when ? `<small>${esc(when)}</small>` : ''}</div>`;
+  list.innerHTML = items.map(item => {
+    const when = formatWhen(item.createdAt);
+    return `<div class="notification-item">${esc(item.message)}${when ? `<small>${esc(when)}</small>` : ''}</div>`;
+  }).join('');
 }
 
 function toggleNotificationMenu() {
@@ -4892,13 +5121,22 @@ async function checkServerNotification() {
     const valid = notice && notice.id && notice.message &&
       !(notice.expiresAt && Date.parse(notice.expiresAt) <= Date.now()) ? notice : null;
     currentNotification = valid;
+    currentNotices = Array.isArray(data && data.notices) ? data.notices : [];
     renderNotificationMenu();
-    const unseen = !!(valid && getSeenNotificationId() !== String(valid.id));
+
+    const seen = getSeenNoticeIds();
+    const unseenNotices = currentNotices.filter(item => item && item.id && !seen.has(String(item.id)));
+    const unseenBroadcast = !!(valid && getSeenNotificationId() !== String(valid.id));
     const dot = $('#notification-dot');
-    if (dot) dot.classList.toggle('hidden', !unseen);
-    if (!unseen) return;
-    markNotificationSeen(valid.id);
-    toast(valid.message, 'notice');
+    if (dot) dot.classList.toggle('hidden', !unseenBroadcast && !unseenNotices.length);
+    if (!unseenBroadcast && !unseenNotices.length) return;
+
+    if (unseenBroadcast) {
+      markNotificationSeen(valid.id);
+      toast(valid.message, 'notice');
+    }
+    for (const item of unseenNotices.slice(0, 3)) toast(item.message, 'notice');
+    markNoticesSeen(unseenNotices.map(item => item.id));
     playNotificationSound();
   } catch (e) { /* âm thầm, không làm phiền user */ }
   finally { notificationSyncing = false; }

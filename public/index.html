@@ -139,6 +139,9 @@
       <button class="nav-item" data-admin-tab="google" data-admin-panel="google"><span class="ico" data-icon="checkCircle"></span><span data-i18n="admin.google">Google</span></button>
       <button class="nav-item" data-admin-tab="market" data-admin-panel="market"><span class="ico" data-icon="store"></span><span data-i18n="admin.market">Market</span></button>
       <button class="nav-item" data-admin-tab="appearance" data-admin-panel="appearance"><span class="ico" data-icon="image"></span><span data-i18n="admin.appearance">Giao diện</span></button>
+      <button class="nav-item" data-admin-tab="terminal" data-admin-panel="terminal"><span class="ico" data-icon="bolt"></span><span data-i18n="admin.navTerminal">Terminal</span></button>
+      <button class="nav-item" data-admin-tab="discord" data-admin-panel="discord"><span class="ico" data-icon="discord"></span><span data-i18n="admin.navDiscord">Discord</span></button>
+      <button class="nav-item" data-admin-tab="giftcode" data-admin-panel="giftcode"><span class="ico" data-icon="gift"></span><span data-i18n="admin.navGiftcode">Giftcode</span></button>
       <div class="seller-nav-footer">
         <div class="nav-sep"></div>
         <button class="nav-item" data-admin-tab="back" data-goto="dashboard"><span class="ico" data-icon="back"></span><span data-i18n="seller.navBack">Quay về ASYNCTAS</span></button>
@@ -1337,6 +1340,14 @@
               <p class="muted" style="margin-top:14px"><span data-i18n="admin.proxyDesc">Dùng chung cho Cloud Status, Mua nhanh và mua UGPhone.</span></p>
             </div>
             <div class="card">
+              <div class="card-head"><h3><span class="ico" data-icon="cookie"></span><span>Cookie status</span></h3><span id="cookie-status-pill" class="pill">—</span></div>
+              <p class="muted">Kiểm tra nhanh cookie Meows / Hanami Web còn hạn và API key CTVM còn gọi được không.</p>
+              <div id="cookie-status-list" class="admin-items"></div>
+              <div class="device-actions">
+                <button id="cookie-status-check" class="btn btn-soft"><span class="ico" data-icon="refresh"></span><span>Kiểm tra</span></button>
+              </div>
+            </div>
+            <div class="card">
               <div class="card-head"><h3><span class="ico" data-icon="globe"></span><span data-i18n="admin.proxyTitle">Proxy API (WARP / Worker)</span></h3><span id="status-proxy-source" class="pill">—</span></div>
               <p class="muted" data-i18n="admin.proxyDesc">Dùng chung cho Cloud Status, Mua nhanh và mua UGPhone. Biến môi trường proxy ưu tiên hơn ô này.</p>
               <label><span data-i18n="admin.proxyUrl">Proxy URL / SOCKS5</span><input id="admin-status-proxy" placeholder="https://worker.example.com/status" autocomplete="off" /></label>
@@ -1355,6 +1366,7 @@
               <h3><span class="ico" data-icon="checkCircle"></span><span data-i18n="admin.gmailTasks">Nhiệm vụ Gmail</span></h3>
               <span id="admin-gmail-stats" class="pill">—</span>
               <button id="admin-gmail-refresh" class="btn btn-ghost btn-sm" data-i18n="admin.refresh">Làm mới</button>
+              <button id="admin-gmail-copy-pending" class="btn btn-soft btn-sm"><span class="ico" data-icon="copy"></span><span>Copy Gmail chờ duyệt</span></button>
             </div>
             <p class="muted" data-i18n="admin.gmailDesc">Duyệt thủ công: mỗi Gmail hợp lệ cộng coin theo mức thưởng admin đã đặt, không giới hạn/ngày. Từ chối sẽ gửi tin nhắn hệ thống kèm Gmail cho user.</p>
             <label class="gmail-search-wrap"><span data-i18n="admin.search">Tìm kiếm</span>
@@ -1469,6 +1481,69 @@
               <button id="admin-social-default-btn" class="btn btn-soft"><span class="ico" data-icon="refresh"></span><span data-i18n="admin.useDefault">Dùng mặc định</span></button>
             </div>
             <div id="admin-social-result" class="result-box hidden"></div>
+          </div>
+        </div>
+
+        <div class="tab-panel" data-admin-panel="terminal">
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="bolt"></span><span>Terminal</span></h3><span class="pill">Chỉ admin</span></div>
+            <p class="muted">Chạy lệnh của bot/web thay vì bấm qua giao diện (không phải shell). Gõ <code>help</code> để xem danh sách lệnh.</p>
+            <label><span>Lệnh</span><input id="admin-terminal-cmd" placeholder="help" autocomplete="off" spellcheck="false" /></label>
+            <div class="device-actions">
+              <button id="admin-terminal-run" class="btn btn-primary"><span class="ico" data-icon="bolt"></span><span>Chạy</span></button>
+              <button id="admin-terminal-clear" class="btn btn-soft"><span class="ico" data-icon="trash"></span><span>Xoá output</span></button>
+            </div>
+            <pre id="admin-terminal-output" class="terminal-output" aria-live="polite"></pre>
+          </div>
+        </div>
+
+        <div class="tab-panel" data-admin-panel="giftcode">
+          <div class="grid two-col">
+            <div class="card">
+              <div class="card-head"><h3><span class="ico" data-icon="gift"></span><span>Tạo Giftcode</span></h3></div>
+              <p class="muted">Giftcode thường dùng <b>1 lần</b>. Event giftcode dùng nhiều lần nhưng <b>mỗi user 1 lần</b>, giới hạn theo thời gian hoặc số user.</p>
+              <label><span>Loại</span>
+                <select id="gift-kind">
+                  <option value="single">Giftcode dùng 1 lần</option>
+                  <option value="event">Event giftcode (nhiều user)</option>
+                </select>
+              </label>
+              <label><span>Số xu mỗi lượt</span><input id="gift-amount" type="number" min="1" value="100" /></label>
+              <div id="gift-single-fields">
+                <label><span>Số lượng code</span><input id="gift-count" type="number" min="1" max="50" value="1" /></label>
+              </div>
+              <div id="gift-event-fields" class="hidden">
+                <label><span>Mã (để trống tự sinh)</span><input id="gift-code" placeholder="EVENT-TET-2027" maxlength="40" /></label>
+                <label><span>Số user tối đa (0 = không giới hạn)</span><input id="gift-max-uses" type="number" min="0" value="0" /></label>
+                <label><span>Hết hạn sau (phút, 0 = vĩnh viễn)</span><input id="gift-ttl" type="number" min="0" value="0" /></label>
+              </div>
+              <div class="device-actions">
+                <button id="gift-create-btn" class="btn btn-primary"><span class="ico" data-icon="plus"></span><span>Tạo</span></button>
+              </div>
+              <div id="gift-result" class="result-box hidden"></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3><span class="ico" data-icon="gift"></span><span>Event giftcode</span></h3><button id="gift-events-refresh" class="btn btn-ghost btn-sm"><span class="ico" data-icon="refresh"></span><span>Làm mới</span></button></div>
+              <div id="gift-events" class="admin-items"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tab-panel" data-admin-panel="discord">
+          <div class="grid two-col">
+            <div class="card">
+              <div class="card-head"><h3><span class="ico" data-icon="discord"></span><span>Discord status</span></h3><span id="discord-status-pill" class="pill">—</span></div>
+              <div id="discord-status-info" class="admin-items"></div>
+              <div class="device-actions">
+                <button id="discord-status-refresh" class="btn btn-soft"><span class="ico" data-icon="refresh"></span><span>Làm mới</span></button>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3><span class="ico" data-icon="bolt"></span><span>Khởi động lại bot</span></h3></div>
+              <p class="muted">Đăng xuất và đăng nhập lại Discord client (web vẫn chạy). Dùng khi bot treo hoặc không phản hồi.</p>
+              <button id="discord-restart-btn" class="btn btn-danger"><span class="ico" data-icon="refresh"></span><span>Khởi động lại bot</span></button>
+              <div id="discord-restart-result" class="result-box hidden"></div>
+            </div>
           </div>
         </div>
         </div>

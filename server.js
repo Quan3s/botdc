@@ -11,6 +11,7 @@ const weekly = require('./weekly');
 const gistStore = require('./gist-store');
 const shop = require('./shop');
 const meowsShop = require('./meows-shop');
+const giftcodes = require('./giftcodes');
 const linkProviders = require('./link-providers');
 const economy = require('./economy');
 const pluginEngine = require('./plugin-engine');
@@ -69,6 +70,37 @@ function hook(event, payload = {}) {
 const client = new Client({
     intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent],
     rest: { timeout: 15000, retries: 5 },
+});
+
+// Cho Admin (web) xem trạng thái và khởi động lại Discord client.
+let botRestarting = false;
+async function restartBot() {
+    if (botRestarting) return { ok: false, message: 'Đang khởi động lại, chờ chút.' };
+    if (!process.env.DISCORD_TOKEN) throw new Error('Thiếu DISCORD_TOKEN.');
+    botRestarting = true;
+    try {
+        await client.destroy();
+        await client.login(process.env.DISCORD_TOKEN);
+        return { ok: true, message: 'Đã đăng nhập lại Discord.' };
+    } finally {
+        botRestarting = false;
+    }
+}
+
+web.setBotControl({
+    status: () => ({
+        ready: client.isReady(),
+        tag: client.user ? client.user.tag : null,
+        id: client.user ? client.user.id : null,
+        ping: client.ws ? client.ws.ping : null,
+        uptimeMs: client.uptime || 0,
+        guilds: client.guilds.cache.size,
+        channels: client.channels.cache.size,
+        commands: client.application ? client.application.commands.cache.size : null,
+        restarting: botRestarting,
+    }),
+    restart: () => restartBot(),
+    runCommand: (line, webUser) => runBotTerminal(line, webUser),
 });
 
 // Inject nội bộ bot + web cho plugin: api.bot.*, api.web.*, api.users.*...
@@ -475,6 +507,176 @@ setInterval(() => {
 async function isAdmin(userId) {
     if (getAdminIds().includes(userId)) return true;
     try { return await db.isAdmin(userId); } catch (e) { console.error('[admin] không đọc được bảng admins:', e.message); return false; }
+}
+
+// ===== BAN TẠM: lưu hàng đợi trong KV, tự unban khi hết hạn =====
+const TEMPBAN_INDEX_KEY = 'tempban_index';
+const TEMPBAN_MAX_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** "10m" / "2h" / "3d" / "1d12h" -> { ms, label }; tối đa 30 ngày. */
+function parseBanDuration(value) {
+    const text = String(value || '').trim().toLowerCase();
+    const match = /^(?:(\d{1,3})d)?(?:(\d{1,3})h)?(?:(\d{1,3})m)?$/.exec(text);
+    if (!match || (!match[1] && !match[2] && !match[3])) return null;
+    const days = Number(match[1]) || 0;
+    const hours = Number(match[2]) || 0;
+    const minutes = Number(match[3]) || 0;
+    const ms = ((days * 24 + hours) * 60 + minutes) * 60 * 1000;
+    if (!ms || ms > TEMPBAN_MAX_MS) return null;
+    return { ms, label: [days && `${days}d`, hours && `${hours}h`, minutes && `${minutes}m`].filter(Boolean).join(' ') };
+}
+
+async function readTempBans() {
+    try {
+        const raw = await db.getKv(TEMPBAN_INDEX_KEY);
+        const list = raw ? JSON.parse(raw) : [];
+        return Array.isArray(list) ? list.filter(x => x && x.guildId && x.userId && Number(x.until)) : [];
+    } catch (e) { return []; }
+}
+
+async function writeTempBans(list) {
+    await db.setKv(TEMPBAN_INDEX_KEY, JSON.stringify((list || []).slice(0, 500)));
+}
+
+async function addTempBan(guildId, userId, until, reason, by) {
+    const list = (await readTempBans()).filter(x => !(x.guildId === guildId && x.userId === userId));
+    list.push({ guildId, userId, until, reason: String(reason || '').slice(0, 300), by, at: Date.now() });
+    await writeTempBans(list);
+}
+
+/** Unban các mục đã hết hạn; lỗi mạng thì giữ lại để lần sau thử tiếp. */
+async function processTempBans() {
+    const list = await readTempBans();
+    if (!list.length) return;
+    const now = Date.now();
+    const keep = [];
+    for (const entry of list) {
+        if (entry.until > now) { keep.push(entry); continue; }
+        try {
+            const guild = client.guilds.cache.get(entry.guildId);
+            if (guild) await guild.members.unban(entry.userId, `Hết hạn ban tạm${entry.reason ? ` · ${entry.reason}` : ''}`.slice(0, 500));
+        } catch (e) {
+            if (!/unknown ban/i.test(e.message || '')) {
+                console.error('[tban] lỗi unban:', e.message);
+                if (entry.until > now - 60 * 60 * 1000) { keep.push(entry); continue; }
+            }
+        }
+    }
+    await writeTempBans(keep);
+}
+
+/**
+ * Terminal admin: chạy lệnh của bot/web (không phải shell).
+ * Trả { ok, output }. Dùng chung helper với các lệnh Discord.
+ */
+async function runBotTerminal(line, webUser) {
+    const parts = String(line || '').trim().replace(/^\//, '').split(/\s+/).filter(Boolean);
+    const cmd = String(parts.shift() || '').toLowerCase();
+    const ok = (output) => ({ ok: true, output: String(output ?? '') });
+    const fail = (output) => ({ ok: false, output: String(output ?? '') });
+    const guild = client.guilds.cache.first();
+    const actorId = String((webUser && (webUser.discord_id || webUser.id)) || 'terminal');
+    const isId = (value) => /^\d{15,25}$/.test(String(value || ''));
+
+    try {
+        if (!cmd || cmd === 'help') {
+            return ok([
+                'Lệnh bot/web:',
+                '  status                        trạng thái bot Discord',
+                '  restart                       khởi động lại Discord client',
+                '  op <id> / unop <id>            cấp / thu hồi quyền admin',
+                '  coins <id> <set|cong|tru> <n>  đặt / cộng / trừ xu',
+                '  gen <số lượng> <xu>           tạo giftcode dùng 1 lần',
+                '  seller list | seller trust <id>',
+                '  ban <id> [lý do]              ban vĩnh viễn',
+                '  tban <id> <10m|2h|3d> [lý do]  ban tạm thời',
+                '  uban <id> [lý do]             bỏ ban',
+            ].join('\n'));
+        }
+        if (cmd === 'status') {
+            return ok([
+                `Tài khoản: ${client.user ? client.user.tag : '(chưa đăng nhập)'}`,
+                `Ping: ${client.ws ? client.ws.ping : '?'} ms`,
+                `Uptime: ${Math.floor((client.uptime || 0) / 1000)}s`,
+                `Servers: ${client.guilds.cache.size} · Channels: ${client.channels.cache.size}`,
+            ].join('\n'));
+        }
+        if (cmd === 'restart') {
+            const result = await restartBot();
+            return result.ok === false ? fail(result.message) : ok(result.message);
+        }
+        if (cmd === 'op' || cmd === 'unop') {
+            const id = parts[0];
+            if (!isId(id)) return fail('Cú pháp: op <id> hoặc unop <id>');
+            if (cmd === 'op') await db.addAdmin(id, actorId);
+            else await db.removeAdmin(id);
+            return ok(`${cmd === 'op' ? 'Đã cấp' : 'Đã thu hồi'} quyền admin cho ${id}.`);
+        }
+        if (cmd === 'coins') {
+            const [id, action, rawAmount] = parts;
+            const amount = Math.abs(parseInt(rawAmount, 10));
+            if (!isId(id) || !['set', 'cong', 'tru'].includes(action) || !Number.isFinite(amount)) {
+                return fail('Cú pháp: coins <id> <set|cong|tru> <số xu>');
+            }
+            const current = await db.getCoins(id);
+            let delta;
+            if (action === 'set') delta = amount - current;
+            else if (action === 'cong') delta = amount;
+            else delta = -Math.min(amount, current);
+            if (delta !== 0) await db.updateCoins(id, delta);
+            const next = await db.getCoins(id);
+            return ok(`${id}: ${current} -> ${next} xu`);
+        }
+        if (cmd === 'gen') {
+            const count = parseInt(parts[0], 10) || 0;
+            const amount = parseInt(parts[1], 10) || 0;
+            if (count < 1 || count > 50 || amount <= 0) return fail('Cú pháp: gen <1-50> <xu>');
+            const codes = [];
+            for (let i = 0; i < count; i += 1) {
+                const code = generateGiftCode();
+                await db.createGiftCode(code, amount);
+                codes.push(`${code} (${amount} xu)`);
+            }
+            return ok(codes.join('\n'));
+        }
+        if (cmd === 'seller') {
+            const [sub, id] = parts;
+            if (sub === 'trust') {
+                if (!isId(id)) return fail('Cú pháp: seller trust <id>');
+                const result = await approveSellerSafe(id, actorId);
+                const status = result && (result.status || (result.seller && result.seller.status));
+                return ok(`Đã duyệt seller ${id}${status ? ` (${status})` : ''}.`);
+            }
+            const rows = await listSellersSafe();
+            return ok(rows.slice(0, 30)
+                .map((row, i) => `${i + 1}. ${row.user_id || row.discord_id || row.id || '?'} · ${row.status || 'pending'}`)
+                .join('\n') || 'Chưa có seller.');
+        }
+        if (cmd === 'ban' || cmd === 'tban' || cmd === 'uban') {
+            if (!guild) return fail('Bot chưa ở server nào.');
+            const [targetId, ...tail] = parts;
+            if (!isId(targetId)) return fail('Cần ID Discord hợp lệ.');
+            if (cmd === 'uban') {
+                await guild.members.unban(targetId, `${tail.join(' ') || 'Không có lý do'} · bởi ${actorId}`.slice(0, 500));
+                return ok(`Đã bỏ ban ${targetId} ở ${guild.name}.`);
+            }
+            if (cmd === 'tban') {
+                const duration = parseBanDuration(tail.shift());
+                if (!duration) return fail('Cú pháp: tban <id> <10m|2h|3d> [lý do]');
+                const reason = tail.join(' ') || 'Không có lý do';
+                await guild.members.ban(targetId, { reason: `${reason} · tban ${duration.label} · bởi ${actorId}`.slice(0, 500) });
+                const until = Date.now() + duration.ms;
+                await addTempBan(guild.id, targetId, until, reason, actorId);
+                return ok(`Đã ban tạm ${targetId} trong ${duration.label} ở ${guild.name}. Hết hạn: ${new Date(until).toISOString()}`);
+            }
+            const reason = tail.join(' ') || 'Không có lý do';
+            await guild.members.ban(targetId, { reason: `${reason} · bởi ${actorId}`.slice(0, 500) });
+            return ok(`Đã ban ${targetId} ở ${guild.name}.`);
+        }
+        return fail(`Không rõ lệnh "${cmd}". Gõ "help".`);
+    } catch (error) {
+        return fail(`Lỗi: ${error.message}`);
+    }
 }
 
 // ===== MARKETPLACE: tỷ giá, ACOIN, seller (mọi helper đều có fallback) =====
@@ -927,6 +1129,9 @@ client.once('ready', async () => {
                 .addChoices({ name: 'coin -> ACOIN', value: 'coin' }, { name: 'ACOIN -> coin', value: 'acoin' }))
             .addIntegerOption(o => o.setName('soluong').setDescription('So coin (coin->ACOIN) hoac so ACOIN (ACOIN->coin)').setRequired(true).setMinValue(1)),
         new SlashCommandBuilder().setName('acoin').setDescription('Xem so du ACOIN va ty le quy doi'),
+        new SlashCommandBuilder().setName('usershop').setDescription('Xem shop của user: danh sách shop hoặc sản phẩm 1 shop')
+            .addStringOption(o => o.setName('ten_shop').setDescription('Tên shop (để trống để xem danh sách)').setRequired(false))
+            .addBooleanOption(o => o.setName('list').setDescription('Liệt kê toàn bộ shop').setRequired(false)),
         new SlashCommandBuilder().setName('shops').setDescription('Tim kiem shop trong marketplace')
             .addStringOption(o => o.setName('q').setDescription('Tu khoa ten shop').setRequired(false))
             .addStringOption(o => o.setName('filter').setDescription('Cach sap xep').setRequired(false)
@@ -944,7 +1149,21 @@ client.once('ready', async () => {
                 .addChoices({ name: 'review', value: 'review' }, { name: 'complaint', value: 'complaint' }))
             .addStringOption(o => o.setName('id').setDescription('ID cua review/complaint').setRequired(true))
             .addBooleanOption(o => o.setName('approve').setDescription('true = chap nhan, false = tu choi').setRequired(true))
-            .addStringOption(o => o.setName('note').setDescription('Ghi chu').setRequired(false))
+            .addStringOption(o => o.setName('note').setDescription('Ghi chu').setRequired(false)),
+        new SlashCommandBuilder().setName('ban').setDescription('(Admin) Ban thành viên khỏi server')
+            .addUserOption(o => o.setName('user').setDescription('Thành viên cần ban').setRequired(false))
+            .addStringOption(o => o.setName('id').setDescription('Hoặc ID Discord').setRequired(false))
+            .addStringOption(o => o.setName('lydo').setDescription('Lý do ban').setRequired(false))
+            .addIntegerOption(o => o.setName('xoa_tin_nhan').setDescription('Xoá tin nhắn N ngày gần nhất (0-7)').setRequired(false).setMinValue(0).setMaxValue(7)),
+        new SlashCommandBuilder().setName('tban').setDescription('(Admin) Ban tạm thời có lý do')
+            .addUserOption(o => o.setName('user').setDescription('Thành viên cần ban').setRequired(false))
+            .addStringOption(o => o.setName('id').setDescription('Hoặc ID Discord').setRequired(false))
+            .addStringOption(o => o.setName('thoihan').setDescription('Thời hạn: 10m, 2h, 3d (tối đa 30d)').setRequired(true))
+            .addStringOption(o => o.setName('lydo').setDescription('Lý do ban').setRequired(false)),
+        new SlashCommandBuilder().setName('uban').setDescription('(Admin) Bỏ ban thành viên')
+            .addUserOption(o => o.setName('user').setDescription('Thành viên cần bỏ ban').setRequired(false))
+            .addStringOption(o => o.setName('id').setDescription('Hoặc ID Discord').setRequired(false))
+            .addStringOption(o => o.setName('lydo').setDescription('Lý do').setRequired(false))
     ].map(c => c.toJSON());
 
     try {
@@ -1342,7 +1561,46 @@ async function replyInteractionError(interaction, error) {
     }
 }
 
+/**
+ * Chống "The application did not respond": nếu handler chưa ack sau 2.5s thì tự defer.
+ * deferReply/reply sau đó được chuyển thành no-op/editReply để handler cũ không lỗi.
+ */
+function guardInteractionAck(interaction) {
+    if (!interaction.isChatInputCommand?.()) return () => {};
+    const originalDefer = interaction.deferReply.bind(interaction);
+    const originalReply = interaction.reply.bind(interaction);
+    const timer = setTimeout(() => {
+        if (interaction.deferred || interaction.replied) return;
+        originalDefer({ flags: MessageFlags.Ephemeral }).catch(() => {});
+    }, 2500);
+    if (timer.unref) timer.unref();
+
+    interaction.deferReply = async (options) => {
+        if (interaction.deferred || interaction.replied) return;
+        clearTimeout(timer);
+        return originalDefer(options);
+    };
+    interaction.reply = async (options) => {
+        if (interaction.deferred || interaction.replied) {
+            const { flags, ...rest } = options || {};
+            return interaction.editReply(rest);
+        }
+        clearTimeout(timer);
+        return originalReply(options);
+    };
+    return () => clearTimeout(timer);
+}
+
 async function handleInteraction(interaction) {
+    const release = guardInteractionAck(interaction);
+    try {
+        return await handleInteractionInner(interaction);
+    } finally {
+        release();
+    }
+}
+
+async function handleInteractionInner(interaction) {
     if (interaction.isModalSubmit() && interaction.customId.startsWith('buycloud:')) return handleBuycloudModal(interaction);
     if (interaction.isButton() && interaction.customId.startsWith('reg:')) return handleRegButton(interaction);
     if (interaction.isButton() && interaction.customId.startsWith('copy:')) return handleCopyButton(interaction);
@@ -1358,7 +1616,8 @@ async function handleInteraction(interaction) {
     if (interaction.commandName === 'shop') {
         await interaction.deferReply();
         try {
-            let items = (await db.getShopItems(true)).filter(i => i.active !== false);
+            // /shop chỉ hiện hàng của admin/hệ thống; hàng user-shop dùng /usershop.
+            let items = (await db.getShopItems(true)).filter(i => i.active !== false && !i.shop_id);
             if (!items.some(meowsShop.isApiItem)) {
                 const created = await meowsShop.ensureItem().catch(() => null);
                 if (created && created.active !== false) items = [created, ...items];
@@ -1386,6 +1645,42 @@ async function handleInteraction(interaction) {
         } catch (error) {
             console.error('[shop] lỗi:', error);
             return interaction.editReply({ content: `❌ Lỗi tải shop: ${error.message}`.slice(0, 1900) });
+        }
+    }
+
+    // LỆNH /usershop <tên shop hoặc list>
+    if (interaction.commandName === 'usershop') {
+        await interaction.deferReply();
+        try {
+            const name = String(interaction.options.getString('ten_shop') || '').trim();
+            const listOnly = interaction.options.getBoolean('list') === true;
+            const shops = await db.listShops();
+            if (listOnly || !name) {
+                const lines = shops.slice(0, 30).map((s, i) => `${i + 1}. ${s.name}`);
+                return interaction.editReply({
+                    content: `🏪 **User shop** (${shops.length})\n${lines.join('\n') || 'Chưa có shop nào.'}\nDùng \`/usershop ten_shop:<tên>\` để xem sản phẩm.`.slice(0, 1900),
+                });
+            }
+            const needle = name.toLowerCase();
+            const shopRow = shops.find(s => String(s.name || '').toLowerCase() === needle)
+                || shops.find(s => String(s.name || '').toLowerCase().includes(needle));
+            if (!shopRow) return interaction.editReply({ content: `❌ Không tìm thấy shop "${name}". Dùng \`/usershop list\` để xem danh sách.` });
+
+            const items = (await db.getShopItemsByShop(shopRow.id, true)).filter(i => i.active !== false);
+            if (!items.length) return interaction.editReply({ content: `🏪 **${shopRow.name}** chưa có sản phẩm nào.` });
+
+            const base = (process.env.RENDER_DOMAIN || `http://localhost:${PORT}`).replace(/\/$/, '');
+            const embeds = items.slice(0, 10).map(item => new EmbedBuilder()
+                .setTitle(`${item.name} — ${Number(item.price).toLocaleString('en-US')} ${item.currency === 'acoin' ? 'ACOIN' : 'xu'}`)
+                .setDescription(String(item.description || 'Không có mô tả.').slice(0, 300))
+                .addFields({ name: '📦 Kho', value: `${Number(item.stock) || 0} sản phẩm`, inline: true }));
+            const row = new ActionRowBuilder().addComponents(
+                new ButtonBuilder().setLabel('Mở Marketplace').setStyle(ButtonStyle.Link).setURL(`${base}/#shops`)
+            );
+            return interaction.editReply({ embeds, components: [row] });
+        } catch (error) {
+            console.error('[usershop] lỗi:', error);
+            return interaction.editReply({ content: `❌ Lỗi tải user shop: ${error.message}`.slice(0, 1900) });
         }
     }
 
@@ -1964,11 +2259,17 @@ async function handleInteraction(interaction) {
                 list = await db.getPurchasesByUser(webUser.id, 100);
             }
             list = list.slice(0, 10);
-            if (!list.length) return interaction.editReply({ content: '📭 Chưa có lịch sử mua hàng nào.' });
-            const lines = list.map(p => {
-                const pending = !String(p.accounts || '').trim() && !!String(p.api_order_id || '').trim();
-                return `• ${p.item_name || '?'} ×${Number(p.quantity) || 1} — ${Number(p.total_price) || 0} xu · ${String(p.created_at || '').slice(0, 10)}${pending ? ' · đang xử lý' : ''}`;
-            });
+            const orderRows = await db.listOrders({ buyer_id: webUser.id }, 20).catch(() => []);
+            const orderLines = (orderRows || []).slice(0, 10).map(o =>
+                `• [Shop] ${o.item_name || '?'} ×${Number(o.quantity) || 1} — ${Number(o.total) || 0} ${o.currency === 'acoin' ? 'ACOIN' : 'xu'} · ${String(o.created_at || '').slice(0, 10)} · ${o.status || ''}`);
+            if (!list.length && !orderLines.length) return interaction.editReply({ content: '📭 Chưa có lịch sử mua hàng nào.' });
+            const lines = [
+                ...list.map(p => {
+                    const pending = !String(p.accounts || '').trim() && !!String(p.api_order_id || '').trim();
+                    return `• ${p.item_name || '?'} ×${Number(p.quantity) || 1} — ${Number(p.total_price) || 0} xu · ${String(p.created_at || '').slice(0, 10)}${pending ? ' · đang xử lý' : ''}`;
+                }),
+                ...orderLines,
+            ];
             return interaction.editReply({ content: `🛒 **Lịch sử mua hàng**\n${lines.join('\n')}`.slice(0, 1900) });
         } catch (e) {
             return interaction.editReply({ content: `❌ Lỗi tải lịch sử: ${e.message}`.slice(0, 1900) });
@@ -2225,11 +2526,17 @@ async function handleInteraction(interaction) {
         const giftCode = interaction.options.getString('gift_code').trim();
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         try {
-            const amount = await db.redeemGiftCode(giftCode);
-            if (!amount) return await interaction.editReply({ content: `❌ Gift Code không hợp lệ hoặc đã được sử dụng.` });
+            let redeemed;
+            try {
+                redeemed = await giftcodes.redeem(userId, giftCode);
+            } catch (error) {
+                return await interaction.editReply({ content: `❌ ${error.message}` });
+            }
+            if (!redeemed) return await interaction.editReply({ content: `❌ Gift Code không hợp lệ hoặc đã được sử dụng.` });
 
+            const amount = redeemed.amount;
             const newBalance = await db.updateCoins(userId, amount);
-            hook('bot:giftcode', { userId, code: giftCode, amount, newBalance });
+            hook('bot:giftcode', { userId, code: redeemed.code, amount, kind: redeemed.kind, newBalance });
             await interaction.editReply({ content: `✅ Nhập code thành công! Bạn nhận được **${amount} xu**.\n💰 Số dư mới: **${newBalance} xu**` });
         } catch (error) {
             await interaction.editReply({ content: `❌ Lỗi khi nhập code.` });
@@ -2570,6 +2877,47 @@ async function handleInteraction(interaction) {
         }
     }
 
+    // LỆNH /ban /tban /uban (Admin)
+    if (['ban', 'tban', 'uban'].includes(interaction.commandName)) {
+        // Defer trước để không bị "The application did not respond" khi DB chậm.
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        if (!(await isAdmin(userId))) return interaction.editReply({ content: '❌ Không có quyền.' });
+        if (!interaction.guild) return interaction.editReply({ content: '❌ Chỉ dùng trong server.' });
+
+        const picked = interaction.options.getUser('user');
+        const targetId = picked ? picked.id : String(interaction.options.getString('id') || '').trim();
+        if (!/^\d{15,25}$/.test(targetId)) return interaction.editReply({ content: '❌ Chọn user hoặc nhập ID Discord hợp lệ.' });
+        const reason = String(interaction.options.getString('lydo') || '').trim() || 'Không có lý do';
+        const actor = `${interaction.user.tag} (${interaction.user.id})`;
+
+        try {
+            if (interaction.commandName === 'uban') {
+                await interaction.guild.members.unban(targetId, `${reason} · bởi ${actor}`.slice(0, 500));
+                const left = (await readTempBans()).filter(x => !(x.guildId === interaction.guild.id && x.userId === targetId));
+                await writeTempBans(left);
+                return interaction.editReply({ content: `✅ Đã bỏ ban <@${targetId}>.\n📝 Lý do: ${reason}` });
+            }
+
+            if (interaction.commandName === 'tban') {
+                const duration = parseBanDuration(interaction.options.getString('thoihan'));
+                if (!duration) return interaction.editReply({ content: '❌ Thời hạn không hợp lệ. Ví dụ: `10m`, `2h`, `3d` (tối đa 30d).' });
+                await interaction.guild.members.ban(targetId, { reason: `${reason} · tban ${duration.label} · bởi ${actor}`.slice(0, 500) });
+                const until = Date.now() + duration.ms;
+                await addTempBan(interaction.guild.id, targetId, until, reason, interaction.user.id);
+                return interaction.editReply({ content: `✅ Đã ban tạm <@${targetId}> trong **${duration.label}**.\n📝 Lý do: ${reason}\n⏰ Hết hạn: <t:${Math.floor(until / 1000)}:f>` });
+            }
+
+            const days = interaction.options.getInteger('xoa_tin_nhan') || 0;
+            await interaction.guild.members.ban(targetId, {
+                reason: `${reason} · bởi ${actor}`.slice(0, 500),
+                deleteMessageSeconds: days * 24 * 60 * 60,
+            });
+            return interaction.editReply({ content: `✅ Đã ban <@${targetId}>${days ? ` và xoá tin nhắn ${days} ngày` : ''}.\n📝 Lý do: ${reason}` });
+        } catch (error) {
+            return interaction.editReply({ content: `❌ Không thực hiện được: ${error.message}`.slice(0, 1900) });
+        }
+    }
+
     // LỆNH /seller — gửi yêu cầu / admin duyệt / danh sách seller
     if (interaction.commandName === 'seller') {
         const action = String(interaction.options.getString('hanhdong') || '').toLowerCase();
@@ -2813,6 +3161,10 @@ async function handleInteraction(interaction) {
 // Bọc toàn bộ handler: lỗi ở bất kỳ lệnh/nút/modal nào cũng được phản hồi cho Discord.
 client.on('interactionCreate', interaction => handleInteraction(interaction)
     .catch(error => replyInteractionError(interaction, error)));
+
+// Ban tạm: quét mỗi phút; chạy lại ngay khi bot ready để xử lý mục quá hạn lúc offline.
+setInterval(() => processTempBans().catch(e => console.error('[tban]', e.message)), 60 * 1000).unref?.();
+client.once('ready', () => processTempBans().catch(e => console.error('[tban]', e.message)));
 
 // Cloud Status: fetch API chính chủ VMOS + VSPhone mỗi 5s, gist vẫn ghi mỗi 5p để fallback.
 // Web và bot lệnh /cloudstatus không gọi Hanami lúc user xem.

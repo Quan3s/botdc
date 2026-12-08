@@ -358,6 +358,41 @@ async function getMeowsCookie() {
     return String((await db.getKv(MEOWS_COOKIE_KEY)) || '').trim();
 }
 
+/** Kiểm tra cookie Meows còn dùng được không (gọi /api/cloud-status). */
+async function checkMeowsCookie({
+    cookie,
+    fetcher = (url, options) => fetch(url, options),
+    timeoutMs = 15000,
+} = {}) {
+    const value = cookie === undefined ? await getMeowsCookie() : String(cookie || '').trim();
+    if (!value) return { configured: false, ok: false, status: 0, message: 'Chưa lưu cookie Meows.' };
+    try {
+        const response = await fetcher('https://meows.vn/api/cloud-status', {
+            headers: {
+                Accept: 'application/json',
+                Origin: 'https://meows.vn',
+                Referer: 'https://meows.vn/client/cloud-manager',
+                'User-Agent': MEOWS_UA,
+                Cookie: value,
+            },
+            signal: AbortSignal.timeout(timeoutMs),
+            timeout: timeoutMs,
+        });
+        const raw = await response.text();
+        if (response.status === 401 || response.status === 403) {
+            return { configured: true, ok: false, status: response.status, message: 'Cookie Meows hết hạn hoặc bị chặn.' };
+        }
+        if (!response.ok) {
+            return { configured: true, ok: false, status: response.status, message: `Meows trả HTTP ${response.status}.` };
+        }
+        let data = null;
+        try { data = JSON.parse(raw); } catch (e) { /* giữ raw */ }
+        return { configured: true, ok: true, status: response.status, message: 'Cookie Meows còn dùng được.', data };
+    } catch (e) {
+        return { configured: true, ok: false, status: 0, message: String(e.message || e).slice(0, 200) };
+    }
+}
+
 /**
  * Chấp nhận cả header Cookie đầy đủ lẫn `session_token=<hex>`; tự tách đúng cookie
  * mà trang status Hanami cần. Admin chỉ cần dán y hệt chuỗi copy từ trình duyệt.
@@ -2508,6 +2543,7 @@ module.exports = {
     splitVmosAccount,
     normalizeMeowsCookie,
     getMeowsCookie,
+    checkMeowsCookie,
     requestWithFallback,
     normalizeHanamiWebCookie,
     getHanamiWebCookie,

@@ -4,10 +4,14 @@
  */
 'use strict';
 const db = require('./database');
+const gistStore = require('./gist-store');
 
 const KV_KEY = 'admin_notification';
 const DEFAULT_TTL_MS = 10 * 60 * 1000;
 const MAX_MESSAGE_LENGTH = 500;
+// Thông báo riêng cho từng user (vd. được duyệt seller) lưu trong Gist 7 ngày.
+const NOTICE_NAMESPACE = 'user_notices';
+const NOTICE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 let discordSender = null;
 
@@ -67,6 +71,35 @@ async function publish({ message, by = '', ttlMs = DEFAULT_TTL_MS } = {}) {
     return { notification, discord };
 }
 
+/** Lưu 1 thông báo riêng cho user vào Gist (tồn tại 7 ngày mặc định). */
+async function pushUserNotice(userId, message, { ttlMs = NOTICE_TTL_MS } = {}) {
+    const id = String(userId || '').trim();
+    if (!id) return null;
+    const text = validateMessage(message);
+    const entry = {
+        id: `un-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        userId: id,
+        message: text,
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + Math.max(60 * 1000, Number(ttlMs) || NOTICE_TTL_MS)).toISOString(),
+    };
+    await gistStore.appendJson(NOTICE_NAMESPACE, entry, 1000);
+    return entry;
+}
+
+/** Thông báo riêng của user theo nhiều khoá (web user id / Discord id / balance key), còn hạn 7 ngày. */
+async function listUserNotices(userIds) {
+    const keys = new Set((Array.isArray(userIds) ? userIds : [userIds])
+        .map(value => String(value || '').trim()).filter(Boolean));
+    if (!keys.size) return [];
+    let rows = [];
+    try { rows = await gistStore.readJson(NOTICE_NAMESPACE, []); } catch (e) { return []; }
+    const now = Date.now();
+    return (Array.isArray(rows) ? rows : [])
+        .filter(row => row && keys.has(String(row.userId)) && (!row.expiresAt || Date.parse(row.expiresAt) > now))
+        .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
+}
+
 /** Thông báo hiện tại (null nếu hết hạn/chưa có). */
 async function current() {
     const raw = await db.getKv(KV_KEY);
@@ -83,6 +116,8 @@ async function clear() {
 }
 
 module.exports = {
+    pushUserNotice,
+    listUserNotices,
     KV_KEY,
     DEFAULT_TTL_MS,
     MAX_MESSAGE_LENGTH,

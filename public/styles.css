@@ -3113,3 +3113,18 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
   #view-cloud-manager #cookieModal .cookie-modal { max-height: 86vh; padding: 15px; }
   #view-cloud-manager #cookieModal .field textarea { min-height: 112px; }
 }
+
+/* Admin terminal */
+.terminal-output {
+  min-height: 140px;
+  max-height: 420px;
+  overflow: auto;
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #050c14;
+  color: #c9f7e2;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

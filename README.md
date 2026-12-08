@@ -18,6 +18,7 @@ shop lưu kho trên GitHub Gist, nhiệm vụ vượt link, bảng xếp hạng 
 - `/thongbao` — xem thông báo hệ thống đang hoạt động trên web (`admin_notification`).
 - `/hub` — **(Admin)** Admin Hub trên Discord: `tongquan`, `kinhte`, `gmail`, `thongbao`, `shop`, `plugin`, `napcoin`, `tuan`, `nen`, `mangxa`, `cookie`, `proxy`. Mọi thao tác đi qua đúng handler API của `web.js` (không gọi HTTP nội bộ, không nhân bản logic); luôn kiểm tra `isAdmin` từ server trước khi thực hiện.
 - `/wallpaper`, `/proxy`, `/cookie` — (Admin) đổi ảnh nền, proxy trạng thái và cookie dịch vụ mua nhanh ngay trong Discord.
+- `/ban`, `/tban`, `/uban` — (Admin) ban, ban tạm thời (`10m`, `2h`, `3d`… tối đa 30 ngày, tự bỏ ban khi hết hạn) và bỏ ban kèm lý do; `/ban` có thể xoá tin nhắn 0-7 ngày gần nhất.
 - `/shop` — xem danh sách sản phẩm, giá, logo và tồn kho.
 - `/connect <token>` — liên kết tài khoản web với Discord để **cộng dồn coin** (coin web + coin Discord).
 - `/token` — lấy **token có hạn 30 ngày** của tài khoản (bằng `web_users.link_token`); dùng để đăng nhập web hoặc `/connect`. Hết hạn tự cấp token mới khi gõ lại lệnh.
@@ -55,6 +56,7 @@ shop lưu kho trên GitHub Gist, nhiệm vụ vượt link, bảng xếp hạng 
   - **Plugin**: dán link raw script → tự lưu Gist → lưu gist_id vào DB → load chạy ngay (không deploy lại). Plugin viết bằng **JavaScript/CommonJS**, có API nội bộ bot/web, event bus và gọi API chéo plugin. Xem [docs/PLUGINS.md](docs/PLUGINS.md).
   - **Cookie**: nhập/lưu cookie dùng cho 2 dịch vụ mua nhanh; tự chuẩn hoá `.COOKIESECURITY=<cookie>`, đổi không cần deploy. Cùng chỗ này lưu **API key CTVM** (claim máy VMOS) và API key 2ktraffic.
   - **Kinh tế**: sửa thưởng vượt link, giá tạo tài khoản, bảng xu nạp thẻ và tỷ giá ACOIN (lưu vào KV `economy_config`); kho test Hanami; đơn thẻ chờ duyệt; nút **migration x10** cho tài khoản cũ (bấm thủ công, chỉ chạy 1 lần, không tự chạy lúc deploy). Kho test VMOS chỉ còn dùng cho luồng **claim** máy VMOS qua CTVM, không dùng cho Cloud Status.
+  - **Terminal**: chạy lệnh của bot/web (chỉ admin) thay vì bấm qua giao diện: `status`, `restart`, `op`/`unop`, `coins`, `gen`, `seller`, `ban`/`tban`/`uban`; gõ `help` để xem. **Discord**: xem trạng thái bot (ping, uptime, servers, commands) và khởi động lại Discord client thủ công. **Cookie status**: kiểm tra cookie Meows / Hanami Web còn hạn và API key CTVM còn gọi được. Tab **Google** có nút copy toàn bộ Gmail chờ duyệt.
   - Các tab còn lại: Market, Seller, Thưởng tuần, Gmail. Mỗi tài khoản Google/Gmail hợp lệ được duyệt cộng **1800 coin** (mức thưởng lấy từ `gmail-tasks.js`, áp dụng cả task pending cũ). Thưởng tuần lưu KV `weekly_rewards`, có hiệu lực kỳ sau.
 
 ### Thưởng bảng xếp hạng vượt link (tự động mỗi Chủ nhật)
