@@ -4358,6 +4358,7 @@ async function loadDiscordStatus() {
     pill.textContent = data.ready ? 'Online' : 'Offline';
     const rows = [
       ['Tài khoản', data.tag || '—'],
+      ['WS status', data.wsStatus != null ? String(data.wsStatus) : '—'],
       ['Ping', data.ping != null ? `${data.ping} ms` : '—'],
       ['Uptime', data.uptimeMs ? formatUptime(data.uptimeMs) : '—'],
       ['Servers', data.guilds ?? '—'],

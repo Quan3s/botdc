@@ -90,6 +90,7 @@ async function restartBot() {
 web.setBotControl({
     status: () => ({
         ready: client.isReady(),
+        wsStatus: client.ws ? client.ws.status : null,
         tag: client.user ? client.user.tag : null,
         id: client.user ? client.user.id : null,
         ping: client.ws ? client.ws.ping : null,
@@ -3209,10 +3210,12 @@ client.on('error', (err) => {
 });
 
 // fallback: nếu ws chết hoàn toàn thì destroy + login lại
-async function safeRelogin(attempt = 1) {
-    const MAX = 10;
+const RELOGIN_MAX = 10;
+let reloginPromise = null;
+
+async function doRelogin(attempt = 1) {
     const delay = Math.min(5000 * attempt, 60000); // 5s, 10s, ... tối đa 60s
-    console.log(`[BOT] Thử relogin lần ${attempt}/${MAX} sau ${delay / 1000}s...`);
+    console.log(`[BOT] Thử relogin lần ${attempt}/${RELOGIN_MAX} sau ${delay / 1000}s...`);
     await new Promise(r => setTimeout(r, delay));
     try {
         await client.destroy();
@@ -3220,15 +3223,35 @@ async function safeRelogin(attempt = 1) {
         console.log('[BOT] Relogin thành công.');
     } catch (err) {
         console.error(`[BOT] Relogin thất bại (lần ${attempt}):`, err.message);
-        if (attempt < MAX) return safeRelogin(attempt + 1);
+        if (attempt < RELOGIN_MAX) return doRelogin(attempt + 1);
         console.error('[BOT] Hết lần thử, dừng relogin.');
     }
+}
+
+/** Chỉ 1 chuỗi relogin tại một thời điểm (INVALIDATED + watchdog không giẫm nhau). */
+function safeRelogin(attempt = 1) {
+    if (reloginPromise) return reloginPromise;
+    reloginPromise = doRelogin(attempt).finally(() => { reloginPromise = null; });
+    return reloginPromise;
 }
 
 client.ws.on('INVALIDATED', () => {
     console.error('[BOT] Session bị invalidate — relogin...');
     safeRelogin();
 });
+
+// Watchdog: gateway "zombie" (có user/ping nhưng isReady=false) thì ép relogin.
+// Chỉ chạy khi bot được bật và có token; 2 phút mất ready mới can thiệp.
+let notReadySince = 0;
+setInterval(() => {
+    if (process.env.DISABLE_BOT === '1' || !process.env.DISCORD_TOKEN) return;
+    if (client.isReady()) { notReadySince = 0; return; }
+    if (!notReadySince) notReadySince = Date.now();
+    if (Date.now() - notReadySince < 2 * 60 * 1000) return;
+    console.warn(`[BOT] Watchdog: bot không ready ${Math.round((Date.now() - notReadySince) / 1000)}s (ws status=${client.ws?.status}), relogin...`);
+    notReadySince = Date.now();
+    safeRelogin(1).catch(() => {});
+}, 60 * 1000).unref?.();
 
 // bắt unhandledRejection để bot không crash
 process.on('unhandledRejection', (err) => {
