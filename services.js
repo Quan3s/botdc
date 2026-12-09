@@ -31,7 +31,7 @@ const DEVICE_COSTS = { VM: 60, VSVIP: 150, VS11H: 400, UMO: 150, UG: 490 };
 // VSVIP = VSPhone Trial 8h, VS11H = VSPhone Trial 11h, UMO = UmoCloud Trial.
 const MEOWS_COOKIE_KEY = 'meows_cookie';
 const MEOWS_COSTS = { UG: 490, VSVIP: 150, VS11H: 400, UMO: 150 };
-const MEOWS_NAMES = { UG: 'UGPhone', VSVIP: 'VSPhone 8h', VS11H: 'VSPhone 11h', UMO: 'UmoCloud' };
+const MEOWS_NAMES = { UG: 'UGPhone', VSVIP: 'VSPhone 6h', VS11H: 'VSPhone 8-11h', UMO: 'UmoCloud' };
 const MEOWS_BUY_CONFIG = {
     UG: {
         url: 'https://meows.vn/api/ugphone/redeem/buy',
@@ -857,7 +857,7 @@ async function buyMeows(provider, { waitMs = 0 } = {}) {
         throw new Error(`${error}${detail} [nguồn: ${result.source}]${chain}`);
     }
 
-    // VSPhone Fast (8h) và VSPhone 11h trả full response có token/userid — parse riêng
+    // VSPhone Fast (6h) và VSPhone 8-11h trả full response có token/userid — parse riêng
     // để không mất 2 field này.
     if (key === 'VSVIP' || key === 'VS11H') {
         const vsp = parseVsphoneFastResponse(data || raw);
@@ -1587,14 +1587,14 @@ async function fetchHanamiWebStatus({
 }
 
 /** Đưa response Hanami Web về shape Cloud Status. Chỉ coi là trial, không gán tồn cloud. */
-function hanamiWebStatusToState(status, { trial = null } = {}) {
+function hanamiWebStatusToState(status, { trial = null, label = 'VMOS' } = {}) {
     const hasMachine = !!status.hasMachine;
     return {
         source: HANAMI_WEB_STATUS_SOURCE,
         status: hasMachine ? 'online' : 'offline',
         message: hasMachine
-            ? 'Có máy — Hanami Web xác nhận VMOS trial còn sẵn.'
-            : 'Hanami Web: VMOS trial đang hết máy.',
+            ? `Có máy — Hanami Web xác nhận ${label} trial còn sẵn.`
+            : `Hanami Web: ${label} trial đang hết máy.`,
         hasMachine,
         retryable: false,
         outOfStock: !hasMachine,
@@ -1613,6 +1613,59 @@ function hanamiWebStatusToState(status, { trial = null } = {}) {
         refreshing: false,
         webRegions: status.data || null,
     };
+}
+
+// Cloud Status của VSPhone/UGPhone giờ đọc API nội bộ Hanami Web (như VMOS),
+// không lấy tồn từ Meows nữa. Cache riêng theo service.
+const hanamiWebStateCache = new Map();
+const hanamiWebStatePromise = new Map();
+// Trang status poll mỗi 5s; Hanami Web không cần tươi đến vậy, cache 60s để tránh rate limit.
+const HANAMI_WEB_STATUS_TTL_MS = 60 * 1000;
+
+async function getHanamiWebCloudState(service, {
+    force = false,
+    ttlMs = VMOS_STATUS_TTL_MS,
+    fetcher = fetchHanamiWebStatus,
+    label = 'Cloud',
+} = {}) {
+    const now = Date.now();
+    const cached = hanamiWebStateCache.get(service);
+    if (!force && cached && now - cached.at < ttlMs) return cached.value;
+    if (hanamiWebStatePromise.has(service)) return hanamiWebStatePromise.get(service);
+
+    const promise = (async () => {
+        const base = {
+            source: HANAMI_WEB_STATUS_SOURCE,
+            status: 'offline',
+            message: '',
+            hasMachine: false,
+            retryable: true,
+            outOfStock: false,
+            stockType: 'trial',
+            checkedAt: new Date().toISOString(),
+            webRegions: null,
+            stale: false,
+            refreshing: false,
+        };
+        try {
+            const status = await fetcher({ service });
+            if (!status) {
+                return { ...base, message: `Chưa cấu hình cookie Hanami Web (Admin → Cookie) cho ${label}.` };
+            }
+            return { ...base, ...hanamiWebStatusToState(status, { label }) };
+        } catch (e) {
+            return { ...base, message: `Hanami Web (${label}): ${String(e.message || e).slice(0, 160)}` };
+        }
+    })();
+
+    hanamiWebStatePromise.set(service, promise);
+    try {
+        const value = await promise;
+        hanamiWebStateCache.set(service, { at: Date.now(), value });
+        return value;
+    } finally {
+        hanamiWebStatePromise.delete(service);
+    }
 }
 
 /** Chuyển tồn trial thành trạng thái hiển thị. Có ít nhất 1 model available mới coi là có máy. */
@@ -2152,8 +2205,9 @@ function vmosStateFromGist(saved, { stale = false, refreshing = false } = {}) {
 
 /**
  * Trạng thái cloudphone public: VMOS ưu tiên tồn trial API chính chủ, xác nhận bằng Hanami Web
- * khi có cookie, rồi mới fallback tồn cloud; VSPhone + UGPhone lấy từ Meows. Cache 5s: user gọi
- * lại sau 5s tự fetch, force=1 fetch ngay. Gist chỉ fallback khi API VMOS lỗi, giữ stockType.
+ * khi có cookie, rồi mới fallback tồn cloud; VSPhone + UGPhone đọc Hanami Web (như VMOS),
+ * không lấy tồn từ Meows nữa. Cache 5s (Hanami Web 60s): user gọi lại sau 5s tự fetch,
+ * force=1 fetch ngay. Gist chỉ fallback khi API VMOS lỗi, giữ stockType.
  */
 async function getCloudStatus({
     force = false,
@@ -2170,24 +2224,29 @@ async function getCloudStatus({
     if (cloudStatusPromise) return cloudStatusPromise;
 
     cloudStatusPromise = (async () => {
-        const [{ meows, source, errors }, vmos] = await Promise.all([
+        const [{ meows, source, errors }, vmos, vsphone, ugphone] = await Promise.all([
             statusFetcher(),
             vmosStateFetcher({ force, stockFetcher: vmosFetcher, ttlMs, store }),
+            getHanamiWebCloudState('vsphone', { force, ttlMs: HANAMI_WEB_STATUS_TTL_MS, label: 'VSPhone' }),
+            getHanamiWebCloudState('ugphone', { force, ttlMs: HANAMI_WEB_STATUS_TTL_MS, label: 'UGPhone' }),
         ]);
 
         meows.vmos = { ...meows.vmos, ...vmos, refreshing: !!force };
-        // VSPhone/UGPhone giữ nguyên dữ liệu do Meows trả về (không có API trial chính chủ).
+        // VSPhone/UGPhone lấy từ Hanami Web (như VMOS), không lấy tồn từ Meows nữa.
         if (meows.vmos.retryable && meows.vmos.message) errors.push(`VMOS Cloud API: ${meows.vmos.message}`);
+        for (const [name, item] of [['VSPhone', vsphone], ['UGPhone', ugphone]]) {
+            if (item.retryable && item.message) errors.push(`${name} Hanami Web: ${item.message}`);
+        }
 
         const value = {
             checkedAt: new Date().toISOString(),
             source,
             sourceTs: meows.ts,
             vmos: meows.vmos,
-            vsphone: meows.vsphone,
-            vsphone_11h: meows.vsphone_11h,
+            vsphone,
+            vsphone_11h: vsphone,
             umocloud: meows.umocloud,
-            ugphone: normalizeMeowsDevice(meows.ugphone),
+            ugphone,
             errors,
         };
         cloudStatusCache = { at: Date.now(), value };

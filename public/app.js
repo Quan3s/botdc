@@ -2768,7 +2768,7 @@ $$('[data-reg]').forEach(btn => btn.addEventListener('click', async () => {
   finally { btn.disabled = false; }
 }));
 
-const MEOWS_LABELS = { UG: 'UGPhone', VSVIP: 'VSPhone 8h', VS11H: 'VSPhone 11h', UMO: 'UmoCloud' };
+const MEOWS_LABELS = { UG: 'UGPhone', VSVIP: 'VSPhone 6h', VS11H: 'VSPhone 8-11h', UMO: 'UmoCloud' };
 
 function renderUmoSteps(steps) {
   return `<div class="umo-steps">${(steps || []).map(s => {
@@ -3126,7 +3126,7 @@ function setDeviceStatus(sel, device) {
   el.innerHTML = icon(online ? 'dot-online' : 'dot-offline', 12) + `<span>${esc(label + stock)}</span>`;
 }
 
-/** Số acc còn lại hiển thị ngay trên nút Mua nhanh (VSPhone 8h/11h, UmoCloud). */
+/** Số acc còn lại hiển thị ngay trên nút Mua nhanh (VSPhone 6h/8-11h, UmoCloud). */
 function updateStockCounts(data) {
   const map = {
     VSVIP: data.vsphone,

@@ -994,20 +994,20 @@ client.once('ready', async () => {
                 .addChoices({ name: 'UGPhone', value: 'UG' }, { name: 'VMOS', value: 'VM' }))
             .addStringOption(o => o.setName('server').setDescription('Khu vực (bắt buộc với UGPhone)').setRequired(false)
                 .addChoices({ name: 'Singapore', value: 'SG' }, { name: 'Hong Kong', value: 'HK' }, { name: 'Japan', value: 'JP' }, { name: 'Germany', value: 'DE' }, { name: 'US', value: 'US' })),
-        new SlashCommandBuilder().setName('asynctas').setDescription(`Mua nhanh UGPhone (${priceNow.UG} xu), VSPhone 8h (${priceNow.VSVIP} xu), VSPhone 11h (${priceNow.VS11H} xu) hoặc UmoCloud (${priceNow.UMO} xu)`.slice(0, 100))
+        new SlashCommandBuilder().setName('asynctas').setDescription(`Mua nhanh UGPhone (${priceNow.UG} xu), VSPhone 6h (${priceNow.VSVIP} xu), VSPhone 8-11h (${priceNow.VS11H} xu) hoặc UmoCloud (${priceNow.UMO} xu)`.slice(0, 100))
             .addStringOption(o => o.setName('provider').setDescription('Chọn dịch vụ').setRequired(true)
                 .addChoices(
                     { name: `UGPhone — ${priceNow.UG} xu`, value: 'UG' },
-                    { name: `VSPhone 8h — ${priceNow.VSVIP} xu`, value: 'VSVIP' },
-                    { name: `VSPhone 11h — ${priceNow.VS11H} xu`, value: 'VS11H' },
+                    { name: `VSPhone 6h — ${priceNow.VSVIP} xu`, value: 'VSVIP' },
+                    { name: `VSPhone 8-11h — ${priceNow.VS11H} xu`, value: 'VS11H' },
                     { name: `UmoCloud — ${priceNow.UMO} xu`, value: 'UMO' }
                 )),
-        new SlashCommandBuilder().setName('meows').setDescription(`(Lệnh cũ) Mua nhanh UGPhone (${priceNow.UG} xu), VSPhone 8h/11h hoặc UmoCloud`.slice(0, 100))
+        new SlashCommandBuilder().setName('meows').setDescription(`(Lệnh cũ) Mua nhanh UGPhone (${priceNow.UG} xu), VSPhone 6h/8-11h hoặc UmoCloud`.slice(0, 100))
             .addStringOption(o => o.setName('provider').setDescription('Chọn dịch vụ').setRequired(true)
                 .addChoices(
                     { name: `UGPhone — ${priceNow.UG} xu`, value: 'UG' },
-                    { name: `VSPhone 8h — ${priceNow.VSVIP} xu`, value: 'VSVIP' },
-                    { name: `VSPhone 11h — ${priceNow.VS11H} xu`, value: 'VS11H' },
+                    { name: `VSPhone 6h — ${priceNow.VSVIP} xu`, value: 'VSVIP' },
+                    { name: `VSPhone 8-11h — ${priceNow.VS11H} xu`, value: 'VS11H' },
                     { name: `UmoCloud — ${priceNow.UMO} xu`, value: 'UMO' }
                 )),
         new SlashCommandBuilder().setName('shop').setDescription('Xem danh sách hàng hoá và giá trong shop'),
@@ -1243,8 +1243,8 @@ function buildRegPanel(ownerId) {
             '',
             '**Mua nhanh ASYNCTAS**',
             `• UGPhone — ${prices.UG} xu`,
-            `• VSPhone 8h — ${prices.VSVIP} xu`,
-            `• VSPhone 11h — ${prices.VS11H} xu`,
+            `• VSPhone 6h — ${prices.VSVIP} xu`,
+            `• VSPhone 8-11h — ${prices.VS11H} xu`,
             `• UmoCloud — ${prices.UMO} xu`,
             '',
             '💰 Chỉ trừ xu khi tạo thành công.',
@@ -1263,15 +1263,15 @@ function buildRegPanel(ownerId) {
 
     const vsEmbed = new EmbedBuilder()
         .setTitle('VSPhone — Mua nhanh')
-        .setDescription(`Tài khoản VSPhone trả về ngay · **8h: ${prices.VSVIP} xu** · **11h: ${prices.VS11H} xu**`)
+        .setDescription(`Tài khoản VSPhone trả về ngay · **6h: ${prices.VSVIP} xu** · **8-11h: ${prices.VS11H} xu**`)
         .setColor(0x39F58A);
     if (logos.VS) vsEmbed.setThumbnail(logos.VS);
 
     const paidRow = new ActionRowBuilder().addComponents(
         regButton(`reg:vmos:${ownerId}`, `VMOS Cloud · ${prices.VM} xu`, ButtonStyle.Success, 'REG_EMOJI_VMOS', '🌐', false),
         regButton(`reg:meows-ug:${ownerId}`, `UGPhone · ${prices.UG} xu`, ButtonStyle.Primary, 'REG_EMOJI_UGPHONE', '🟢', false),
-        regButton(`reg:meows-vsvip:${ownerId}`, `VSPhone 8h · ${prices.VSVIP} xu`, ButtonStyle.Primary, 'REG_EMOJI_VSVIP', '💎', false),
-        regButton(`reg:meows-vs11h:${ownerId}`, `VSPhone 11h · ${prices.VS11H} xu`, ButtonStyle.Primary, 'REG_EMOJI_VSVIP', '💎', false),
+        regButton(`reg:meows-vsvip:${ownerId}`, `VSPhone 6h · ${prices.VSVIP} xu`, ButtonStyle.Primary, 'REG_EMOJI_VSVIP', '💎', false),
+        regButton(`reg:meows-vs11h:${ownerId}`, `VSPhone 8-11h · ${prices.VS11H} xu`, ButtonStyle.Primary, 'REG_EMOJI_VSVIP', '💎', false),
         regButton(`reg:meows-umo:${ownerId}`, `UmoCloud · ${prices.UMO} xu`, ButtonStyle.Secondary, 'REG_EMOJI_VMOS', '☁️', false)
     );
     const freeRow = new ActionRowBuilder().addComponents(
@@ -2177,8 +2177,8 @@ async function handleInteractionInner(interaction) {
                 .setTitle('📡 Cloud Status')
                 .setDescription([
                     deviceStatusLine('VMOS Cloud', data.vmos),
-                    deviceStatusLine('VSPhone 8h', data.vsphone),
-                    deviceStatusLine('VSPhone 11h', data.vsphone_11h),
+                    deviceStatusLine('VSPhone 6h', data.vsphone),
+                    deviceStatusLine('VSPhone 8-11h', data.vsphone_11h),
                     deviceStatusLine('UmoCloud', data.umocloud),
                     deviceStatusLine('UGPhone', data.ugphone),
                 ].join('\n'))

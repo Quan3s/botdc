@@ -1414,7 +1414,7 @@ router.post('/api/device/reg', requireAuth, ah(async (req, res) => {
     }
 }));
 
-// Mua device qua Meows (giá mặc định đọc từ economy: UGPhone, VSPhone 8h/11h, UmoCloud)
+// Mua device qua Meows (giá mặc định đọc từ economy: UGPhone, VSPhone 6h/8-11h, UmoCloud)
 router.post('/api/device/meows', requireAuth, ah(async (req, res) => {
     const provider = String(req.body.provider || '').toUpperCase();
     const cost = economy.snapshot().deviceCosts[provider];
