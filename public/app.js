@@ -4374,6 +4374,7 @@ async function loadDiscordStatus() {
         ? `${new Date(data.diag.lastDisconnectAt).toLocaleString('vi-VN')}${data.diag.lastDisconnectCode != null ? ` (code ${data.diag.lastDisconnectCode})` : ''}`
         : '—'],
       ['Lỗi cuối', data.diag?.lastError || '—'],
+      ['Login', `${data.diag?.loginAttempts ?? 0} lần${data.diag?.lastLoginError ? ` · lỗi: ${data.diag.lastLoginError}` : ''}`],
     ];
     info.innerHTML = rows.map(([k, v]) => `<div class="mini-row"><span>${esc(k)}</span><b>${esc(String(v))}</b></div>`).join('');
   } catch (err) {

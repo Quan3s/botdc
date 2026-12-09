@@ -83,6 +83,9 @@ const botDiag = {
     errors: 0,
     lastError: '',
     relogins: 0,
+    loginAttempts: 0,
+    lastLoginAt: null,
+    lastLoginError: '',
 };
 async function restartBot() {
     if (botRestarting) return { ok: false, message: 'Đang khởi động lại, chờ chút.' };
@@ -108,7 +111,7 @@ web.setBotControl({
         guilds: client.guilds.cache.size,
         channels: client.channels.cache.size,
         commands: client.application ? client.application.commands.cache.size : null,
-        restarting: botRestarting,
+        restarting: botRestarting || !!reloginPromise,
         diag: { ...botDiag },
     }),
     restart: () => restartBot(),
@@ -3234,16 +3237,31 @@ client.on('error', (err) => {
 const RELOGIN_MAX = 10;
 let reloginPromise = null;
 
+/** Không để destroy/login treo mãi (gateway chết im lặng). */
+function withTimeout(promise, ms, label) {
+    let timer;
+    return Promise.race([
+        Promise.resolve(promise),
+        new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`${label} quá ${Math.round(ms / 1000)}s`)), ms);
+        }),
+    ]).finally(() => clearTimeout(timer));
+}
+
 async function doRelogin(attempt = 1) {
     const delay = Math.min(5000 * attempt, 60000); // 5s, 10s, ... tối đa 60s
     console.log(`[BOT] Thử relogin lần ${attempt}/${RELOGIN_MAX} sau ${delay / 1000}s...`);
     await new Promise(r => setTimeout(r, delay));
+    botDiag.loginAttempts += 1;
+    botDiag.lastLoginAt = new Date().toISOString();
     try {
-        await client.destroy();
-        await client.login(process.env.DISCORD_TOKEN);
+        await withTimeout(client.destroy(), 15000, 'destroy');
+        await withTimeout(client.login(process.env.DISCORD_TOKEN), 60000, 'login');
         botDiag.relogins += 1;
+        botDiag.lastLoginError = '';
         console.log('[BOT] Relogin thành công.');
     } catch (err) {
+        botDiag.lastLoginError = String(err.message || err).slice(0, 300);
         console.error(`[BOT] Relogin thất bại (lần ${attempt}):`, err.message);
         if (attempt < RELOGIN_MAX) return doRelogin(attempt + 1);
         console.error('[BOT] Hết lần thử, dừng relogin.');
