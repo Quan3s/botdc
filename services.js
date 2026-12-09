@@ -1650,7 +1650,12 @@ async function getHanamiWebCloudState(service, {
         try {
             const status = await fetcher({ service });
             if (!status) {
-                return { ...base, message: `Chưa cấu hình cookie Hanami Web (Admin → Cookie) cho ${label}.` };
+                return {
+                    ...base,
+                    retryable: false,
+                    unconfigured: true,
+                    message: `Chưa cấu hình cookie Hanami Web (Admin → Cookie) cho ${label}.`,
+                };
             }
             return { ...base, ...hanamiWebStatusToState(status, { label }) };
         } catch (e) {

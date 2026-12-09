@@ -1331,6 +1331,8 @@ function publicCloudDevice(device) {
         status: device.status,
         hasMachine: !!device.hasMachine,
         retryable: !!device.retryable,
+        unconfigured: !!device.unconfigured,
+        message: device.message ? String(device.message) : '',
         checkedAt: device.checkedAt || null,
         // Tồn kho còn lại (Meows trả readyCount) để web hiện số acc trên nút Mua nhanh.
         readyCount: publicCloudCount(device.readyCount),

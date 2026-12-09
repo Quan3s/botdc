@@ -3116,12 +3116,16 @@ function stopCloudStatusPolling() {
 function setDeviceStatus(sel, device) {
   const el = $(sel);
   if (!el) return;
+  const unconfigured = !!(device && device.unconfigured);
   const retrying = !!(device && device.retryable);
   const online = device && device.status === 'online' && !retrying;
   el.className = `status-badge ${online ? 'online' : 'offline'}`;
   if (retrying) el.className = 'status-badge retrying';
+  el.title = device && device.message ? String(device.message) : '';
   const ready = device && device.readyCount != null ? Number(device.readyCount) : null;
-  const label = t(online ? 'status.hasMachine' : retrying ? 'status.retrying' : 'status.noMachine');
+  const label = t(online ? 'status.hasMachine'
+    : unconfigured ? 'status.unconfigured'
+      : retrying ? 'status.retrying' : 'status.noMachine');
   const stock = Number.isFinite(ready) ? ` · ${t('status.readyCount', { count: num(ready) })}` : '';
   el.innerHTML = icon(online ? 'dot-online' : 'dot-offline', 12) + `<span>${esc(label + stock)}</span>`;
 }
