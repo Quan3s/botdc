@@ -953,7 +953,7 @@ function loadAdminPanel(name) {
     loadHanamiWebCookie().catch(() => {});
     load2KKey().catch(() => {});
     loadCtvmKey().catch(() => {});
-  } else if (name === 'discord') loadDiscordStatus().catch(() => {});
+  } else if (name === 'discord') { loadDiscordStatus().catch(() => {}); loadServerLog().catch(() => {}); }
   else if (name === 'giftcode') { giftKindFields(); loadGiftEvents().catch(() => {}); }
   else if (name === 'terminal') $('#admin-terminal-cmd')?.focus();
   else if (name === 'google') loadAdminGmail().catch(err => toast(err.message, 'error'));
@@ -4488,6 +4488,36 @@ async function loadCookieStatus() {
 }
 
 $('#cookie-status-check').addEventListener('click', () => loadCookieStatus().catch(() => {}));
+
+async function loadServerLog() {
+  const out = $('#admin-log-output');
+  if (!out) return;
+  try {
+    const response = await fetch('/api/admin/logs?limit=400', { credentials: 'same-origin' });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    out.textContent = (await response.text()) || '(chưa có log)';
+    out.scrollTop = out.scrollHeight;
+  } catch (err) {
+    out.textContent = `Không tải được log: ${err.message}`;
+  }
+}
+
+$('#admin-log-refresh').addEventListener('click', () => loadServerLog());
+$('#admin-log-copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('#admin-log-output').textContent);
+    toast('Đã copy raw log.', 'ok');
+  } catch (err) {
+    toast('Không copy được, chọn log và copy thủ công.', 'warn');
+  }
+});
+$('#admin-log-clear').addEventListener('click', async () => {
+  if (!window.confirm('Xoá log trong bộ nhớ?')) return;
+  try {
+    await api('/api/admin/logs', { method: 'DELETE' });
+    $('#admin-log-output').textContent = '';
+  } catch (err) { toast(err.message, 'error'); }
+});
 
 $('#discord-status-refresh').addEventListener('click', () => loadDiscordStatus().catch(() => {}));
 $('#discord-restart-btn').addEventListener('click', async e => {

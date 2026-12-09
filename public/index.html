@@ -1541,6 +1541,17 @@
               <div id="discord-restart-result" class="result-box hidden"></div>
             </div>
           </div>
+
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="chart"></span><span>Server log</span></h3><span class="pill">raw log</span></div>
+            <p class="muted">Log gần nhất của tiến trình này (tối đa 800 dòng, mất khi restart). Khuyên dùng <b>raw log</b> khi cần copy nguyên văn để debug.</p>
+            <div class="device-actions">
+              <button id="admin-log-refresh" class="btn btn-soft"><span class="ico" data-icon="refresh"></span><span>Làm mới</span></button>
+              <button id="admin-log-copy" class="btn btn-primary"><span class="ico" data-icon="copy"></span><span>Copy raw log</span></button>
+              <button id="admin-log-clear" class="btn btn-danger"><span class="ico" data-icon="trash"></span><span>Xoá</span></button>
+            </div>
+            <pre id="admin-log-output" class="terminal-output">Bấm Làm mới để tải log…</pre>
+          </div>
         </div>
         </div>
       </section>

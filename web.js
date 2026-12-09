@@ -23,6 +23,7 @@ const gmailTasks = require('./gmail-tasks');
 const meowsShop = require('./meows-shop');
 const giftcodes = require('./giftcodes');
 const notifications = require('./notifications');
+const logBuffer = require('./log-buffer');
 const twofa = require('./twofa');
 const invites = require('./invites');
 const acapcha = require('./acapcha');
@@ -2423,6 +2424,18 @@ router.delete('/api/admin/giftcodes/events/:code', requireAdmin, ah(async (req, 
     const removed = await giftcodes.removeEvent(req.params.code);
     if (!removed) return res.status(404).json({ error: 'Không tìm thấy event giftcode.' });
     hook('web:admin:giftcode:event-remove', { code: req.params.code, by: req.webUser.id });
+    res.json({ ok: true });
+}));
+
+// ==================== ADMIN: SERVER LOG ====================
+// Raw log gần nhất của tiến trình (buffer trong bộ nhớ, tối đa 800 dòng).
+router.get('/api/admin/logs', requireAdmin, ah(async (req, res) => {
+    const limit = Math.max(20, Math.min(logBuffer.MAX_LINES, Number(req.query.limit) || 300));
+    res.type('text/plain; charset=utf-8').send(logBuffer.read(limit));
+}));
+
+router.delete('/api/admin/logs', requireAdmin, ah(async (req, res) => {
+    logBuffer.clear();
     res.json({ ok: true });
 }));
 

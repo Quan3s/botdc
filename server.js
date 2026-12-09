@@ -1,4 +1,5 @@
 require('dotenv').config();
+require('./log-buffer'); // bắt log sớm để Admin → Discord xem được
 const express = require('express');
 const crypto = require('crypto');
 const path = require('path');
