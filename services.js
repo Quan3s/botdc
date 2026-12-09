@@ -1659,7 +1659,17 @@ async function getHanamiWebCloudState(service, {
             }
             return { ...base, ...hanamiWebStatusToState(status, { label }) };
         } catch (e) {
-            return { ...base, message: `Hanami Web (${label}): ${String(e.message || e).slice(0, 160)}` };
+            const text = String(e.message || e);
+            // Hết phiên (code 7 / 401 / 403) thì thử lại không ích gì: cần dán cookie mới.
+            const authError = /401|403|đăng nhập|dang nhap|hết hạn|het han|cookie|không hợp lệ|khong hop le/i.test(text);
+            return {
+                ...base,
+                retryable: !authError,
+                unconfigured: authError,
+                message: authError
+                    ? `Hanami Web (${label}) hết phiên đăng nhập — dán lại cookie trong Admin → Cookie. (${text.slice(0, 120)})`
+                    : `Hanami Web (${label}): ${text.slice(0, 160)}`,
+            };
         }
     })();
 

@@ -74,6 +74,16 @@ const client = new Client({
 
 // Cho Admin (web) xem trạng thái và khởi động lại Discord client.
 let botRestarting = false;
+// Chẩn đoán kết nối Discord, hiện trong Admin → Discord (không cần đọc log Render).
+const botDiag = {
+    disconnects: 0,
+    lastDisconnectAt: null,
+    lastDisconnectCode: null,
+    lastDisconnectReason: '',
+    errors: 0,
+    lastError: '',
+    relogins: 0,
+};
 async function restartBot() {
     if (botRestarting) return { ok: false, message: 'Đang khởi động lại, chờ chút.' };
     if (!process.env.DISCORD_TOKEN) throw new Error('Thiếu DISCORD_TOKEN.');
@@ -99,6 +109,7 @@ web.setBotControl({
         channels: client.channels.cache.size,
         commands: client.application ? client.application.commands.cache.size : null,
         restarting: botRestarting,
+        diag: { ...botDiag },
     }),
     restart: () => restartBot(),
     runCommand: (line, webUser) => runBotTerminal(line, webUser),
@@ -3190,10 +3201,18 @@ if (process.env.DISABLE_BOT === '1') {
 // AUTO REJOIN — tự reconnect khi bị disconnect
 // ==========================================
 client.on('disconnect', () => {
+    botDiag.disconnects += 1;
+    botDiag.lastDisconnectAt = new Date().toISOString();
+    botDiag.lastDisconnectCode = null;
+    botDiag.lastDisconnectReason = 'disconnect event';
     console.warn('[BOT] Bị disconnect. Đang thử reconnect...');
 });
 
 client.on('shardDisconnect', (event, shardId) => {
+    botDiag.disconnects += 1;
+    botDiag.lastDisconnectAt = new Date().toISOString();
+    botDiag.lastDisconnectCode = event && event.code != null ? event.code : null;
+    botDiag.lastDisconnectReason = String((event && event.reason) || `shard ${shardId}`);
     console.warn(`[BOT] Shard ${shardId} disconnect (code ${event.code}). Đang thử reconnect...`);
 });
 
@@ -3206,6 +3225,8 @@ client.on('shardResume', (shardId, replayedEvents) => {
 });
 
 client.on('error', (err) => {
+    botDiag.errors += 1;
+    botDiag.lastError = String((err && err.message) || err).slice(0, 300);
     console.error('[BOT] Lỗi client:', err.message);
 });
 
@@ -3220,6 +3241,7 @@ async function doRelogin(attempt = 1) {
     try {
         await client.destroy();
         await client.login(process.env.DISCORD_TOKEN);
+        botDiag.relogins += 1;
         console.log('[BOT] Relogin thành công.');
     } catch (err) {
         console.error(`[BOT] Relogin thất bại (lần ${attempt}):`, err.message);

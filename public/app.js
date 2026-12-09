@@ -4369,6 +4369,11 @@ async function loadDiscordStatus() {
       ['Channels', data.channels ?? '—'],
       ['Slash commands', data.commands ?? '—'],
       ['Đang restart', data.restarting ? 'Có' : 'Không'],
+      ['Ngắt kết nối', `${data.diag?.disconnects ?? 0} · relogin ${data.diag?.relogins ?? 0} · lỗi ${data.diag?.errors ?? 0}`],
+      ['Lần ngắt cuối', data.diag?.lastDisconnectAt
+        ? `${new Date(data.diag.lastDisconnectAt).toLocaleString('vi-VN')}${data.diag.lastDisconnectCode != null ? ` (code ${data.diag.lastDisconnectCode})` : ''}`
+        : '—'],
+      ['Lỗi cuối', data.diag?.lastError || '—'],
     ];
     info.innerHTML = rows.map(([k, v]) => `<div class="mini-row"><span>${esc(k)}</span><b>${esc(String(v))}</b></div>`).join('');
   } catch (err) {
