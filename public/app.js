@@ -4362,7 +4362,7 @@ async function loadDiscordStatus() {
     pill.textContent = data.ready ? 'Online' : 'Offline';
     const rows = [
       ['Tài khoản', data.tag || '—'],
-      ['WS status', data.wsStatus != null ? String(data.wsStatus) : '—'],
+      ['WS status', data.wsStatus != null ? `${data.wsStatus}${data.wsDestroyed ? ' (destroyed)' : ''}` : '—'],
       ['Ping', data.ping != null ? `${data.ping} ms` : '—'],
       ['Uptime', data.uptimeMs ? formatUptime(data.uptimeMs) : '—'],
       ['Servers', data.guilds ?? '—'],
@@ -4374,7 +4374,7 @@ async function loadDiscordStatus() {
         ? `${new Date(data.diag.lastDisconnectAt).toLocaleString('vi-VN')}${data.diag.lastDisconnectCode != null ? ` (code ${data.diag.lastDisconnectCode})` : ''}`
         : '—'],
       ['Lỗi cuối', data.diag?.lastError || '—'],
-      ['Login', `${data.diag?.loginAttempts ?? 0} lần${data.diag?.lastLoginError ? ` · lỗi: ${data.diag.lastLoginError}` : ''}`],
+      ['Restart process', `${data.diag?.restarts ?? 0} lần${data.diag?.lastRestartAt ? ` · cuối ${new Date(data.diag.lastRestartAt).toLocaleTimeString('vi-VN')}` : ''}${data.supervised ? '' : ' · chưa có supervisor'}`],
     ];
     info.innerHTML = rows.map(([k, v]) => `<div class="mini-row"><span>${esc(k)}</span><b>${esc(String(v))}</b></div>`).join('');
   } catch (err) {

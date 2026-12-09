@@ -73,8 +73,10 @@ const client = new Client({
     rest: { timeout: 15000, retries: 5 },
 });
 
-// Cho Admin (web) xem trạng thái và khởi động lại Discord client.
+// Cho Admin (web) xem trạng thái và khởi động lại bot.
 let botRestarting = false;
+// Render (hoặc supervisor do người dùng bật) sẽ khởi động lại process khi exit.
+const supervised = process.env.RENDER === 'true' || !!process.env.RENDER_SERVICE_ID || process.env.BOT_SUPERVISED === '1';
 // Chẩn đoán kết nối Discord, hiện trong Admin → Discord (không cần đọc log Render).
 const botDiag = {
     disconnects: 0,
@@ -83,19 +85,31 @@ const botDiag = {
     lastDisconnectReason: '',
     errors: 0,
     lastError: '',
-    relogins: 0,
-    loginAttempts: 0,
-    lastLoginAt: null,
-    lastLoginError: '',
+    restarts: 0,
+    lastRestartAt: null,
 };
+
+/**
+ * client.destroy() là không thể phục hồi (isReady luôn false sau đó), nên
+ * "restart" = thoát process để Render/supervisor khởi động lại sạch sẽ.
+ */
+function scheduleProcessRestart(reason) {
+    botDiag.restarts += 1;
+    botDiag.lastRestartAt = new Date().toISOString();
+    if (!supervised) {
+        console.error(`[BOT] ${reason}. Không có supervisor (RENDER/BOT_SUPERVISED) nên không tự restart.`);
+        return { ok: false, message: `${reason}. Không có supervisor để tự restart - hãy chạy lại bot thủ công.` };
+    }
+    console.error(`[BOT] ${reason} → thoát process để supervisor restart.`);
+    setTimeout(() => process.exit(1), 800).unref?.();
+    return { ok: true, message: 'Đang khởi động lại process bot…' };
+}
+
 async function restartBot() {
     if (botRestarting) return { ok: false, message: 'Đang khởi động lại, chờ chút.' };
-    if (!process.env.DISCORD_TOKEN) throw new Error('Thiếu DISCORD_TOKEN.');
     botRestarting = true;
     try {
-        await client.destroy();
-        await client.login(process.env.DISCORD_TOKEN);
-        return { ok: true, message: 'Đã đăng nhập lại Discord.' };
+        return scheduleProcessRestart('Admin yêu cầu khởi động lại bot');
     } finally {
         botRestarting = false;
     }
@@ -105,6 +119,7 @@ web.setBotControl({
     status: () => ({
         ready: client.isReady(),
         wsStatus: client.ws ? client.ws.status : null,
+        wsDestroyed: client.ws ? !!client.ws.destroyed : null,
         tag: client.user ? client.user.tag : null,
         id: client.user ? client.user.id : null,
         ping: client.ws ? client.ws.ping : null,
@@ -112,7 +127,8 @@ web.setBotControl({
         guilds: client.guilds.cache.size,
         channels: client.channels.cache.size,
         commands: client.application ? client.application.commands.cache.size : null,
-        restarting: botRestarting || !!reloginPromise,
+        restarting: botRestarting,
+        supervised,
         diag: { ...botDiag },
     }),
     restart: () => restartBot(),
@@ -199,18 +215,6 @@ function deviceStatusLine(label, device) {
     const msg = device && device.message ? String(device.message).slice(0, 120) : '';
     return `${icon} **${label}**: ${stateText}${msg ? ` — ${msg}` : ''}`;
 }
-
-// heartbeat watchdog: nếu bot im lặng quá 2 phút -> relogin
-const HEARTBEAT_TIMEOUT = 2 * 60 * 1000;
-let _heartbeatTimer = null;
-function resetHeartbeat() {
-    if (_heartbeatTimer) clearTimeout(_heartbeatTimer);
-    _heartbeatTimer = setTimeout(() => {
-        console.warn('[BOT] Heartbeat timeout — bot có thể offline, relogin...');
-        safeRelogin();
-    }, HEARTBEAT_TIMEOUT);
-}
-
 
 // Hàm sinh Gift Code (8 ký tự bao gồm ký tự đặc biệt)
 function generateGiftCode() {
@@ -889,11 +893,8 @@ async function updateLeaderboard() {
     }
 }
 
-client.on('shardReady', () => resetHeartbeat());
-client.on('shardResume', (id, r) => { console.log(`[BOT] Shard ${id} resume OK (${r} events).`); resetHeartbeat(); });
-client.on('interactionCreate', () => resetHeartbeat());
+client.on('shardResume', (id, r) => { console.log(`[BOT] Shard ${id} resume OK (${r} events).`); });
 client.on('messageCreate', (message) => {
-    resetHeartbeat();
     hook('bot:message', {
         id: message.id, authorId: message.author && message.author.id,
         channelId: message.channelId, guildId: message.guildId,
@@ -902,7 +903,6 @@ client.on('messageCreate', (message) => {
 });
 
 client.once('ready', async () => {
-    resetHeartbeat(); // bắt đầu watchdog ngay khi bot sẵn sàng
     hook('bot:ready', { botId: client.user.id, username: client.user.username, at: new Date().toISOString() });
     // Tự dọn xu Gmail bị kẹt ở key web_<id> sau khi user đã /connect.
     try {
@@ -3196,7 +3196,7 @@ if (process.env.DISABLE_BOT === '1') {
     // Promise.resolve().then() bắt cả lỗi sync lẫn reject từ client.login().
     Promise.resolve().then(() => client.login(process.env.DISCORD_TOKEN)).catch(err => {
         console.error('[BOT] Đăng nhập thất bại:', (err && err.message) || err);
-        safeRelogin(1);
+        // Watchdog sẽ restart process nếu 2 phút vẫn không ready.
     });
 }
 
@@ -3234,64 +3234,31 @@ client.on('error', (err) => {
     console.error('[BOT] Lỗi client:', err.message);
 });
 
-// fallback: nếu ws chết hoàn toàn thì destroy + login lại
-const RELOGIN_MAX = 10;
-let reloginPromise = null;
-
-/** Không để destroy/login treo mãi (gateway chết im lặng). */
-function withTimeout(promise, ms, label) {
-    let timer;
-    return Promise.race([
-        Promise.resolve(promise),
-        new Promise((_, reject) => {
-            timer = setTimeout(() => reject(new Error(`${label} quá ${Math.round(ms / 1000)}s`)), ms);
-        }),
-    ]).finally(() => clearTimeout(timer));
-}
-
-async function doRelogin(attempt = 1) {
-    const delay = Math.min(5000 * attempt, 60000); // 5s, 10s, ... tối đa 60s
-    console.log(`[BOT] Thử relogin lần ${attempt}/${RELOGIN_MAX} sau ${delay / 1000}s...`);
-    await new Promise(r => setTimeout(r, delay));
-    botDiag.loginAttempts += 1;
-    botDiag.lastLoginAt = new Date().toISOString();
-    try {
-        await withTimeout(client.destroy(), 15000, 'destroy');
-        await withTimeout(client.login(process.env.DISCORD_TOKEN), 60000, 'login');
-        botDiag.relogins += 1;
-        botDiag.lastLoginError = '';
-        console.log('[BOT] Relogin thành công.');
-    } catch (err) {
-        botDiag.lastLoginError = String(err.message || err).slice(0, 300);
-        console.error(`[BOT] Relogin thất bại (lần ${attempt}):`, err.message);
-        if (attempt < RELOGIN_MAX) return doRelogin(attempt + 1);
-        console.error('[BOT] Hết lần thử, dừng relogin.');
-    }
-}
-
-/** Chỉ 1 chuỗi relogin tại một thời điểm (INVALIDATED + watchdog không giẫm nhau). */
-function safeRelogin(attempt = 1) {
-    if (reloginPromise) return reloginPromise;
-    reloginPromise = doRelogin(attempt).finally(() => { reloginPromise = null; });
-    return reloginPromise;
-}
-
+// KHÔNG destroy + login lại: client.destroy() là vĩnh viễn (ws.destroyed = true,
+// isReady() luôn false). Discord.js tự reconnect/identify; nếu 2 phút vẫn không
+// ready thì restart cả process (khi có supervisor).
 client.ws.on('INVALIDATED', () => {
-    console.error('[BOT] Session bị invalidate — relogin...');
-    safeRelogin();
+    botDiag.lastError = 'Gateway session invalidated';
+    console.error('[BOT] Session bị invalidate - discord.js sẽ tự identify lại. Nếu 2 phút vẫn không ready, watchdog sẽ restart process.');
 });
 
-// Watchdog: gateway "zombie" (có user/ping nhưng isReady=false) thì ép relogin.
-// Chỉ chạy khi bot được bật và có token; 2 phút mất ready mới can thiệp.
 let notReadySince = 0;
+let lastWatchdogLog = 0;
 setInterval(() => {
     if (process.env.DISABLE_BOT === '1' || !process.env.DISCORD_TOKEN) return;
-    if (client.isReady()) { notReadySince = 0; return; }
+    if (client.isReady()) {
+        notReadySince = 0;
+        lastWatchdogLog = 0;
+        return;
+    }
     if (!notReadySince) notReadySince = Date.now();
-    if (Date.now() - notReadySince < 2 * 60 * 1000) return;
-    console.warn(`[BOT] Watchdog: bot không ready ${Math.round((Date.now() - notReadySince) / 1000)}s (ws status=${client.ws?.status}), relogin...`);
-    notReadySince = Date.now();
-    safeRelogin(1).catch(() => {});
+    const downMs = Date.now() - notReadySince;
+    if (downMs < 2 * 60 * 1000) return;
+    if (Date.now() - lastWatchdogLog < 5 * 60 * 1000) return;
+    lastWatchdogLog = Date.now();
+    const reason = `Watchdog: bot không ready ${Math.round(downMs / 1000)}s (ws status=${client.ws?.status}, destroyed=${!!client.ws?.destroyed})`;
+    console.warn(`[BOT] ${reason}`);
+    if (supervised) scheduleProcessRestart(reason);
 }, 60 * 1000).unref?.();
 
 // bắt unhandledRejection để bot không crash
