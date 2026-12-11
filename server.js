@@ -1019,17 +1019,15 @@ client.once('clientReady', async () => {
                 .addChoices({ name: 'UGPhone', value: 'UG' }, { name: 'VMOS', value: 'VM' }, { name: 'VSPhone - 100 xu', value: 'VS' }))
             .addStringOption(o => o.setName('server').setDescription('Khu vực (bắt buộc với UGPhone)').setRequired(false)
                 .addChoices({ name: 'Singapore', value: 'SG' }, { name: 'Hong Kong', value: 'HK' }, { name: 'Japan', value: 'JP' }, { name: 'Germany', value: 'DE' }, { name: 'US', value: 'US' })),
-        new SlashCommandBuilder().setName('asynctas').setDescription(`Mua nhanh UGPhone (${priceNow.UG} xu) hoặc UmoCloud (${priceNow.UMO} xu)`.slice(0, 100))
+        new SlashCommandBuilder().setName('asynctas').setDescription(`Mua nhanh UGPhone (${priceNow.UG} xu)`.slice(0, 100))
             .addStringOption(o => o.setName('provider').setDescription('Chọn dịch vụ').setRequired(true)
                 .addChoices(
-                    { name: `UGPhone — ${priceNow.UG} xu`, value: 'UG' },
-                    { name: `UmoCloud — ${priceNow.UMO} xu`, value: 'UMO' }
+                    { name: `UGPhone — ${priceNow.UG} xu`, value: 'UG' }
                 )),
-        new SlashCommandBuilder().setName('meows').setDescription(`(Lệnh cũ) Mua nhanh UGPhone (${priceNow.UG} xu) hoặc UmoCloud`.slice(0, 100))
+        new SlashCommandBuilder().setName('meows').setDescription(`(Lệnh cũ) Mua nhanh UGPhone (${priceNow.UG} xu)`.slice(0, 100))
             .addStringOption(o => o.setName('provider').setDescription('Chọn dịch vụ').setRequired(true)
                 .addChoices(
-                    { name: `UGPhone — ${priceNow.UG} xu`, value: 'UG' },
-                    { name: `UmoCloud — ${priceNow.UMO} xu`, value: 'UMO' }
+                    { name: `UGPhone — ${priceNow.UG} xu`, value: 'UG' }
                 )),
         new SlashCommandBuilder().setName('shop').setDescription('Xem danh sách hàng hoá và giá trong shop'),
         new SlashCommandBuilder().setName('connect').setDescription('Liên kết tài khoản web với Discord để đồng bộ coin')
@@ -1272,7 +1270,7 @@ function buildRegPanel(ownerId) {
             '',
             '**Mua nhanh ASYNCTAS**',
             `• UGPhone — ${prices.UG} xu`,
-            `• UmoCloud — ${prices.UMO} xu`,
+            `• VSPhone — ${prices.VS || 100} xu`,
             '',
             '💰 Chỉ trừ xu khi tạo thành công.',
             '',
@@ -1297,7 +1295,7 @@ function buildRegPanel(ownerId) {
     const paidRow = new ActionRowBuilder().addComponents(
         regButton(`reg:vmos:${ownerId}`, `VMOS Cloud · ${prices.VM} xu`, ButtonStyle.Success, 'REG_EMOJI_VMOS', '🌐', false),
         regButton(`reg:meows-ug:${ownerId}`, `UGPhone · ${prices.UG} xu`, ButtonStyle.Primary, 'REG_EMOJI_UGPHONE', '🟢', false),
-        regButton(`reg:meows-umo:${ownerId}`, `UmoCloud · ${prices.UMO} xu`, ButtonStyle.Secondary, 'REG_EMOJI_VMOS', '☁️', false)
+        regButton(`reg:vsphone:${ownerId}`, `VSPhone · ${prices.VS || 100} xu`, ButtonStyle.Primary, 'REG_EMOJI_VSVIP', '💎', false)
     );
     const freeRow = new ActionRowBuilder().addComponents(
         regButton(`reg:vmos-free:${ownerId}`, 'VMOS Free · 0 xu', ButtonStyle.Secondary, 'REG_EMOJI_VMOS', '🌐', false)
@@ -1364,6 +1362,32 @@ async function claimFreeDeviceForUser(interaction, userId) {
 /** Dùng chung cho /vmosfree và nút VMOS Free trong /reg. */
 async function claimVmosFreeForUser(interaction, userId) {
     return claimFreeDeviceForUser(interaction, userId);
+}
+
+/** VSPhone: mua account từ shop Hanami (/dev/create_order, product id cấu hình) - trừ 100 xu khi thành công. */
+async function regVsphoneAccount(interaction, userId) {
+    const cost = economy.snapshot().deviceCosts.VS || 100;
+    const balance = await db.getCoins(userId);
+    if (balance < cost) return interaction.editReply({ content: `❌ Không đủ xu (cần ${cost}). Số dư: ${balance} xu.` });
+
+    const productId = String(process.env.HANAMI_VS_PRODUCT_ID || '14').trim();
+    const order = await services.buyHanamiProduct({ productId, quantity: 1 });
+    if (!order.orderId) throw new Error('Hanami không trả order_id.');
+    const done = await services.waitHanamiOrder(order.orderId, { timeoutMs: 60000 });
+    const accounts = Array.isArray(done.accounts) ? done.accounts.filter(Boolean) : [];
+    if (String(done.status || '').toLowerCase() !== 'completed' || !accounts.length) {
+        throw new Error(`Đơn Hanami ${done.order_id || order.orderId}: ${done.status || 'pending'} - chưa nhận được account. Không trừ xu.`);
+    }
+
+    const newBalance = await db.updateCoins(userId, -cost);
+    return sendAccountWithCopy(interaction, {
+        header: `Mua VSPhone thành công! (Đã trừ ${cost} xu)`,
+        copyText: accounts.join('\n'),
+        lines: [
+            `🧾 Đơn Hanami: \`${done.order_id || order.orderId}\``,
+            `💰 Số dư còn lại: **${newBalance} xu**`,
+        ],
+    });
 }
 
 async function regVmos(interaction, userId) {
@@ -1477,7 +1501,7 @@ async function handleRegButton(interaction) {
         else if (service === 'meows-ug') await buyMeowsForUser(interaction, userId, 'UG');
         else if (service === 'meows-vsvip') await buyMeowsForUser(interaction, userId, 'VSVIP');
         else if (service === 'meows-vs11h') await buyMeowsForUser(interaction, userId, 'VS11H');
-        else if (service === 'meows-umo') await buyMeowsForUser(interaction, userId, 'UMO');
+        else if (service === 'vsphone') await regVsphoneAccount(interaction, userId);
         else await interaction.editReply({ content: '🚧 Dịch vụ này sắp có.' });
         const prices = economy.snapshot().deviceCosts;
         const regCost = service === 'meows-ug' ? prices.UG
