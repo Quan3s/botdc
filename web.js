@@ -379,7 +379,79 @@ router.use(express.json({
 }));
 router.use(express.urlencoded({ extended: true }));
 
-// nạp user từ cookie cho mọi request
+// ==================== DEVELOPER API TOKEN ====================
+// Token gọi API bằng danh tính của user. Chỉ lưu hash; IP trắng theo token,
+// danh sách rỗng = cho phép tất cả (0.0.0.0/0). Không dùng để mua device/cloud.
+const DEV_API_TOKENS_KV = 'dev_api_tokens';
+
+async function readDevTokens() {
+    try {
+        const raw = await db.getKv(DEV_API_TOKENS_KV);
+        const list = raw ? JSON.parse(raw) : [];
+        return Array.isArray(list) ? list.filter(t => t && t.id && t.hash && t.userId) : [];
+    } catch (e) { return []; }
+}
+
+async function writeDevTokens(list) {
+    await db.setKv(DEV_API_TOKENS_KV, JSON.stringify((list || []).slice(-500)));
+}
+
+function devApiTokenFrom(req) {
+    const auth = String(req.get('authorization') || '');
+    const bearer = /^Bearer\s+(.+)$/i.exec(auth);
+    if (bearer) return bearer[1].trim();
+    return String(req.get('x-api-key') || '').trim();
+}
+
+function normalizeIp(value) {
+    let ip = String(value || '').trim();
+    if (ip.startsWith('::ffff:')) ip = ip.slice(7);
+    if (ip === '::1') ip = '127.0.0.1';
+    return ip;
+}
+
+function ipv4ToInt(ip) {
+    const parts = String(ip || '').split('.').map(Number);
+    if (parts.length !== 4 || parts.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    return (((parts[0] << 24) >>> 0) + (parts[1] << 16) + (parts[2] << 8) + parts[3]) >>> 0;
+}
+
+function ipMatches(clientIp, rule) {
+    const ip = normalizeIp(clientIp);
+    const target = String(rule || '').trim();
+    if (!target) return false;
+    if (target.includes('/')) {
+        const [base, bitsRaw] = target.split('/');
+        const bits = Number(bitsRaw);
+        const a = ipv4ToInt(ip);
+        const b = ipv4ToInt(normalizeIp(base));
+        if (a === null || b === null || !Number.isInteger(bits) || bits < 0 || bits > 32) return false;
+        const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
+        return ((a & mask) >>> 0) === ((b & mask) >>> 0);
+    }
+    return normalizeIp(target) === ip;
+}
+
+/** Danh sách rỗng = toàn bộ IP (0.0.0.0/0). */
+function ipAllowed(clientIp, list) {
+    const rules = Array.isArray(list) ? list : [];
+    if (!rules.length) return true;
+    return rules.some(rule => ipMatches(clientIp, rule));
+}
+
+function normalizeIps(raw) {
+    const list = Array.isArray(raw) ? raw : String(raw || '').split(/[\s,;]+/);
+    const out = [];
+    for (const item of list) {
+        const value = String(item || '').trim();
+        if (!value) continue;
+        if (!/^[0-9a-fA-F:.]+(\/\d{1,3})?$/.test(value)) throw new Error(`IP không hợp lệ: ${value}`);
+        if (!out.includes(value)) out.push(value);
+    }
+    return out.slice(0, 50);
+}
+
+// nạp user từ cookie (hoặc Developer API token) cho mọi request
 router.use(ah(async (req, res, next) => {
     req.webUser = null;
     req.sessionId = null;
@@ -401,7 +473,68 @@ router.use(ah(async (req, res, next) => {
             }
         }
     }
+
+    if (!req.webUser) {
+        const token = devApiTokenFrom(req);
+        if (token) {
+            const record = (await readDevTokens()).find(t => !t.revokedAt && t.hash === sha256(token));
+            if (!record) return res.status(401).json({ error: 'API token không hợp lệ hoặc đã bị thu hồi.' });
+            if (!ipAllowed(req.ip, record.ips)) {
+                return res.status(403).json({ error: `IP ${req.ip || '?'} không nằm trong danh sách trắng của token.` });
+            }
+            if (!rateLimit(`devapi:${record.id}`, 120, 60 * 1000)) {
+                return res.status(429).json({ error: 'Quá nhiều request, chậm lại một chút.' });
+            }
+            const user = await db.getWebUserById(record.userId);
+            if (!user) return res.status(401).json({ error: 'Tài khoản của token không tồn tại.' });
+            req.webUser = user;
+            req.devApiToken = { id: record.id, name: record.name };
+            if (/^\/api\/device\/buycloud/.test(req.path)) {
+                return res.status(403).json({ error: 'Developer API không được dùng để mua device/cloud. Mua account vẫn được.' });
+            }
+        }
+    }
     next();
+}));
+
+// Quản lý token: tạo/list/thu hồi (token chỉ hiện 1 lần khi tạo).
+router.get('/api/devapi/tokens', requireAuth, ah(async (req, res) => {
+    const tokens = (await readDevTokens())
+        .filter(t => String(t.userId) === String(req.webUser.id) && !t.revokedAt)
+        .map(t => ({ id: t.id, name: t.name, prefix: t.prefix, ips: t.ips || [], createdAt: t.createdAt }));
+    res.json({ tokens });
+}));
+
+router.post('/api/devapi/tokens', requireAuth, ah(async (req, res) => {
+    const name = String(req.body.name || '').trim().slice(0, 60) || 'API token';
+    let ips;
+    try { ips = normalizeIps(req.body.ips); } catch (e) { return res.status(400).json({ error: e.message }); }
+    const token = `asynctas_${crypto.randomBytes(24).toString('hex')}`;
+    const record = {
+        id: randomId(),
+        userId: String(req.webUser.id),
+        name,
+        hash: sha256(token),
+        prefix: token.slice(0, 16),
+        ips,
+        createdAt: new Date().toISOString(),
+        revokedAt: null,
+    };
+    const list = await readDevTokens();
+    list.push(record);
+    await writeDevTokens(list);
+    hook('web:devapi:token', { by: req.webUser.id, id: record.id, ips });
+    res.json({ ok: true, token, record: { id: record.id, name, prefix: record.prefix, ips, createdAt: record.createdAt } });
+}));
+
+router.delete('/api/devapi/tokens/:id', requireAuth, ah(async (req, res) => {
+    const list = await readDevTokens();
+    const record = list.find(t => t.id === req.params.id && String(t.userId) === String(req.webUser.id));
+    if (!record) return res.status(404).json({ error: 'Không tìm thấy token.' });
+    record.revokedAt = new Date().toISOString();
+    await writeDevTokens(list);
+    hook('web:devapi:token-revoke', { by: req.webUser.id, id: record.id });
+    res.json({ ok: true });
 }));
 
 function requireAuth(req, res, next) {
