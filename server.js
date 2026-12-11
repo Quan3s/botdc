@@ -608,6 +608,7 @@ async function runBotTerminal(line, webUser) {
                 '  coins <id> <set|cong|tru> <n>  đặt / cộng / trừ xu',
                 '  gen <số lượng> <xu>           tạo giftcode dùng 1 lần',
                 '  seller list | seller trust <id>',
+                '  hanamishop <product_id> [quantity]  mua account Hanami, chờ đơn xong',
                 '  ban <id> [lý do]              ban vĩnh viễn',
                 '  tban <id> <10m|2h|3d> [lý do]  ban tạm thời',
                 '  uban <id> [lý do]             bỏ ban',
@@ -692,6 +693,15 @@ async function runBotTerminal(line, webUser) {
             const reason = tail.join(' ') || 'Không có lý do';
             await guild.members.ban(targetId, { reason: `${reason} · bởi ${actorId}`.slice(0, 500) });
             return ok(`Đã ban ${targetId} ở ${guild.name}.`);
+        }
+        if (cmd === 'hanamishop') {
+            const [productId, qty] = parts;
+            if (!productId) return fail('Cú pháp: hanamishop <product_id> [quantity]');
+            const order = await services.buyHanamiProduct({ productId, quantity: Number(qty) || 1 });
+            if (!order.orderId) return fail('Hanami không trả order_id.');
+            const done = await services.waitHanamiOrder(order.orderId, { timeoutMs: 45000 });
+            const accounts = Array.isArray(done.accounts) ? done.accounts : [];
+            return ok(`Đơn ${done.order_id || order.orderId} · ${done.status || 'pending'}${done.description ? ` · ${done.description}` : ''}\n${accounts.join('\n') || '(chưa có account, kiểm tra lại sau)'}`);
         }
         return fail(`Không rõ lệnh "${cmd}". Gõ "help".`);
     } catch (error) {

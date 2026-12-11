@@ -1047,6 +1047,68 @@ async function buyMeowsUgTrial(cookie, region = 'SG', {
     };
 }
 
+// ==================== HANAMI SHOP: MUA ACCOUNT QUA /dev/create_order ====================
+// Docs: POST /dev/create_order { token, product_id, quantity, input_data?, shop_id? }
+//       GET  /dev/check_orderid?token&order_id -> status pending|completed|failed, accounts[]
+const HANAMI_API_BASE = 'https://www.hanaminikata.com';
+
+async function buyHanamiProduct({
+    productId, quantity = 1, inputData = null, shopId = '',
+    token = process.env.HANAMI_TOKEN,
+    request = requestWithFallback,
+} = {}) {
+    const id = String(productId || '').trim();
+    if (!id) throw new Error('Thiếu product_id.');
+    if (!token) throw new Error('Bot chưa cấu hình HANAMI_TOKEN.');
+    const body = { token, product_id: id, quantity: Math.max(1, Math.min(10000, Number(quantity) || 1)) };
+    if (inputData !== null && inputData !== undefined && inputData !== '') body.input_data = inputData;
+    if (shopId) body.shop_id = String(shopId);
+
+    const result = await request(`${HANAMI_API_BASE}/dev/create_order`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(60000),
+        timeout: 60000,
+    }, { includeWww: false });
+
+    let data = null;
+    try { data = JSON.parse(result.raw); } catch (e) { /* giữ raw */ }
+    if (!data || Number(data.code) !== 0) {
+        throw new Error(`Hanami create_order lỗi: ${(data && (data.message || data.msg)) || String(result.raw || '').slice(0, 200)}`);
+    }
+    return { orderId: (data.data && data.data.order_id) || null, raw: data };
+}
+
+async function checkHanamiOrder(orderId, { token = process.env.HANAMI_TOKEN, request = requestWithFallback } = {}) {
+    const id = String(orderId || '').trim();
+    if (!id) throw new Error('Thiếu order_id.');
+    const url = `${HANAMI_API_BASE}/dev/check_orderid?token=${encodeURIComponent(token || '')}&order_id=${encodeURIComponent(id)}`;
+    const result = await request(url, {
+        headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
+        signal: AbortSignal.timeout(30000),
+        timeout: 30000,
+    }, { includeWww: false });
+    let data = null;
+    try { data = JSON.parse(result.raw); } catch (e) { /* giữ raw */ }
+    if (!data || Number(data.code) !== 0) {
+        throw new Error(`Hanami check_orderid lỗi: ${(data && (data.message || data.msg)) || String(result.raw || '').slice(0, 200)}`);
+    }
+    return data.data || {};
+}
+
+async function waitHanamiOrder(orderId, { timeoutMs = 60000, intervalMs = 3000, token } = {}) {
+    const deadline = Date.now() + timeoutMs;
+    let order = null;
+    while (Date.now() < deadline) {
+        order = await checkHanamiOrder(orderId, { token });
+        const status = String(order.status || '').toLowerCase();
+        if (status === 'completed' || status === 'failed') return order;
+        await new Promise(r => setTimeout(r, intervalMs));
+    }
+    return order || checkHanamiOrder(orderId, { token });
+}
+
 // ==================== UMOCLOUD TASK (mua máy chạy nền) ====================
 
 /** Đọc trạng thái nhiệm vụ UmoCloud từ Meows. */
@@ -2629,6 +2691,9 @@ module.exports = {
     ugPhoneInfo,
     buyMeows,
     buyMeowsUgTrial,
+    buyHanamiProduct,
+    checkHanamiOrder,
+    waitHanamiOrder,
     ugTrialRegion,
     UG_TRIAL_REGIONS,
     getUmoTask,

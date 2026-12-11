@@ -65,6 +65,32 @@ test('buyMeowsUgTrial: gửi đúng region + cookie và đọc order_id', async 
     assert.equal(result.network, 'Singapore');
 });
 
+test('buyHanamiProduct: gửi đúng body create_order và đọc order_id', async () => {
+    let sent = null;
+    const request = async (url, options) => {
+        sent = { url, body: JSON.parse(options.body) };
+        return {
+            ok: true, status: 200, source: 'test',
+            raw: JSON.stringify({ code: 0, message: 'Đơn hàng đã được tạo.', data: { order_id: 'abc123' } }),
+        };
+    };
+    const result = await services.buyHanamiProduct({ productId: '14', quantity: 2, token: 'tk', request });
+    assert.equal(sent.url, 'https://www.hanaminikata.com/dev/create_order');
+    assert.deepEqual(sent.body, { token: 'tk', product_id: '14', quantity: 2 });
+    assert.equal(result.orderId, 'abc123');
+});
+
+test('buyHanamiProduct: Hanami báo lỗi thì throw', async () => {
+    const request = async () => ({
+        ok: true, status: 200, source: 'test',
+        raw: JSON.stringify({ code: 1, message: 'Sản phẩm không tồn tại' }),
+    });
+    await assert.rejects(
+        () => services.buyHanamiProduct({ productId: '14', token: 'tk', request }),
+        /Sản phẩm không tồn tại/,
+    );
+});
+
 test('buyMeowsUgTrial: envelope lỗi thì throw', async () => {
     const request = async () => ({
         ok: true,
