@@ -1171,10 +1171,11 @@ client.once('ready', async () => {
             .addStringOption(o => o.setName('id').setDescription('Hoặc ID Discord').setRequired(false))
             .addStringOption(o => o.setName('lydo').setDescription('Lý do ban').setRequired(false))
             .addIntegerOption(o => o.setName('xoa_tin_nhan').setDescription('Xoá tin nhắn N ngày gần nhất (0-7)').setRequired(false).setMinValue(0).setMaxValue(7)),
+        // Discord bắt buộc option required phải đứng TRƯỚC option không required.
         new SlashCommandBuilder().setName('tban').setDescription('(Admin) Ban tạm thời có lý do')
+            .addStringOption(o => o.setName('thoihan').setDescription('Thời hạn: 10m, 2h, 3d (tối đa 30d)').setRequired(true))
             .addUserOption(o => o.setName('user').setDescription('Thành viên cần ban').setRequired(false))
             .addStringOption(o => o.setName('id').setDescription('Hoặc ID Discord').setRequired(false))
-            .addStringOption(o => o.setName('thoihan').setDescription('Thời hạn: 10m, 2h, 3d (tối đa 30d)').setRequired(true))
             .addStringOption(o => o.setName('lydo').setDescription('Lý do ban').setRequired(false)),
         new SlashCommandBuilder().setName('uban').setDescription('(Admin) Bỏ ban thành viên')
             .addUserOption(o => o.setName('user').setDescription('Thành viên cần bỏ ban').setRequired(false))
