@@ -18,6 +18,8 @@ const TARGET_COUNT = 3;
 /** Dung sai 11/300 đơn vị: vẫn trúng vòng tròn vẽ nhưng đòi độ chính xác cao hơn. */
 const HIT_RADIUS = 11;
 const MIN_TRACE_POINTS = 14;
+/** Mode kéo-mảnh-vào-lỗ: sai số cho phép khi thả. */
+const DRAG_TOLERANCE = 10;
 const MIN_TRACE_LENGTH = 250;
 const MAX_STEP = 250;
 
@@ -256,13 +258,15 @@ async function createChallenge(options = {}) {
     const deviceId = opts.deviceId == null ? '' : String(opts.deviceId);
     const token = crypto.randomBytes(32).toString('hex');
     const now = Date.now();
-    const targets = makeTargets();
+    // 'drag' = kéo mảnh vào lỗ (1 mục tiêu); 'trace' = nối 3 điểm như cũ.
+    const mode = opts.mode === 'drag' ? 'drag' : 'trace';
+    const targets = mode === 'drag' ? makeTargets().slice(0, 1) : makeTargets();
     const record = {
         purpose,
         ipHash: sha256(ip),
         deviceHash: sha256(deviceId),
         targets,
-        mode: 'trace',
+        mode,
         createdAt: now,
         expiresAt: now + TTL_MS,
         used: false,
@@ -406,6 +410,45 @@ function traceReason(trace, targets) {
     return null;
 }
 
+/**
+ * Mode 'drag': kiểm tra đường kéo cơ bản và điểm thả (điểm cuối) có trúng lỗ không.
+ * Toạ độ lỗ chỉ nằm ở server; client chỉ gửi trail.
+ */
+function dragReason(trace, targets) {
+    if (!Array.isArray(trace) || trace.length < MIN_TRACE_POINTS || trace.length > 300) return 'Dữ liệu đường kéo không hợp lệ';
+    const points = [];
+    for (const item of trace) {
+        if (!item || typeof item !== 'object') return 'Dữ liệu đường kéo không hợp lệ';
+        const x = Number(item.x);
+        const y = Number(item.y);
+        const t = Number(item.t);
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(t)) return 'Dữ liệu đường kéo không hợp lệ';
+        if (x < 0 || x > BOARD_WIDTH || y < 0 || y > BOARD_HEIGHT) return 'Dữ liệu đường kéo không hợp lệ';
+        points.push({ x, y, t });
+    }
+
+    const duration = points[points.length - 1].t - points[0].t;
+    if (duration < 250 || duration > 20000) return 'Thời gian kéo không hợp lệ';
+
+    let total = 0;
+    for (let i = 1; i < points.length; i++) {
+        const dt = points[i].t - points[i - 1].t;
+        if (!(dt > 0) || dt > 5000) return 'Thời gian giữa các điểm không hợp lệ';
+        const step = Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+        if (step > MAX_STEP) return 'Đường kéo có đoạn nhảy quá lớn';
+        total += step;
+    }
+    if (total < 80) return 'Đường kéo quá ngắn';
+
+    const target = Array.isArray(targets) ? targets[0] : null;
+    if (!target) return 'Captcha không hợp lệ';
+    const last = points[points.length - 1];
+    if (Math.hypot(last.x - Number(target.x), last.y - Number(target.y)) > DRAG_TOLERANCE) {
+        return 'Thả không đúng vị trí lỗ';
+    }
+    return null;
+}
+
 /** Xác minh challenge; mọi đầu vào xấu chỉ trả { ok:false, reason }, không ném lỗi. */
 async function verifyChallenge(options = {}) {
     try {
@@ -440,7 +483,9 @@ async function verifyChallenge(options = {}) {
         record.used = true;
         await db.setKv(key, JSON.stringify(record));
 
-        const invalidTrace = traceReason(opts.trace, record.targets);
+        const invalidTrace = record.mode === 'drag'
+            ? dragReason(opts.trace, record.targets)
+            : traceReason(opts.trace, record.targets);
         if (invalidTrace) return fail(invalidTrace);
         return { ok: true };
     } catch (e) {
@@ -459,5 +504,6 @@ module.exports = {
     verifyChallenge,
     // Dùng cho test nội bộ, không trả ra API.
     _traceReason: traceReason,
+    _dragReason: dragReason,
     _renderBoard: renderBoard,
 };
