@@ -1440,6 +1440,29 @@ router.post('/api/device/meows', requireAuth, ah(async (req, res) => {
 
     busyUsers.add(key);
     try {
+        // VSPhone account: mua từ shop Hanami (/dev/create_order), chỉ trừ xu khi có account.
+        if (provider === 'VS') {
+            const productId = String(process.env.HANAMI_VS_PRODUCT_ID || '14').trim();
+            const order = await services.buyHanamiProduct({ productId, quantity: 1 });
+            if (!order.orderId) throw new Error('Hanami không trả order_id.');
+            const done = await services.waitHanamiOrder(order.orderId, { timeoutMs: 60000 });
+            const accounts = Array.isArray(done.accounts) ? done.accounts.filter(Boolean) : [];
+            if (String(done.status || '').toLowerCase() !== 'completed' || !accounts.length) {
+                throw new Error(`Đơn Hanami ${done.order_id || order.orderId}: ${done.status || 'pending'} - chưa nhận được account. Không trừ xu.`);
+            }
+            const newBalance = await db.updateCoins(key, -cost);
+            await recordDevicePurchase(req.webUser, {
+                itemId: 'device-vsphone', itemName: 'VSPhone account', price: cost, accounts: accounts.join('\n'),
+            });
+            hook('web:device:vsphone', { userKey: key, cost, newBalance });
+            return res.json({
+                ok: true, provider: 'VSPhone', kind: 'hanami-shop', cost, newBalance,
+                account: String(accounts[0]).split('|')[0] || null,
+                password: String(accounts[0]).split('|')[1] || null,
+                copyText: accounts.join('\n'),
+                message: done.description || 'Mua VSPhone thành công',
+            });
+        }
         const result = await services.buyMeows(provider);
         const newBalance = await db.updateCoins(key, -cost);
         await recordDevicePurchase(req.webUser, {

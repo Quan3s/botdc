@@ -2768,7 +2768,7 @@ $$('[data-reg]').forEach(btn => btn.addEventListener('click', async () => {
   finally { btn.disabled = false; }
 }));
 
-const MEOWS_LABELS = { UG: 'UGPhone', VSVIP: 'VSPhone 6h', VS11H: 'VSPhone 8-11h', UMO: 'UmoCloud' };
+const MEOWS_LABELS = { UG: 'UGPhone', VS: 'VSPhone' };
 
 function renderUmoSteps(steps) {
   return `<div class="umo-steps">${(steps || []).map(s => {
