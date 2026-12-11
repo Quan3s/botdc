@@ -1124,56 +1124,46 @@ document.addEventListener('keydown', e => {
   if (state.chat.open) closeChatPanel();
 });
 
-// ==================== DEVELOPER API TOKENS ====================
+// ==================== DEVELOPER API ====================
 async function loadDevApiTokens() {
-  const list = $('#devapi-list');
-  if (!list) return;
   try {
-    const data = await api('/api/devapi/tokens');
-    const tokens = data.tokens || [];
-    setText('#devapi-count', `${tokens.length} token`);
-    list.innerHTML = tokens.length ? tokens.map(token => `
-      <div class="mini-row">
-        <span><b>${esc(token.name)}</b> <code>${esc(token.prefix)}…</code></span>
-        <small class="muted">${esc((token.ips || []).join(', ') || 'Mọi IP (0.0.0.0)')} · ${esc(String(token.createdAt || '').slice(0, 10))}</small>
-        <button class="btn btn-ghost btn-sm" type="button" data-devapi-revoke="${esc(token.id)}">${icon('trash', 14)} Thu hồi</button>
-      </div>`).join('') : '<div class="empty">Chưa có token nào.</div>';
-    list.querySelectorAll('[data-devapi-revoke]').forEach(btn => btn.addEventListener('click', async () => {
-      if (!window.confirm('Thu hồi token này? Tool đang dùng sẽ mất quyền truy cập.')) return;
-      try {
-        await api(`/api/devapi/tokens/${encodeURIComponent(btn.dataset.devapiRevoke)}`, { method: 'DELETE' });
-        toast('Đã thu hồi token.', 'ok');
-        await loadDevApiTokens();
-      } catch (err) { toast(err.message, 'error'); }
-    }));
+    const data = await api('/api/devapi/config');
+    setText('#devapi-token', data.token || '—');
+    $('#devapi-ips').value = (data.ips || []).join('\n');
   } catch (err) {
-    list.innerHTML = `<div class="empty">${esc(err.message)}</div>`;
+    setText('#devapi-token', err.message);
   }
 }
 
-$('#devapi-create').addEventListener('click', async e => {
+function renderDevApiDocs() {
+  const base = window.location.origin;
+  $$('[data-api-base]').forEach(el => { el.textContent = base; });
+}
+
+$('#devapi-copy')?.addEventListener('click', async () => {
+  const token = ($('#devapi-token').textContent || '').trim();
+  if (!token || token === '—') return;
+  try { await navigator.clipboard.writeText(token); toast('Đã copy token.', 'ok'); }
+  catch { toast('Không copy được token.', 'warn'); }
+});
+
+$('#devapi-save').addEventListener('click', async e => {
   const btn = e.currentTarget;
   const box = $('#devapi-result');
   btn.disabled = true;
   try {
-    const data = await api('/api/devapi/tokens', {
-      method: 'POST',
-      body: JSON.stringify({ name: $('#devapi-name').value, ips: $('#devapi-ips').value }),
-    });
+    const data = await api('/api/devapi/ips', { method: 'POST', body: JSON.stringify({ ips: $('#devapi-ips').value }) });
     box.className = 'result-box';
-    box.innerHTML = `Token mới (chỉ hiện 1 lần):<div class="link-box"><code>${esc(data.token)}</code><button class="btn btn-soft" type="button" id="devapi-copy">${icon('copy', 14)} Copy</button></div>`;
+    box.textContent = (data.ips || []).length ? `Đã lưu IP: ${(data.ips || []).join(', ')}` : 'Đã lưu: cho phép mọi IP (0.0.0.0).';
     box.classList.remove('hidden');
-    $('#devapi-copy').addEventListener('click', () => navigator.clipboard.writeText(data.token)
-      .then(() => toast('Đã copy token.', 'ok')).catch(() => {}));
-    $('#devapi-name').value = '';
-    $('#devapi-ips').value = '';
-    await loadDevApiTokens();
   } catch (err) {
     box.className = 'result-box error';
     box.textContent = err.message;
     box.classList.remove('hidden');
   } finally { btn.disabled = false; }
 });
+
+$('#devapi-open-docs')?.addEventListener('click', () => switchView('dev_api'));
 
 function loadView(view) {
   if (!state.user) return;
@@ -1188,6 +1178,7 @@ function loadView(view) {
   else if (view === 'google') loadGoogle();
   else if (view === 'giftcode') $('#giftcode-input').focus();
   else if (view === 'profile') loadDevApiTokens();
+  else if (view === 'dev_api') renderDevApiDocs();
   else if (view === 'invite') loadInvite();
   else if (view === 'topup') loadTopup();
   else if (LEADERBOARD_VIEWS.includes(view)) loadLeaderboard(view);

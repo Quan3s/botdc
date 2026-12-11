@@ -118,6 +118,7 @@
       <button class="nav-item" data-view="transfer"><span class="ico" data-icon="transfer"></span><span data-i18n="nav.transfer">Chuyển tiền</span></button>
       <button class="nav-item" data-view="orders"><span class="ico" data-icon="orders"></span><span data-i18n="nav.orders">Lịch sử đơn hàng</span></button>
       <button class="nav-item" data-view="profile"><span class="ico" data-icon="profile"></span><span data-i18n="nav.profile">Hồ sơ</span></button>
+      <button class="nav-item" data-view="dev_api"><span class="ico" data-icon="bolt"></span><span>Developer API</span></button>
     </nav>
     <nav id="seller-nav" class="nav hidden">
       <button class="nav-item active" data-seller-tab="overview" data-seller-panel="overview"><span class="ico" data-icon="home"></span><span data-i18n="seller.navOverview">Tổng quan</span></button>
@@ -1150,14 +1151,94 @@
             <button id="twofa-toggle-btn" class="btn btn-primary btn-block" data-i18n="profile.twofaEnable">Bật 2FA</button>
           </div>
           <div class="card">
-            <div class="card-head"><h3><span class="ico" data-icon="bolt"></span><span>Developer API</span></h3><span id="devapi-count" class="pill">0 token</span></div>
-            <p class="muted">Tạo token để gọi API bằng chính tài khoản này (trừ mua device/cloud). Để trống danh sách IP = cho phép mọi IP (0.0.0.0). <a href="https://github.com/Quan3s/botdc/blob/main/docs/DEV_API.md" target="_blank" rel="noopener">Tài liệu API</a>.</p>
-            <label><span>Tên token</span><input id="devapi-name" maxlength="60" placeholder="VD: tool farm" /></label>
+            <div class="card-head"><h3><span class="ico" data-icon="bolt"></span><span>Developer API</span></h3><span class="pill">Token đăng nhập</span></div>
+            <p class="muted">Dùng chính token đăng nhập web để gọi API bằng tài khoản này (trừ mua device/cloud). Token không hết hạn; chỉ đổi khi bấm Reset token. Để trống IP = cho phép mọi IP (0.0.0.0).</p>
+            <div class="link-box"><code id="devapi-token">—</code><button id="devapi-copy" class="btn btn-soft" type="button"><span class="ico" data-icon="copy"></span><span>Copy</span></button></div>
             <label><span>IP được phép (mỗi dòng 1 IP/CIDR)</span><textarea id="devapi-ips" rows="3" placeholder="1.2.3.4&#10;203.0.113.0/24"></textarea></label>
-            <button id="devapi-create" class="btn btn-primary btn-block"><span class="ico" data-icon="plus"></span><span>Tạo token</span></button>
+            <button id="devapi-save" class="btn btn-primary btn-block"><span class="ico" data-icon="check"></span><span>Lưu IP</span></button>
             <div id="devapi-result" class="result-box hidden"></div>
-            <div id="devapi-list" class="admin-items"></div>
+            <button id="devapi-open-docs" class="btn btn-ghost btn-block" type="button"><span class="ico" data-icon="link"></span><span>Mở tài liệu API</span></button>
           </div>
+        </div>
+      </section>
+
+      <!-- DEV API DOCS -->
+      <section id="view-dev_api" class="view">
+        <div class="card">
+          <div class="card-head"><h3><span class="ico" data-icon="bolt"></span><span>Developer API</span></h3><span class="pill">User API</span></div>
+          <p class="muted">Gọi API bằng token đăng nhập web. Token không hết hạn; chỉ đổi khi bấm <b>Reset token</b> ở Hồ sơ. Không dùng được để mua device/cloud.</p>
+          <div class="kv"><span>Base URL</span><b><code data-api-base>https://your-domain</code></b></div>
+          <div class="kv"><span>Auth</span><b><code>Authorization: Bearer &lt;token&gt;</code> hoặc <code>x-api-key: &lt;token&gt;</code></b></div>
+          <div class="kv"><span>Giới hạn</span><b>120 request/phút/token</b></div>
+          <div class="kv"><span>IP whitelist</span><b>Đặt ở Hồ sơ → Developer API (trống = mọi IP)</b></div>
+          <div class="kv"><span>Bị chặn</span><b><code>POST /api/device/buycloud</code> (mua device/cloud)</b></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3><span class="ico" data-icon="link"></span><span>Ví dụ</span></h3></div>
+          <pre class="terminal-output">TOKEN=your_login_token
+BASE=<span data-api-base>https://your-domain</span>
+
+curl -H "Authorization: Bearer $TOKEN" "$BASE/api/me"
+
+curl -X POST "$BASE/api/giftcode" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"code":"GIFT-ABC123"}'
+
+curl -X POST "$BASE/api/shop/buy" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"itemId":"&lt;id&gt;","quantity":1}'</pre>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3><span class="ico" data-icon="chart"></span><span>Endpoint chính</span></h3></div>
+          <div class="admin-items">
+            <div class="mini-row"><span><code>GET /api/me</code></span><small>Thông tin user, số dư, cấu hình</small></div>
+            <div class="mini-row"><span><code>GET /api/version</code></span><small>Phiên bản app</small></div>
+            <div class="mini-row"><span><code>GET /api/notification</code></span><small>Thông báo hệ thống + thông báo riêng</small></div>
+            <div class="mini-row"><span><code>POST /api/profile/username</code> · <code>/api/profile/password</code> · <code>/api/profile/theme</code></span><small>Đổi tên, mật khẩu, giao diện</small></div>
+            <div class="mini-row"><span><code>POST /api/profile/token</code></span><small>Reset token (token cũ mất hiệu lực)</small></div>
+            <div class="mini-row"><span><code>GET /api/2fa/status</code> · <code>POST /api/2fa/setup</code> · <code>GET /api/2fa/code</code> · <code>POST /api/2fa/enable</code> · <code>POST /api/2fa/disable</code></span><small>2FA</small></div>
+            <div class="mini-row"><span><code>GET /api/shop</code> · <code>POST /api/shop/buy</code></span><small>Danh sách sản phẩm / mua hàng</small></div>
+            <div class="mini-row"><span><code>GET /api/purchases</code> · <code>GET /api/shop/order/:orderId</code></span><small>Lịch sử mua (gồm đơn marketplace) / trạng thái đơn shop API</small></div>
+            <div class="mini-row"><span><code>POST /api/giftcode</code></span><small>Nhập giftcode</small></div>
+            <div class="mini-row"><span><code>GET /api/tasks</code> · <code>POST /api/tasks/link</code> · <code>GET /api/tasks/link-history</code></span><small>Nhiệm vụ vượt link</small></div>
+            <div class="mini-row"><span><code>POST /api/tasks/gmail</code></span><small>Gửi Gmail chờ duyệt</small></div>
+            <div class="mini-row"><span><code>GET /api/leaderboard/:type</code></span><small>coins, acoin, links, links/week, links/all, gmail, topup</small></div>
+            <div class="mini-row"><span><code>POST /api/transfers</code> · <code>GET /api/transfers</code></span><small>Chuyển xu / lịch sử chuyển</small></div>
+            <div class="mini-row"><span><code>POST /api/daily/claim</code></span><small>Nhận quà ngày</small></div>
+            <div class="mini-row"><span><code>POST /api/device/vmos-free</code></span><small>Nhận VMOS free nếu đủ điều kiện</small></div>
+            <div class="mini-row"><span><code>POST /api/device/reg</code></span><small>Mua account VMOS <code>{"service":"vmos"}</code></small></div>
+            <div class="mini-row"><span><code>POST /api/device/meows</code></span><small>Mua account <code>{"provider":"UG"|"VS"}</code></small></div>
+            <div class="mini-row"><span><code>POST /api/device/vsphone/getss</code></span><small>Tạo link VSPhone <code>{"inputData":"..."}</code></small></div>
+            <div class="mini-row"><span><code>GET /api/status/cloud</code></span><small>Trạng thái cloud VMOS / VSPhone / UGPhone</small></div>
+            <div class="mini-row"><span><code>GET /api/topup/config</code> · <code>POST /api/topup/cards</code> · <code>POST /api/topup/bank/request</code> · <code>GET /api/topup/bank/status</code> · <code>GET /api/topup/history</code></span><small>Nạp coin</small></div>
+            <div class="mini-row"><span><code>GET /api/devapi/config</code> · <code>POST /api/devapi/ips</code></span><small>Xem token hiện tại / lưu IP whitelist</small></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3><span class="ico" data-icon="plugin"></span><span>AI docs</span></h3><span class="pill">Cho AI/tool đọc</span></div>
+          <p class="muted">Tóm tắt máy đọc được: dùng khi nhờ AI viết tool gọi API này.</p>
+          <pre class="terminal-output">API_NAME: ASYNCTAS Developer API
+BASE_URL: <span data-api-base>https://your-domain</span>
+AUTH: header "Authorization: Bearer &lt;login_token&gt;" (hoặc "x-api-key")
+TOKEN_SOURCE: web login token, no expiry, changes only on reset
+RATE_LIMIT: 120 requests/minute/token
+IP_WHITELIST: per-user list of IPv4/CIDR; empty = allow all
+BLOCKED: POST /api/device/buycloud
+RESPONSE: JSON; errors are {"error":"..."} with HTTP 4xx/5xx
+MAIN_FLOWS:
+  read_profile: GET /api/me
+  buy_shop_item: POST /api/shop/buy {"itemId","quantity"}
+  buy_account: POST /api/device/reg {"service":"vmos"} | POST /api/device/meows {"provider":"UG"|"VS"}
+  redeem_gift: POST /api/giftcode {"code"}
+  transfer: POST /api/transfers {"to","amount"}
+  list_history: GET /api/purchases
+  cloud_status: GET /api/status/cloud
+ADMIN_API: present only if token owner is a bot admin; do not assume.</pre>
         </div>
       </section>
 

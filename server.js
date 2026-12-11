@@ -175,13 +175,13 @@ async function ensureWebUserForDiscord(userId, discordUser) {
             user = (await db.updateWebUser(user.id, {
                 link_token: token,
                 link_token_hash: sha256(token),
-                link_token_expires_at: new Date(Date.now() + LINK_TOKEN_TTL_MS).toISOString(),
+                link_token_expires_at: null,
             })) || { ...user, link_token: token };
-        } else if (!user.link_token_hash || !user.link_token_expires_at) {
-            // Backfill cho tài khoản cũ: giữ nguyên token đang dùng.
+        } else if (!user.link_token_hash) {
+            // Backfill cho tài khoản cũ: giữ nguyên token đang dùng, bỏ hạn cũ.
             user = (await db.updateWebUser(user.id, {
                 link_token_hash: sha256(user.link_token),
-                link_token_expires_at: new Date(Date.now() + LINK_TOKEN_TTL_MS).toISOString(),
+                link_token_expires_at: null,
             })) || user;
         }
         return user;
@@ -1787,16 +1787,11 @@ async function handleInteractionInner(interaction) {
         }
     }
 
-    // LỆNH /token — lấy token web có hạn (cùng link_token dùng cho /connect)
+    // LỆNH /token — lấy token web (không hết hạn; dùng cho /connect và Developer API)
     if (interaction.commandName === 'token') {
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         try {
-            let user = await ensureWebUserForDiscord(userId, interaction.user);
-            if (!user.link_token_expires_at || Date.parse(user.link_token_expires_at) <= Date.now()) {
-                const rotated = await db.rotateLinkToken(user.id);
-                user = { ...user, link_token: rotated.token, link_token_expires_at: rotated.expiresAt };
-            }
-
+            const user = await ensureWebUserForDiscord(userId, interaction.user);
             const sync = await db.getCoins(userId);
             const needRename = !/[A-Za-z]/.test(String(user.username || ''));
             hook('bot:user:token', {
@@ -1805,9 +1800,9 @@ async function handleInteractionInner(interaction) {
             });
             return interaction.editReply({
                 content: [
-                    '🔑 **Token đăng nhập web của bạn** (có hạn, dùng cả cho `/connect`):',
+                    '🔑 **Token đăng nhập web của bạn** (không hết hạn; dùng cho `/connect` và Developer API):',
                     `\`\`\`${user.link_token}\`\`\``,
-                    `⏳ Hết hạn: **${user.link_token_expires_at}**`,
+                    '🔄 Token chỉ mất hiệu lực khi bạn bấm **Reset token** trong Hồ sơ.',
                     `👤 Tài khoản web: **${user.username}**`,
                     `💰 Số dư Discord: **${sync} xu**`,
                     needRename ? '⚠️ Tên tài khoản hiện chỉ có số. Khi đăng nhập web bạn sẽ được yêu cầu đổi tên.' : '',

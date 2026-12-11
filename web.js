@@ -286,8 +286,9 @@ async function publicUser(user) {
         isAdmin: admin,
         balance,
         linkToken: user.link_token,
-        linkTokenExpiresAt: user.link_token_expires_at || null,
-        linkTokenExpired: !!(user.link_token_expires_at && Date.parse(user.link_token_expires_at) <= Date.now()),
+        // Token không còn hạn riêng: chỉ đổi khi reset/tạo mới.
+        linkTokenExpiresAt: null,
+        linkTokenExpired: false,
         twofaEnabled: !!user.twofa_enabled,
         twofaLockedUntil: (user.twofa_lock_until && Date.parse(user.twofa_lock_until) > Date.now()) ? user.twofa_lock_until : null,
         createdAt: user.created_at,
@@ -382,18 +383,13 @@ router.use(express.urlencoded({ extended: true }));
 // ==================== DEVELOPER API TOKEN ====================
 // Token gọi API bằng danh tính của user. Chỉ lưu hash; IP trắng theo token,
 // danh sách rỗng = cho phép tất cả (0.0.0.0/0). Không dùng để mua device/cloud.
-const DEV_API_TOKENS_KV = 'dev_api_tokens';
 
-async function readDevTokens() {
+async function readDevApiIps(userId) {
     try {
-        const raw = await db.getKv(DEV_API_TOKENS_KV);
+        const raw = await db.getKv(`dev_api_ips:${userId}`);
         const list = raw ? JSON.parse(raw) : [];
-        return Array.isArray(list) ? list.filter(t => t && t.id && t.hash && t.userId) : [];
+        return Array.isArray(list) ? list.filter(Boolean) : [];
     } catch (e) { return []; }
-}
-
-async function writeDevTokens(list) {
-    await db.setKv(DEV_API_TOKENS_KV, JSON.stringify((list || []).slice(-500)));
 }
 
 function devApiTokenFrom(req) {
@@ -477,18 +473,18 @@ router.use(ah(async (req, res, next) => {
     if (!req.webUser) {
         const token = devApiTokenFrom(req);
         if (token) {
-            const record = (await readDevTokens()).find(t => !t.revokedAt && t.hash === sha256(token));
-            if (!record) return res.status(401).json({ error: 'API token không hợp lệ hoặc đã bị thu hồi.' });
-            if (!ipAllowed(req.ip, record.ips)) {
+            // Dùng chính token đăng nhập web (link_token); không có hạn riêng.
+            const user = await db.getWebUserByLinkToken(token);
+            if (!user) return res.status(401).json({ error: 'API token không hợp lệ hoặc đã bị reset.' });
+            const ips = await readDevApiIps(user.id);
+            if (!ipAllowed(req.ip, ips)) {
                 return res.status(403).json({ error: `IP ${req.ip || '?'} không nằm trong danh sách trắng của token.` });
             }
-            if (!rateLimit(`devapi:${record.id}`, 120, 60 * 1000)) {
+            if (!rateLimit(`devapi:${user.id}`, 120, 60 * 1000)) {
                 return res.status(429).json({ error: 'Quá nhiều request, chậm lại một chút.' });
             }
-            const user = await db.getWebUserById(record.userId);
-            if (!user) return res.status(401).json({ error: 'Tài khoản của token không tồn tại.' });
             req.webUser = user;
-            req.devApiToken = { id: record.id, name: record.name };
+            req.devApiToken = { id: user.id, name: 'login-token' };
             if (/^\/api\/device\/buycloud/.test(req.path)) {
                 return res.status(403).json({ error: 'Developer API không được dùng để mua device/cloud. Mua account vẫn được.' });
             }
@@ -497,44 +493,22 @@ router.use(ah(async (req, res, next) => {
     next();
 }));
 
-// Quản lý token: tạo/list/thu hồi (token chỉ hiện 1 lần khi tạo).
-router.get('/api/devapi/tokens', requireAuth, ah(async (req, res) => {
-    const tokens = (await readDevTokens())
-        .filter(t => String(t.userId) === String(req.webUser.id) && !t.revokedAt)
-        .map(t => ({ id: t.id, name: t.name, prefix: t.prefix, ips: t.ips || [], createdAt: t.createdAt }));
-    res.json({ tokens });
+// Cấu hình Developer API: dùng chính token đăng nhập web + IP whitelist theo user.
+router.get('/api/devapi/config', requireAuth, ah(async (req, res) => {
+    res.json({
+        token: req.webUser.link_token || '',
+        ips: await readDevApiIps(req.webUser.id),
+        rateLimitPerMinute: 120,
+        blocked: ['/api/device/buycloud'],
+    });
 }));
 
-router.post('/api/devapi/tokens', requireAuth, ah(async (req, res) => {
-    const name = String(req.body.name || '').trim().slice(0, 60) || 'API token';
+router.post('/api/devapi/ips', requireAuth, ah(async (req, res) => {
     let ips;
     try { ips = normalizeIps(req.body.ips); } catch (e) { return res.status(400).json({ error: e.message }); }
-    const token = `asynctas_${crypto.randomBytes(24).toString('hex')}`;
-    const record = {
-        id: randomId(),
-        userId: String(req.webUser.id),
-        name,
-        hash: sha256(token),
-        prefix: token.slice(0, 16),
-        ips,
-        createdAt: new Date().toISOString(),
-        revokedAt: null,
-    };
-    const list = await readDevTokens();
-    list.push(record);
-    await writeDevTokens(list);
-    hook('web:devapi:token', { by: req.webUser.id, id: record.id, ips });
-    res.json({ ok: true, token, record: { id: record.id, name, prefix: record.prefix, ips, createdAt: record.createdAt } });
-}));
-
-router.delete('/api/devapi/tokens/:id', requireAuth, ah(async (req, res) => {
-    const list = await readDevTokens();
-    const record = list.find(t => t.id === req.params.id && String(t.userId) === String(req.webUser.id));
-    if (!record) return res.status(404).json({ error: 'Không tìm thấy token.' });
-    record.revokedAt = new Date().toISOString();
-    await writeDevTokens(list);
-    hook('web:devapi:token-revoke', { by: req.webUser.id, id: record.id });
-    res.json({ ok: true });
+    await db.setKv(`dev_api_ips:${req.webUser.id}`, JSON.stringify(ips));
+    hook('web:devapi:ips', { by: req.webUser.id, count: ips.length });
+    res.json({ ok: true, ips });
 }));
 
 function requireAuth(req, res, next) {

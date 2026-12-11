@@ -448,12 +448,11 @@ module.exports = {
         const raw = String(token == null ? '' : token);
         if (!raw) return null;
         const hash = sha256(raw);
-        const notExpired = (user) => !!user && (!user.link_token_expires_at || Date.parse(user.link_token_expires_at) > Date.now());
 
         if (USE_LOCAL) {
-            const user = findOne('web_users', { link_token_hash: hash })
+            // Token không có hạn riêng: chỉ mất hiệu lực khi user reset/tạo token mới.
+            return findOne('web_users', { link_token_hash: hash })
                 || findOne('web_users', { link_token: raw }); // fallback cho row cũ chưa backfill hash
-            return notExpired(user) ? user : null;
         }
         let user = null;
         try {
@@ -468,19 +467,18 @@ module.exports = {
                 user = legacy.length ? legacy[0] : null;
             } catch (e) { user = null; }
         }
-        return notExpired(user) ? user : null;
+        return user;
     },
 
-    /** Cấp token mới: ghi đè hash + hạn => token cũ vô hiệu ngay, kể cả tài khoản đã liên kết. */
+    /** Cấp token mới: ghi đè hash => token cũ vô hiệu ngay. Không đặt hạn. */
     async rotateLinkToken(userId) {
         const token = await generateUniqueLinkToken(module.exports);
-        const expiresAt = new Date(Date.now() + LINK_TOKEN_TTL_MS).toISOString();
         const user = await module.exports.updateWebUser(userId, {
             link_token: token,
             link_token_hash: sha256(token),
-            link_token_expires_at: expiresAt,
+            link_token_expires_at: null,
         });
-        return { token, expiresAt, user };
+        return { token, expiresAt: null, user };
     },
 
     async getWebUserByDiscordId(discordId) {
