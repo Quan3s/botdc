@@ -6,8 +6,8 @@ shop lưu kho trên GitHub Gist, nhiệm vụ vượt link, bảng xếp hạng 
 ## Tính năng
 
 ### Bot Discord
-- `/reg` — panel chọn dịch vụ: VMOS (60 xu), **UGPhone (490 xu)** và **UmoCloud (150 xu)**; máy VSPhone mua ở `/buycloud` (100 xu). Giá chỉnh được trong Admin Hub → Kinh tế. Các dịch vụ mua nhanh dùng chung luồng với `/asynctas` (`/meows` là lệnh cũ, vẫn hoạt động).
-- `/buycloud` — mua máy cloud: **VMOS** claim trial qua CTVM (`POST /claim-trial`), **UGPhone** qua Hanami, **VSPhone 100 xu** qua Hanami (`cloud_id: VS`, nhập `tài khoản|mật khẩu`).
+- `/reg` — panel chọn dịch vụ: VMOS (60 xu), **UGPhone (490 xu)** và **UmoCloud (150 xu)**; máy VSPhone mua ở `/buycloud` (150 xu). Giá chỉnh được trong Admin Hub → Kinh tế. Các dịch vụ mua nhanh dùng chung luồng với `/asynctas` (`/meows` là lệnh cũ, vẫn hoạt động).
+- `/buycloud` — mua máy cloud: **VMOS** claim trial qua CTVM (`POST /claim-trial`), **UGPhone** qua Hanami, **VSPhone 150 xu** qua Hanami (`cloud_id: VS`, nhập `tài khoản|mật khẩu`).
 - `/getlink` — nhận link nhiệm vụ: **Link4M +409 xu**, **LayMa +450 xu** (2 lượt/ngày), **bbmkts +259 xu** (1 lượt/ngày), **ouo +250 xu** (2 lượt/ngày). Thưởng và tên lựa chọn được đọc từ `economy.js`/`link-providers.js` lúc bot đăng ký lệnh, nên đổi trong Admin Hub → Kinh tế là Discord cập nhật theo (redeploy/re-register lệnh).
 - `/tasks` — xem tiến độ từng dịch vụ hôm nay (cùng dữ liệu `GET /api/tasks`).
 - `/vmosfree` — lấy 1 tài khoản VMOS free mỗi ngày (cần đã vượt ≥ 1 link).

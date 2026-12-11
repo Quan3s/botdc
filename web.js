@@ -1366,9 +1366,9 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
     if (!inputData) return res.status(400).json({ error: 'Nhập dữ liệu (tài khoản|mật khẩu hoặc Local Storage).' });
     if (provider !== 'UG' && !inputData.includes('|')) return res.status(400).json({ error: 'Định dạng: tài khoản|mật khẩu' });
 
-    // VSPhone: 100 xu/lần, chỉ trừ sau khi Hanami trả thành công.
+    // VSPhone: 150 xu/lần, chỉ trừ sau khi Hanami trả thành công.
     const key = balanceKey(req.webUser);
-    const vsCost = provider === 'VS' ? (economy.snapshot().deviceCosts.VS || 100) : 0;
+    const vsCost = provider === 'VS' ? (economy.snapshot().deviceCosts.VS || 150) : 0;
     if (vsCost) {
         const balance = await db.getCoins(key);
         if (balance < vsCost) return res.status(400).json({ error: `Không đủ xu (cần ${vsCost}). Số dư: ${balance}.` });
