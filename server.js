@@ -52,6 +52,31 @@ const PORT = process.env.PORT || 3000;
 // IP sẽ thành giới hạn dùng chung cho toàn site.
 app.set('trust proxy', true);
 
+// Anti-DDoS nhẹ: giới hạn request/IP/phút (mặc định 600, đổi bằng FLOOD_MAX).
+const floodBuckets = new Map();
+const FLOOD_MAX = Math.max(60, parseInt(process.env.FLOOD_MAX, 10) || 600);
+const FLOOD_WINDOW_MS = 60 * 1000;
+console.log(`[flood] giới hạn ${FLOOD_MAX} request/phút/IP`);
+app.use((req, res, next) => {
+    const ip = req.ip || 'unknown';
+    const now = Date.now();
+    const bucket = floodBuckets.get(ip);
+    if (!bucket || now > bucket.reset) {
+        floodBuckets.set(ip, { count: 1, reset: now + FLOOD_WINDOW_MS });
+        return next();
+    }
+    bucket.count += 1;
+    if (bucket.count > FLOOD_MAX) {
+        res.set('Retry-After', String(Math.max(1, Math.ceil((bucket.reset - now) / 1000))));
+        return res.status(429).json({ error: 'Quá nhiều request từ IP này, thử lại sau.' });
+    }
+    next();
+});
+setInterval(() => {
+    const now = Date.now();
+    for (const [ip, bucket] of floodBuckets) if (now > bucket.reset) floodBuckets.delete(ip);
+}, FLOOD_WINDOW_MS).unref?.();
+
 // Dashboard web + API
 app.use(express.static(path.join(__dirname, 'public')));
 app.use(cloudManager);
@@ -481,7 +506,11 @@ economy.load().then(() => {
     console.log('[economy] đã nạp cấu hình kinh tế.');
 }).catch(e => console.error('[economy] load lỗi:', e.message));
 
-app.listen(PORT, () => console.log(`\n✅ Web Server đang chạy: http://localhost:${PORT}`));
+const server = app.listen(PORT, () => console.log(`\n✅ Web Server đang chạy: http://localhost:${PORT}`));
+// Chống slowloris / kết nối treo.
+server.requestTimeout = 30 * 1000;
+server.headersTimeout = 20 * 1000;
+server.keepAliveTimeout = 10 * 1000;
 
 // Trả thưởng bảng xếp hạng vượt link tự động vào Chủ nhật hàng tuần (giờ VN)
 async function runWeeklyPayoutWithHook(source) {
