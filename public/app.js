@@ -162,7 +162,126 @@ function getBrowserFingerprint() {
 }
 
 // ==================== ACAPCHA ====================
-const acapchaState = { purpose: 'login', challenge: null, trace: [], drawing: false, done: false };
+const acapchaState = { purpose: 'login', challenge: null, trace: [], drawing: false, done: false, keyKid: '', clockSkew: 0 };
+
+/** Khoá thiết bị: cặp ECDSA P-256 nằm trong IndexedDB, private key không xuất được. */
+const ACAPCHA_DB_NAME = 'acapcha-device';
+const ACAPCHA_KEY_STORE = 'keys';
+let acapchaKeyPromise = null;
+
+function acapchaOpenKeyDb() {
+  return new Promise((resolve, reject) => {
+    if (!window.indexedDB) return reject(new Error('IndexedDB không khả dụng'));
+    const req = indexedDB.open(ACAPCHA_DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(ACAPCHA_KEY_STORE)) req.result.createObjectStore(ACAPCHA_KEY_STORE);
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error('Không mở được IndexedDB'));
+  });
+}
+
+async function acapchaIdbGet(key) {
+  const db = await acapchaOpenKeyDb();
+  try {
+    return await new Promise((resolve, reject) => {
+      const req = db.transaction(ACAPCHA_KEY_STORE, 'readonly').objectStore(ACAPCHA_KEY_STORE).get(key);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  } finally { db.close(); }
+}
+
+async function acapchaIdbPut(key, value) {
+  const db = await acapchaOpenKeyDb();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(ACAPCHA_KEY_STORE, 'readwrite');
+      tx.objectStore(ACAPCHA_KEY_STORE).put(value, key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally { db.close(); }
+}
+
+/** Lấy (hoặc tạo) cặp khoá thiết bị; chỉ public key rời khỏi trình duyệt. */
+function acapchaDeviceKeys() {
+  if (!acapchaKeyPromise) {
+    acapchaKeyPromise = (async () => {
+      if (!window.crypto || !crypto.subtle) return null;
+      const saved = await acapchaIdbGet('device');
+      if (saved && saved.privateKey && saved.publicKey) return saved;
+      const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
+      await acapchaIdbPut('device', pair);
+      return pair;
+    })().catch(() => null);
+  }
+  return acapchaKeyPromise;
+}
+
+/** Bản đồ dấu vết ổn định; server băm từng trường và chỉ so khớp tương đối. */
+function acapchaFingerprint() {
+  try {
+    return {
+      screen: `${screen.width}x${screen.height}x${screen.colorDepth || 0}`,
+      timezone: `${Intl.DateTimeFormat().resolvedOptions().timeZone || ''}|${new Date().getTimezoneOffset()}`,
+      language: navigator.language || '',
+      cores: String(navigator.hardwareConcurrency || 0),
+      memory: String(navigator.deviceMemory || 0),
+      platform: navigator.platform || '',
+    };
+  } catch (e) { return {}; }
+}
+
+/** Đăng ký public key 1 lần / thiết bị; lỗi thì bỏ qua để không chặn đăng nhập. */
+async function ensureAcapchaKeyRegistered() {
+  if (acapchaState.keyKid) return acapchaState.keyKid;
+  try {
+    const cached = localStorage.getItem('asynctas_acapcha_kid');
+    if (cached) { acapchaState.keyKid = cached; return cached; }
+  } catch (e) { /* ignore */ }
+  try {
+    const pair = await acapchaDeviceKeys();
+    if (!pair) return null;
+    const jwk = await crypto.subtle.exportKey('jwk', pair.publicKey);
+    const data = await api('/api/acapcha/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        deviceId: getDeviceId(),
+        publicKey: { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y },
+        fingerprint: acapchaFingerprint(),
+      }),
+    });
+    if (data && data.kid) {
+      acapchaState.keyKid = data.kid;
+      try { localStorage.setItem('asynctas_acapcha_kid', data.kid); } catch (e) { /* ignore */ }
+      return data.kid;
+    }
+  } catch (e) { /* thiết bị đã có khoá khác hoặc IndexedDB bị chặn: vẫn cho đăng nhập */ }
+  return null;
+}
+
+/** Ký `${token}.${nonce}.${ts}` bằng private key trong IndexedDB (nếu có nonce). */
+async function acapchaSignedFields() {
+  const fields = { captchaFingerprint: acapchaFingerprint() };
+  const challenge = acapchaState.challenge;
+  if (!challenge || !challenge.nonce) return fields;
+  try {
+    const pair = await acapchaDeviceKeys();
+    if (!pair) return fields;
+    const ts = Date.now() + (Number(acapchaState.clockSkew) || 0);
+    const message = `${challenge.token}.${challenge.nonce}.${ts}`;
+    const signature = await crypto.subtle.sign(
+      { name: 'ECDSA', hash: 'SHA-256' }, pair.privateKey, new TextEncoder().encode(message),
+    );
+    const bytes = new Uint8Array(signature);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+    fields.captchaTs = ts;
+    fields.captchaSignature = btoa(binary);
+  } catch (e) { /* không ký được thì để server quyết định theo trạng thái đăng ký */ }
+  return fields;
+}
 
 /** Tên đang nhập trên form hiện tại, dùng cho rate limit theo username. */
 function acapchaUsername(purpose) {
@@ -259,9 +378,11 @@ async function prepareAcapcha(purpose) {
   acapchaState.trace = [];
   acapchaState.drawing = false;
   acapchaState.done = false;
+  acapchaState.clockSkew = 0;
   setAcapchaImage('');
   setAcapchaStatus(t('acapcha.hint'));
   renderAcapchaTargets();
+  await ensureAcapchaKeyRegistered();
   try {
     const data = await api('/api/acapcha/challenge', {
       method: 'POST',
@@ -273,6 +394,8 @@ async function prepareAcapcha(purpose) {
       }),
     });
     acapchaState.challenge = data;
+    // Bù lệch đồng hồ client/server để chữ ký ts không bị từ chối oan.
+    acapchaState.clockSkew = Number.isFinite(Number(data.serverNow)) ? Number(data.serverNow) - Date.now() : 0;
     setAcapchaImage(data.image || '');
     if (data.mode === 'drag') setAcapchaStatus('Kéo mảnh vuông vào đúng tâm vòng tròn.');
     renderAcapchaTargets();
@@ -330,6 +453,7 @@ async function acapchaPayload() {
     deviceId: getDeviceId(),
     username: acapchaUsername(acapchaState.purpose),
     captchaTrace: acapchaState.trace,
+    ...(await acapchaSignedFields()),
   };
 }
 

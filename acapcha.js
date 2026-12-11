@@ -11,6 +11,20 @@ const db = require('./database');
 const KV_PREFIX = 'acapcha:';
 /** Thử thách chỉ sống 90 giây: đủ để kéo, quá ngắn để dò/brute-force. */
 const TTL_MS = 90 * 1000;
+/** Khoá công khai ECDSA của thiết bị, lưu theo hash deviceId. */
+const KEY_PREFIX = 'acapcha:key:';
+/** Hash đường vẽ đã dùng, giữ 24h để chặn replay. */
+const REPLAY_PREFIX = 'acapcha:replay:';
+/** Khoá HMAC ký proof; ưu tiên env CAPTCHA_HMAC_KEY, không có thì sinh 1 lần trong KV. */
+const HMAC_KEY_KV = 'captcha_hmac_key';
+/** Chữ ký chỉ hợp lệ trong 60 giây quanh thời điểm server nhận. */
+const SIGNATURE_WINDOW_MS = 60 * 1000;
+const REPLAY_TTL_MS = 24 * 60 * 60 * 1000;
+/** Proof HMAC sống 120 giây, đủ để auth dùng lại sau khi captcha xong. */
+const PROOF_TTL_MS = 120 * 1000;
+/** Tỉ lệ trường fingerprint tối thiểu phải khớp khi xác minh. */
+const FP_MATCH_MIN = 0.7;
+const FP_FIELDS = ['screen', 'timezone', 'language', 'cores', 'memory', 'platform'];
 
 const BOARD_WIDTH = 300;
 const BOARD_HEIGHT = 120;
@@ -248,6 +262,289 @@ function challengeImage(targets) {
     return 'data:image/png;base64,' + renderBoard(targets).toString('base64');
 }
 
+// ==================== KHOÁ THIẾT BỊ / CHỮ KÝ / REPLAY / PROOF / TRUST ====================
+
+function base64url(input) {
+    const buf = Buffer.isBuffer(input) ? input : Buffer.from(String(input));
+    return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** Chỉ nhận JWK EC P-256 công khai; mọi field lạ (ext, key_ops...) bị bỏ để canonical ổn định. */
+function normalizePublicJwk(jwk) {
+    if (!jwk || typeof jwk !== 'object') return null;
+    const kty = String(jwk.kty || '');
+    const crv = String(jwk.crv || '');
+    const x = String(jwk.x || '');
+    const y = String(jwk.y || '');
+    if (kty !== 'EC' || crv !== 'P-256' || !x || !y) return null;
+    if (!/^[A-Za-z0-9_-]{20,120}$/.test(x) || !/^[A-Za-z0-9_-]{20,120}$/.test(y)) return null;
+    return { kty: 'EC', crv: 'P-256', x, y };
+}
+
+/** JWK canonical: thứ tự field cố định để kid không đổi giữa các client. */
+function canonicalJwk(jwk) {
+    const normalized = normalizePublicJwk(jwk);
+    if (!normalized) return '';
+    return JSON.stringify({ kty: normalized.kty, crv: normalized.crv, x: normalized.x, y: normalized.y });
+}
+
+function keyIdFor(jwk) {
+    const canonical = canonicalJwk(jwk);
+    if (!canonical) return '';
+    return base64url(crypto.createHash('sha256').update(canonical).digest());
+}
+
+/** Dựng KeyObject từ JWK; trả null nếu không phải EC P-256 hợp lệ. */
+function publicKeyObject(jwk) {
+    const normalized = normalizePublicJwk(jwk);
+    if (!normalized) return null;
+    try {
+        const key = crypto.createPublicKey({ key: normalized, format: 'jwk' });
+        if (key.asymmetricKeyType !== 'ec') return null;
+        if (key.asymmetricKeyDetails && key.asymmetricKeyDetails.namedCurve !== 'prime256v1') return null;
+        return key;
+    } catch (e) {
+        return null;
+    }
+}
+
+/** Băm từng trường fingerprint; server không lưu giá trị gốc. */
+function hashFingerprint(map) {
+    if (!map || typeof map !== 'object') return {};
+    const out = {};
+    for (const field of FP_FIELDS) {
+        if (map[field] == null) continue;
+        out[field] = sha256(String(map[field]));
+    }
+    return out;
+}
+
+/** Tỉ lệ trường đã lưu khớp với fingerprint mới (0..1); không có dữ liệu lưu thì coi như khớp. */
+function fingerprintSimilarity(savedHashes, incoming) {
+    const saved = savedHashes && typeof savedHashes === 'object' ? savedHashes : {};
+    const keys = Object.keys(saved);
+    if (keys.length === 0) return 1;
+    if (!incoming || typeof incoming !== 'object') return 0;
+    const incomingHashes = hashFingerprint(incoming);
+    let matched = 0;
+    for (const field of keys) {
+        if (incomingHashes[field] && incomingHashes[field] === saved[field]) matched++;
+    }
+    return matched / keys.length;
+}
+
+/**
+ * Đăng ký khoá công khai 1 lần / thiết bị. Client giữ private key trong IndexedDB,
+ * server chỉ thấy public JWK. Đăng ký lại cùng khoá là idempotent; khoá khác bị từ chối.
+ */
+async function registerDeviceKey(options = {}) {
+    try {
+        const opts = options && typeof options === 'object' ? options : {};
+        const deviceId = String(opts.deviceId || '').trim();
+        if (!deviceId) return fail('Thiếu mã thiết bị');
+        const jwk = normalizePublicJwk(opts.publicJwk || opts.publicKey);
+        if (!jwk || !publicKeyObject(jwk)) return fail('Khoá công khai không hợp lệ');
+        const kid = keyIdFor(jwk);
+        if (!kid) return fail('Khoá công khai không hợp lệ');
+
+        const kvKey = KEY_PREFIX + sha256(deviceId);
+        const raw = await db.getKv(kvKey);
+        if (raw) {
+            let existing = null;
+            try { existing = JSON.parse(raw); } catch (e) { existing = null; }
+            if (existing && existing.kid === kid) return { ok: true, kid, existing: true };
+            return fail('Thiết bị đã đăng ký khoá khác');
+        }
+        const record = {
+            publicJwk: jwk,
+            kid,
+            fingerprint: hashFingerprint(opts.fingerprint),
+            createdAt: Date.now(),
+        };
+        await db.setKv(kvKey, JSON.stringify(record));
+        return { ok: true, kid };
+    } catch (e) {
+        return fail('Lỗi đăng ký khoá thiết bị');
+    }
+}
+
+/**
+ * WebCrypto ký ECDSA ra IEEE P1363 (r||s); Node mặc định đọc DER.
+ * Thử P1363 trước rồi DER để nhận cả client cũ lẫn mới.
+ */
+function verifyDeviceSignature(publicJwk, message, signature) {
+    const key = publicKeyObject(publicJwk);
+    if (!key) return false;
+    let sig;
+    try { sig = Buffer.from(String(signature || ''), 'base64'); } catch (e) { return false; }
+    if (!sig.length) return false;
+    const data = Buffer.from(String(message));
+    try {
+        if (crypto.verify('sha256', data, { key, dsaEncoding: 'ieee-p1363' }, sig)) return true;
+    } catch (e) { /* thử DER bên dưới */ }
+    try {
+        return crypto.verify('sha256', data, key, sig);
+    } catch (e) {
+        return false;
+    }
+}
+
+/**
+ * Chuẩn hoá đường vẽ để băm replay: toạ độ 1 số lẻ, thời gian tương đối so với điểm đầu
+ * (cùng một đường vẽ dù đổi mốc thời gian vẫn ra cùng hash).
+ */
+function normalizeTrail(trace) {
+    if (!Array.isArray(trace)) return '';
+    const points = [];
+    for (const item of trace) {
+        if (!item || typeof item !== 'object') continue;
+        const x = Number(item.x);
+        const y = Number(item.y);
+        const t = Number(item.t);
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(t)) continue;
+        points.push([x.toFixed(1), y.toFixed(1), Math.round(t)]);
+    }
+    if (points.length === 0) return '';
+    const t0 = points[0][2];
+    return points.map(([x, y, t]) => `${x},${y},${t - t0}`).join(';');
+}
+
+function trailHash(trace) {
+    const normalized = normalizeTrail(trace);
+    return normalized ? sha256(normalized) : '';
+}
+
+/** Đường vẽ này đã được dùng trong 24h qua chưa. */
+async function isTrailReplayed(trace) {
+    const hash = trailHash(trace);
+    if (!hash) return false;
+    const raw = await db.getKv(REPLAY_PREFIX + hash);
+    if (!raw) return false;
+    let at = 0;
+    try { at = Number(JSON.parse(raw).at) || 0; } catch (e) { at = 0; }
+    return Date.now() - at < REPLAY_TTL_MS;
+}
+
+async function rememberTrail(trace) {
+    const hash = trailHash(trace);
+    if (!hash) return;
+    await db.setKv(REPLAY_PREFIX + hash, JSON.stringify({ at: Date.now() }));
+}
+
+/** Khoá HMAC: env CAPTCHA_HMAC_KEY (hex 64 ký tự hoặc chuỗi thường) hoặc KV sinh 1 lần. */
+async function hmacKey() {
+    const env = process.env.CAPTCHA_HMAC_KEY;
+    if (env) return /^[0-9a-f]{64}$/i.test(env) ? Buffer.from(env, 'hex') : Buffer.from(env, 'utf8');
+    let stored = await db.getKv(HMAC_KEY_KV);
+    if (!stored) {
+        const generated = crypto.randomBytes(32).toString('base64');
+        await db.setKv(HMAC_KEY_KV, generated);
+        // Đọc lại: 2 request đua nhau vẫn phải dùng chung 1 khoá.
+        stored = (await db.getKv(HMAC_KEY_KV)) || generated;
+    }
+    return Buffer.from(String(stored), 'base64');
+}
+
+/** Proof ngắn hạn sau khi captcha đúng: payloadB64.hmacB64url (HMAC-SHA256). */
+async function issueToken(options = {}) {
+    const opts = options && typeof options === 'object' ? options : {};
+    const key = await hmacKey();
+    const payload = {
+        sub: String(opts.deviceHash || ''),
+        kid: String(opts.kid || ''),
+        act: String(opts.purpose || 'login'),
+        exp: Date.now() + PROOF_TTL_MS,
+        jti: crypto.randomBytes(12).toString('base64url'),
+    };
+    const payloadB64 = base64url(JSON.stringify(payload));
+    const mac = base64url(crypto.createHmac('sha256', key).update(payloadB64).digest());
+    return `${payloadB64}.${mac}`;
+}
+
+/** Kiểm tra proof HMAC; trả payload nếu hợp lệ và còn hạn, ngược lại null. */
+async function verifyToken(token) {
+    try {
+        const text = String(token || '');
+        const dot = text.lastIndexOf('.');
+        if (dot <= 0) return null;
+        const payloadB64 = text.slice(0, dot);
+        const mac = text.slice(dot + 1);
+        const key = await hmacKey();
+        const expected = base64url(crypto.createHmac('sha256', key).update(payloadB64).digest());
+        const a = Buffer.from(mac);
+        const b = Buffer.from(expected);
+        if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+        const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+        if (!payload || typeof payload !== 'object') return null;
+        if (!Number.isFinite(Number(payload.exp)) || Number(payload.exp) <= Date.now()) return null;
+        return payload;
+    } catch (e) {
+        return null;
+    }
+}
+
+/**
+ * Điểm tin cậy 0-100 (cao = đáng tin). Các tín hiệu theo thiết kế:
+ * tuổi tài khoản, email/phone/passkey, loại IP, số tài khoản trên IP,
+ * số tài khoản trên khoá thiết bị, độ khớp fingerprint, số lần captcha sai 7 ngày, cờ lạm dụng.
+ * Hàm thuần, không đọc DB, để test được.
+ */
+function computeTrust(input = {}) {
+    const data = input && typeof input === 'object' ? input : {};
+    const num = value => (Number.isFinite(Number(value)) ? Number(value) : 0);
+    let score = 50;
+
+    // Tuổi tài khoản: tài khoản mới là tín hiệu xấu mạnh nhất.
+    const ageDays = Math.max(0, num(data.accountAgeDays));
+    score += ageDays >= 180 ? 20 : ageDays >= 90 ? 18 : ageDays >= 30 ? 14 : ageDays >= 7 ? 8 : ageDays >= 1 ? 4 : 0;
+
+    // Liên kết xác thực.
+    if (data.emailVerified) score += 7;
+    if (data.phoneVerified) score += 8;
+    if (data.passkey) score += 10;
+
+    // Loại IP: dân dụng tốt nhất, Tor xấu nhất.
+    const ipType = String(data.ipType || '').toLowerCase();
+    score += ipType === 'residential' ? 10
+        : ipType === 'mobile' ? 8
+        : ipType === 'office' ? 5
+        : ipType === 'vpn' ? -10
+        : ipType === 'tor' ? -20
+        : 0;
+
+    // Nhiều tài khoản chung IP / chung khoá thiết bị = dấu hiệu farm.
+    const ipAccounts = Math.max(0, num(data.accountsOnIp));
+    score += ipAccounts <= 1 ? 0 : ipAccounts <= 3 ? -5 : ipAccounts <= 9 ? -12 : -20;
+    const keyAccounts = Math.max(0, num(data.accountsOnKey));
+    score += keyAccounts <= 1 ? 0 : keyAccounts === 2 ? -8 : keyAccounts <= 5 ? -15 : -25;
+
+    // Fingerprint chỉ là tín hiệu phụ.
+    const fpSimilarity = data.fpSimilarity;
+    if (fpSimilarity != null && Number.isFinite(Number(fpSimilarity))) {
+        const similarity = Number(fpSimilarity);
+        score += similarity >= 0.9 ? 5 : similarity >= FP_MATCH_MIN ? 0 : -10;
+    }
+
+    // Số lần captcha sai trong 7 ngày.
+    const failures = Math.max(0, num(data.failures7d));
+    score += failures === 0 ? 0 : failures <= 2 ? -5 : failures <= 5 ? -12 : failures <= 10 ? -20 : -30;
+
+    // Cờ lạm dụng: mỗi cờ -15, tối đa -45.
+    const flags = Array.isArray(data.abuseFlags) ? data.abuseFlags.filter(Boolean).length : Math.max(0, num(data.abuseFlags));
+    score -= Math.min(45, flags * 15);
+
+    return Math.max(0, Math.min(100, Math.round(score)));
+}
+
+/** Chia mức theo điểm: <50 deny, <80 strict, <90 standard, còn lại light. */
+function challengeLevel(score) {
+    const value = Math.max(0, Math.min(100, Number(score) || 0));
+    if (value < 50) return 'deny';
+    if (value < 80) return 'strict';
+    if (value < 90) return 'standard';
+    return 'light';
+}
+
 // ==================== SINH / XÁC MINH ====================
 
 /** Tạo challenge mới; chỉ trả token + ảnh, tuyệt đối không trả toạ độ mục tiêu. */
@@ -257,6 +554,8 @@ async function createChallenge(options = {}) {
     const ip = opts.ip == null ? '' : String(opts.ip);
     const deviceId = opts.deviceId == null ? '' : String(opts.deviceId);
     const token = crypto.randomBytes(32).toString('hex');
+    // Nonce gắn challenge với chữ ký thiết bị: client ký `${token}.${nonce}.${ts}`.
+    const nonce = crypto.randomBytes(16).toString('hex');
     const now = Date.now();
     // 'drag' = kéo mảnh vào lỗ (1 mục tiêu); 'trace' = nối 3 điểm như cũ.
     const mode = opts.mode === 'drag' ? 'drag' : 'trace';
@@ -267,6 +566,7 @@ async function createChallenge(options = {}) {
         deviceHash: sha256(deviceId),
         targets,
         mode,
+        nonce,
         createdAt: now,
         expiresAt: now + TTL_MS,
         used: false,
@@ -274,6 +574,9 @@ async function createChallenge(options = {}) {
     await db.setKv(KV_PREFIX + sha256(token), JSON.stringify(record));
     return {
         token,
+        nonce,
+        // Giờ server để client bù lệch đồng hồ trước khi ký ts.
+        serverNow: now,
         expiresAt: record.expiresAt,
         image: challengeImage(targets),
         width: BOARD_WIDTH,
@@ -478,6 +781,31 @@ async function verifyChallenge(options = {}) {
         const expiresAt = Number(record.expiresAt);
         if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return fail('Mã captcha đã hết hạn');
 
+        // Thiết bị đã đăng ký khoá thì bắt buộc ký `${token}.${nonce}.${ts}`.
+        // Chưa đăng ký (hoặc challenge cũ chưa có nonce) thì bỏ qua để không chặn đăng nhập khi rollout.
+        const deviceHash = sha256(deviceId);
+        let deviceKey = null;
+        const keyRaw = await db.getKv(KEY_PREFIX + deviceHash);
+        if (keyRaw) {
+            try { deviceKey = JSON.parse(keyRaw); } catch (e) { deviceKey = null; }
+        }
+        if (deviceKey && deviceKey.publicJwk && record.nonce) {
+            const ts = Number(opts.ts);
+            if (!Number.isFinite(ts) || Math.abs(Date.now() - ts) > SIGNATURE_WINDOW_MS) {
+                return fail('Chữ ký captcha đã hết hạn');
+            }
+            if (!verifyDeviceSignature(deviceKey.publicJwk, `${token}.${record.nonce}.${ts}`, opts.signature)) {
+                return fail('Chữ ký captcha không hợp lệ');
+            }
+            // Fingerprint là tín hiệu phụ: chỉ kiểm khi client gửi và đã có dữ liệu lúc đăng ký.
+            const savedFp = deviceKey.fingerprint && typeof deviceKey.fingerprint === 'object' ? deviceKey.fingerprint : {};
+            if (opts.fingerprint && Object.keys(savedFp).length > 0) {
+                if (fingerprintSimilarity(savedFp, opts.fingerprint) < FP_MATCH_MIN) {
+                    return fail('Dấu vết trình duyệt không khớp');
+                }
+            }
+        }
+
         // Token chỉ dùng 1 lần: đánh dấu ngay khi bắt đầu xác minh để không thể thử nhiều đường
         // vẽ trên cùng một challenge (kể cả khi đường vẽ sai).
         record.used = true;
@@ -487,7 +815,11 @@ async function verifyChallenge(options = {}) {
             ? dragReason(opts.trace, record.targets)
             : traceReason(opts.trace, record.targets);
         if (invalidTrace) return fail(invalidTrace);
-        return { ok: true };
+        // Chống replay: cùng một đường vẽ không được dùng lại trong 24h.
+        if (await isTrailReplayed(opts.trace)) return fail('Đường vẽ đã được dùng');
+        await rememberTrail(opts.trace);
+        const proof = await issueToken({ deviceHash, kid: deviceKey ? deviceKey.kid : '', purpose });
+        return { ok: true, proof };
     } catch (e) {
         return fail('Lỗi xác minh captcha');
     }
@@ -495,15 +827,29 @@ async function verifyChallenge(options = {}) {
 
 module.exports = {
     KV_PREFIX,
+    KEY_PREFIX,
+    REPLAY_PREFIX,
     TTL_MS,
+    SIGNATURE_WINDOW_MS,
+    REPLAY_TTL_MS,
+    PROOF_TTL_MS,
+    FP_MATCH_MIN,
     BOARD_WIDTH,
     BOARD_HEIGHT,
     TARGET_COUNT,
     HIT_RADIUS,
     createChallenge,
     verifyChallenge,
+    registerDeviceKey,
+    verifyToken,
+    computeTrust,
+    challengeLevel,
     // Dùng cho test nội bộ, không trả ra API.
     _traceReason: traceReason,
     _dragReason: dragReason,
     _renderBoard: renderBoard,
+    _fingerprintSimilarity: fingerprintSimilarity,
+    _normalizeTrail: normalizeTrail,
+    _trailHash: trailHash,
+    _keyIdFor: keyIdFor,
 };

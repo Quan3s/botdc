@@ -188,6 +188,10 @@ async function enforceAcapcha(req, res, purpose) {
         ip: req.ip || 'unknown',
         deviceId: String(body.deviceId || req.get('x-device-id') || '').trim(),
         trace: body.captchaTrace || [],
+        // Chữ ký thiết bị (chỉ bắt buộc khi thiết bị đã đăng ký khoá công khai).
+        signature: body.captchaSignature || '',
+        ts: body.captchaTs,
+        fingerprint: body.captchaFingerprint,
     });
     if (result.ok) {
         acapchaClearFailures(req, purpose);
@@ -802,6 +806,27 @@ router.get('/api/version', ah(async (req, res) => {
 router.get('/api/background', ah(async (req, res) => {
     res.set('Cache-Control', 'no-store');
     res.json({ url: (await db.getKv('admin_background_url')) || DEFAULT_BACKGROUND_URL });
+}));
+
+/** Acapcha: đăng ký khoá công khai ECDSA của thiết bị (1 lần / thiết bị, không cần session). */
+router.post('/api/acapcha/register', ah(async (req, res) => {
+    const ip = req.ip || 'unknown';
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const deviceId = String(body.deviceId || req.get('x-device-id') || '').trim();
+    const bypass = isWhitelistedAdminIp(req);
+    const allowed =
+        rateLimit(`acapcha:register:ip:${ip}`, 20, 5 * 60 * 1000, bypass) &&
+        (!deviceId || rateLimit(`acapcha:register:dev:${sha256(deviceId)}`, 10, 5 * 60 * 1000, bypass));
+    if (!allowed) {
+        return res.status(429).json({ error: 'Quá nhiều lần đăng ký Acapcha, vui lòng đợi.' });
+    }
+    const result = await acapcha.registerDeviceKey({
+        deviceId,
+        publicJwk: body.publicKey || body.publicJwk,
+        fingerprint: body.fingerprint,
+    });
+    if (!result.ok) return res.status(400).json({ error: `Acapcha: ${result.reason || 'không hợp lệ'}` });
+    res.json({ ok: true, kid: result.kid });
 }));
 
 /** Acapcha: tạo challenge cho form đăng nhập/đăng ký (không cần session). */
