@@ -1295,7 +1295,7 @@ function buildRegPanel(ownerId) {
     const paidRow = new ActionRowBuilder().addComponents(
         regButton(`reg:vmos:${ownerId}`, `VMOS Cloud · ${prices.VM} xu`, ButtonStyle.Success, 'REG_EMOJI_VMOS', '🌐', false),
         regButton(`reg:meows-ug:${ownerId}`, `UGPhone · ${prices.UG} xu`, ButtonStyle.Primary, 'REG_EMOJI_UGPHONE', '🟢', false),
-        regButton(`reg:buycloud-vs:${ownerId}`, `VSPhone · ${prices.VS || 150} xu (Buy Cloud)`, ButtonStyle.Primary, 'REG_EMOJI_VSVIP', '💎', false)
+        regButton(`reg:vsphone:${ownerId}`, `VSPhone · ${prices.VS || 150} xu`, ButtonStyle.Primary, 'REG_EMOJI_VSVIP', '💎', false)
     );
     const freeRow = new ActionRowBuilder().addComponents(
         regButton(`reg:vmos-free:${ownerId}`, 'VMOS Free · 0 xu', ButtonStyle.Secondary, 'REG_EMOJI_VMOS', '🌐', false)
@@ -1501,9 +1501,7 @@ async function handleRegButton(interaction) {
         else if (service === 'meows-ug') await buyMeowsForUser(interaction, userId, 'UG');
         else if (service === 'meows-vsvip') await buyMeowsForUser(interaction, userId, 'VSVIP');
         else if (service === 'meows-vs11h') await buyMeowsForUser(interaction, userId, 'VS11H');
-        else if (service === 'buycloud-vs') {
-            return interaction.editReply({ content: `💎 VSPhone mua ở **Buy Cloud**: dùng \`/buycloud provider:VSPhone\` và nhập \`tài khoản|mật khẩu\` (${economy.snapshot().deviceCosts.VS || 150} xu, chỉ trừ khi thành công).` });
-        }
+        else if (service === 'vsphone') await regVsphoneAccount(interaction, userId);
         else await interaction.editReply({ content: '🚧 Dịch vụ này sắp có.' });
         const prices = economy.snapshot().deviceCosts;
         const regCost = service === 'meows-ug' ? prices.UG
