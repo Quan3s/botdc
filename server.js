@@ -1057,13 +1057,6 @@ client.once('clientReady', async () => {
             .addStringOption(o => o.setName('serial').setDescription('Serial thẻ cào').setRequired(false))
             .addStringOption(o => o.setName('telco').setDescription('Nhà mạng (VIETTEL, MOBIFONE...)').setRequired(false))
             .addIntegerOption(o => o.setName('sotien').setDescription('Mệnh giá VND (tối thiểu 10000)').setRequired(false).setMinValue(10000)),
-        new SlashCommandBuilder().setName('gmail').setDescription('Gửi Gmail duyệt thưởng / xem lịch sử')
-            .addStringOption(o => o.setName('hanhdong').setDescription('Thao tác Gmail').setRequired(true)
-                .addChoices(
-                    { name: 'Gửi Gmail | mật khẩu', value: 'gui' },
-                    { name: 'Lịch sử đã gửi', value: 'lichsu' }
-                ))
-            .addStringOption(o => o.setName('taikhoan').setDescription('email@gmail.com|mat_khau').setRequired(false)),
         new SlashCommandBuilder().setName('thongbao').setDescription('Xem thông báo hệ thống đang áp dụng trên web'),
         new SlashCommandBuilder().setName('hub').setDescription('(Admin) Thao tác Admin Hub trên Discord (đồng bộ web)')
             .addStringOption(o => o.setName('nhom').setDescription('Nhóm quản lý').setRequired(true)
@@ -1914,26 +1907,6 @@ async function handleInteractionInner(interaction) {
             const orders = (result.orders || []).slice(0, 10).map(o => `• \`${o.id}\` · ${o.amount || 0}đ · ${o.status}${o.coins ? ` · +${o.coins} xu` : ''}`);
             const deposits = (result.deposits || []).slice(0, 5).map(d => `• ${d.code} · ${d.status}`);
             return interaction.editReply({ content: `📜 **Lịch sử nạp coin**\n${orders.join('\n') || '(chưa có thẻ)'}\n${deposits.join('\n') || ''}`.slice(0, 1900) });
-        } catch (error) {
-            return interaction.editReply({ content: `❌ ${error.message}`.slice(0, 1900) });
-        }
-    }
-
-    // LỆNH /gmail — submit và lịch sử dùng chung gmail-tasks với web.
-    if (interaction.commandName === 'gmail') {
-        const action = interaction.options.getString('hanhdong');
-        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-        try {
-            const webUser = await ensureWebUserForDiscord(userId, interaction.user);
-            if (action === 'gui') {
-                const account = String(interaction.options.getString('taikhoan') || '').trim();
-                if (!account) return interaction.editReply({ content: '❌ Nhập `email@gmail.com|mat_khau`.' });
-                const result = await web.invokeApi('post', '/api/tasks/gmail', { webUser, body: { account } });
-                return interaction.editReply({ content: `✅ Đã gửi **${result.task.email}**, chờ admin duyệt (+${result.reward} xu).` });
-            }
-            const summary = await gmailTasks.summary(webUser.id);
-            const rows = (summary.submissions || []).slice(0, 10).map(t => `• ${t.email} · ${t.status}${t.rejectReason ? ` (${t.rejectReason})` : ''}`);
-            return interaction.editReply({ content: `📨 **Gmail đã gửi** — chờ ${summary.pending || 0} · duyệt ${summary.approved || 0} · từ chối ${summary.rejected || 0}\n${rows.join('\n') || '(trống)'}`.slice(0, 1900) });
         } catch (error) {
             return interaction.editReply({ content: `❌ ${error.message}`.slice(0, 1900) });
         }
