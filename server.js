@@ -902,7 +902,7 @@ client.on('messageCreate', (message) => {
     });
 });
 
-client.once('ready', async () => {
+client.once('clientReady', async () => {
     hook('bot:ready', { botId: client.user.id, username: client.user.username, at: new Date().toISOString() });
     // Tự dọn xu Gmail bị kẹt ở key web_<id> sau khi user đã /connect.
     try {
@@ -2193,8 +2193,7 @@ async function handleInteractionInner(interaction) {
                 .setTitle('📡 Cloud Status')
                 .setDescription([
                     deviceStatusLine('VMOS Cloud', data.vmos),
-                    deviceStatusLine('VSPhone 6h', data.vsphone),
-                    deviceStatusLine('VSPhone 8-11h', data.vsphone_11h),
+                    deviceStatusLine('VSPhone (6h/8-11h)', data.vsphone),
                     deviceStatusLine('UmoCloud', data.umocloud),
                     deviceStatusLine('UGPhone', data.ugphone),
                 ].join('\n'))
@@ -3181,7 +3180,7 @@ client.on('interactionCreate', interaction => handleInteraction(interaction)
 
 // Ban tạm: quét mỗi phút; chạy lại ngay khi bot ready để xử lý mục quá hạn lúc offline.
 setInterval(() => processTempBans().catch(e => console.error('[tban]', e.message)), 60 * 1000).unref?.();
-client.once('ready', () => processTempBans().catch(e => console.error('[tban]', e.message)));
+client.once('clientReady', () => processTempBans().catch(e => console.error('[tban]', e.message)));
 
 // Cloud Status: fetch API chính chủ VMOS + VSPhone mỗi 5s, gist vẫn ghi mỗi 5p để fallback.
 // Web và bot lệnh /cloudstatus không gọi Hanami lúc user xem.

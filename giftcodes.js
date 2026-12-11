@@ -121,7 +121,7 @@ async function redeem(userId, code) {
         if (status.exhausted) throw new Error('Event giftcode đã hết lượt.');
         const key = String(userId || '');
         if (!entry.uses || typeof entry.uses !== 'object') entry.uses = {};
-        if (entry.uses[key]) throw new Error('Bạn đã dùng event giftcode này rồi.');
+        if (Object.prototype.hasOwnProperty.call(entry.uses, key)) throw new Error('Bạn đã dùng event giftcode này rồi.');
         entry.uses[key] = Date.now();
         list[index] = entry;
         await writeEvents(list);
