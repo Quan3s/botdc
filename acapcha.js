@@ -15,9 +15,9 @@ const TTL_MS = 90 * 1000;
 const BOARD_WIDTH = 300;
 const BOARD_HEIGHT = 120;
 const TARGET_COUNT = 3;
-/** Dung sai tối đa 18/300 đơn vị (yêu cầu ≤ ~20/300). */
-const HIT_RADIUS = 18;
-const MIN_TRACE_POINTS = 10;
+/** Dung sai 11/300 đơn vị: vẫn trúng vòng tròn vẽ nhưng đòi độ chính xác cao hơn. */
+const HIT_RADIUS = 11;
+const MIN_TRACE_POINTS = 14;
 const MIN_TRACE_LENGTH = 250;
 const MAX_STEP = 250;
 
@@ -333,12 +333,33 @@ function traceReason(trace, targets) {
     if (total < MIN_TRACE_LENGTH) return 'Đường vẽ quá ngắn';
     const averageStep = total / (points.length - 1);
     if (averageStep < 2 || averageStep > 120) return 'Tốc độ vẽ bất thường';
-    // Chỉ chặn nét thẳng đều hoàn toàn; người kéo tay bình thường vẫn qua.
+    // Tay người luôn có rung/không đều; bot kéo thẳng đều rất dễ nhận ra.
     if (stepLengths.length > 1) {
         const meanStep = total / stepLengths.length;
         const variance = stepLengths.reduce((sum, step) => sum + (step - meanStep) ** 2, 0) / stepLengths.length;
         const coefficient = meanStep > 0 ? Math.sqrt(variance) / meanStep : 0;
-        if (directionChanges === 0 && coefficient < 0.08) return 'Đường vẽ quá đều';
+        if (coefficient < 0.1 && directionChanges < 2) return 'Đường vẽ quá đều';
+    }
+
+    // Tốc độ tay người luôn tăng/giảm; nét máy thường giữ tốc độ hằng.
+    const speeds = [];
+    for (let i = 1; i < points.length; i++) {
+        const dt = points[i].t - points[i - 1].t;
+        if (!(dt > 0)) continue;
+        speeds.push(Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y) / dt);
+    }
+    if (speeds.length > 8) {
+        const meanSpeed = speeds.reduce((sum, value) => sum + value, 0) / speeds.length;
+        const speedVar = speeds.reduce((sum, value) => sum + (value - meanSpeed) ** 2, 0) / speeds.length;
+        const speedCv = meanSpeed > 0 ? Math.sqrt(speedVar) / meanSpeed : 0;
+        if (speedCv < 0.12) return 'Tốc độ vẽ quá đều';
+
+        // Tốc độ phải đổi liên tục (gia tốc của tay), không hằng trong từng đoạn thẳng.
+        let changed = 0;
+        for (let i = 1; i < speeds.length; i++) {
+            if (Math.abs(speeds[i] - speeds[i - 1]) > meanSpeed * 0.02) changed++;
+        }
+        if (changed / (speeds.length - 1) < 0.15) return 'Tốc độ vẽ quá đều';
     }
 
     if (!Array.isArray(targets) || targets.length !== TARGET_COUNT) return 'Captcha không hợp lệ';
@@ -371,6 +392,15 @@ function traceReason(trace, targets) {
         if (nearby < 2 && minDistance > HIT_RADIUS / 2) {
             return `Đường vẽ không đi vào tâm điểm mục tiêu ${ti + 1}`;
         }
+
+        // Phải chậm lại/ở lại quanh tâm một chút như tay người, không lướt 1 điểm rồi bỏ.
+        let dwell = 0;
+        for (let i = previousHit + 1; i < points.length; i++) {
+            if (Math.hypot(points[i].x - tx, points[i].y - ty) > HIT_RADIUS + 8) continue;
+            if (i > previousHit + 1) dwell += Math.max(0, points[i].t - points[i - 1].t);
+            if (dwell >= 16) break;
+        }
+        if (dwell < 16) return `Đường vẽ lướt quá nhanh qua điểm mục tiêu ${ti + 1}`;
         previousHit = hit;
     }
     return null;
