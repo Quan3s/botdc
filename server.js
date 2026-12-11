@@ -1014,9 +1014,9 @@ client.once('clientReady', async () => {
         new SlashCommandBuilder().setName('vi').setDescription('Xem số dư xu của bạn'),
         new SlashCommandBuilder().setName('code').setDescription('Nhập Gift Code để nhận xu')
             .addStringOption(o => o.setName('gift_code').setDescription('Mã quà tặng').setRequired(true)),
-        new SlashCommandBuilder().setName('buycloud').setDescription('Mua máy Cloud (VSPhone 150 xu, UGPhone/VMOS miễn phí)')
+        new SlashCommandBuilder().setName('buycloud').setDescription('Mua máy Cloud (VSPhone 100 xu, UGPhone/VMOS miễn phí)')
             .addStringOption(o => o.setName('provider').setDescription('Loại cloud').setRequired(true)
-                .addChoices({ name: 'UGPhone', value: 'UG' }, { name: 'VMOS', value: 'VM' }, { name: 'VSPhone - 150 xu', value: 'VS' }))
+                .addChoices({ name: 'UGPhone', value: 'UG' }, { name: 'VMOS', value: 'VM' }, { name: 'VSPhone - 100 xu', value: 'VS' }))
             .addStringOption(o => o.setName('server').setDescription('Khu vực (bắt buộc với UGPhone)').setRequired(false)
                 .addChoices({ name: 'Singapore', value: 'SG' }, { name: 'Hong Kong', value: 'HK' }, { name: 'Japan', value: 'JP' }, { name: 'Germany', value: 'DE' }, { name: 'US', value: 'US' })),
         new SlashCommandBuilder().setName('asynctas').setDescription(`Mua nhanh UGPhone (${priceNow.UG} xu)`.slice(0, 100))
@@ -1222,7 +1222,7 @@ async function handleBuycloudModal(interaction) {
             return await interaction.editReply({ content: '❌ Sai định dạng. Nhập theo dạng: `tài khoản|mật khẩu`' });
         }
         // VSPhone: 150 xu/lần, chỉ trừ sau khi Hanami trả thành công.
-        const vsCost = cloudId === 'VS' ? (economy.snapshot().deviceCosts.VS || 150) : 0;
+        const vsCost = cloudId === 'VS' ? (economy.snapshot().deviceCosts.VS || 100) : 0;
         if (vsCost) {
             const balance = await db.getCoins(userId);
             if (balance < vsCost) return await interaction.editReply({ content: `❌ Không đủ xu (cần ${vsCost}). Số dư: ${balance} xu.` });
@@ -1295,7 +1295,7 @@ function buildRegPanel(ownerId) {
     const paidRow = new ActionRowBuilder().addComponents(
         regButton(`reg:vmos:${ownerId}`, `VMOS Cloud · ${prices.VM} xu`, ButtonStyle.Success, 'REG_EMOJI_VMOS', '🌐', false),
         regButton(`reg:meows-ug:${ownerId}`, `UGPhone · ${prices.UG} xu`, ButtonStyle.Primary, 'REG_EMOJI_UGPHONE', '🟢', false),
-        regButton(`reg:vsphone:${ownerId}`, `VSPhone account · ${prices.VSA || 100} xu`, ButtonStyle.Primary, 'REG_EMOJI_VSVIP', '💎', false)
+        regButton(`reg:vsphone:${ownerId}`, `VSPhone account · ${prices.VSA || 150} xu`, ButtonStyle.Primary, 'REG_EMOJI_VSVIP', '💎', false)
     );
     const freeRow = new ActionRowBuilder().addComponents(
         regButton(`reg:vmos-free:${ownerId}`, 'VMOS Free · 0 xu', ButtonStyle.Secondary, 'REG_EMOJI_VMOS', '🌐', false)
@@ -1366,7 +1366,7 @@ async function claimVmosFreeForUser(interaction, userId) {
 
 /** VSPhone: mua account từ shop Hanami (/dev/create_order, product id cấu hình) - trừ 150 xu khi thành công. */
 async function regVsphoneAccount(interaction, userId) {
-    const cost = economy.snapshot().deviceCosts.VSA || 100;
+    const cost = economy.snapshot().deviceCosts.VSA || 150;
     const balance = await db.getCoins(userId);
     if (balance < cost) return interaction.editReply({ content: `❌ Không đủ xu (cần ${cost}). Số dư: ${balance} xu.` });
 

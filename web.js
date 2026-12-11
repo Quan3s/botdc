@@ -1368,7 +1368,7 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
 
     // VSPhone: 150 xu/lần, chỉ trừ sau khi Hanami trả thành công.
     const key = balanceKey(req.webUser);
-    const vsCost = provider === 'VS' ? (economy.snapshot().deviceCosts.VS || 150) : 0;
+    const vsCost = provider === 'VS' ? (economy.snapshot().deviceCosts.VS || 100) : 0;
     if (vsCost) {
         const balance = await db.getCoins(key);
         if (balance < vsCost) return res.status(400).json({ error: `Không đủ xu (cần ${vsCost}). Số dư: ${balance}.` });
@@ -1431,7 +1431,7 @@ router.post('/api/device/meows', requireAuth, ah(async (req, res) => {
     const provider = String(req.body.provider || '').toUpperCase();
     // VSPhone account 100 xu; các dịch vụ khác theo bảng giá.
     const cost = provider === 'VS'
-        ? (economy.snapshot().deviceCosts.VSA || 100)
+        ? (economy.snapshot().deviceCosts.VSA || 150)
         : economy.snapshot().deviceCosts[provider];
     if (!cost) return res.status(400).json({ error: 'Dịch vụ không hợp lệ.' });
 

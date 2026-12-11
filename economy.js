@@ -10,7 +10,7 @@ const RATE_KEY = 'exchange_coin_per_acoin';
 
 const DEFAULTS = Object.freeze({
     linkRewards: Object.freeze({ link4m: 409, layma: 450, bbmkts: 259, ouo: 250, '2ktraffic': 250 }),
-    deviceCosts: Object.freeze({ VM: 60, VS: 150, VSA: 100, VSVIP: 150, VS11H: 400, UMO: 150, UG: 490 }),
+    deviceCosts: Object.freeze({ VM: 60, VS: 100, VSA: 150, VSVIP: 150, VS11H: 400, UMO: 150, UG: 490 }),
     // Bảng mệnh giá cũ chỉ để tương thích config/UI; xu thực tế luôn tính theo topupFees.
     topupCoins: Object.freeze({
         '10000': 8000,
