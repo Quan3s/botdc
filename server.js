@@ -1295,7 +1295,7 @@ function buildRegPanel(ownerId) {
     const paidRow = new ActionRowBuilder().addComponents(
         regButton(`reg:vmos:${ownerId}`, `VMOS Cloud · ${prices.VM} xu`, ButtonStyle.Success, 'REG_EMOJI_VMOS', '🌐', false),
         regButton(`reg:meows-ug:${ownerId}`, `UGPhone · ${prices.UG} xu`, ButtonStyle.Primary, 'REG_EMOJI_UGPHONE', '🟢', false),
-        regButton(`reg:vsphone:${ownerId}`, `VSPhone · ${prices.VS || 150} xu`, ButtonStyle.Primary, 'REG_EMOJI_VSVIP', '💎', false)
+        regButton(`reg:vsphone:${ownerId}`, `VSPhone account · ${prices.VSA || 100} xu`, ButtonStyle.Primary, 'REG_EMOJI_VSVIP', '💎', false)
     );
     const freeRow = new ActionRowBuilder().addComponents(
         regButton(`reg:vmos-free:${ownerId}`, 'VMOS Free · 0 xu', ButtonStyle.Secondary, 'REG_EMOJI_VMOS', '🌐', false)
@@ -1366,7 +1366,7 @@ async function claimVmosFreeForUser(interaction, userId) {
 
 /** VSPhone: mua account từ shop Hanami (/dev/create_order, product id cấu hình) - trừ 150 xu khi thành công. */
 async function regVsphoneAccount(interaction, userId) {
-    const cost = economy.snapshot().deviceCosts.VS || 150;
+    const cost = economy.snapshot().deviceCosts.VSA || 100;
     const balance = await db.getCoins(userId);
     if (balance < cost) return interaction.editReply({ content: `❌ Không đủ xu (cần ${cost}). Số dư: ${balance} xu.` });
 

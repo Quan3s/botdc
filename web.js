@@ -1429,7 +1429,10 @@ router.post('/api/device/reg', requireAuth, ah(async (req, res) => {
 // Mua device qua Meows (giá mặc định đọc từ economy: UGPhone, VSPhone 6h/8-11h, UmoCloud)
 router.post('/api/device/meows', requireAuth, ah(async (req, res) => {
     const provider = String(req.body.provider || '').toUpperCase();
-    const cost = economy.snapshot().deviceCosts[provider];
+    // VSPhone account 100 xu; các dịch vụ khác theo bảng giá.
+    const cost = provider === 'VS'
+        ? (economy.snapshot().deviceCosts.VSA || 100)
+        : economy.snapshot().deviceCosts[provider];
     if (!cost) return res.status(400).json({ error: 'Dịch vụ không hợp lệ.' });
 
     const key = balanceKey(req.webUser);
