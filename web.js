@@ -1361,16 +1361,25 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
     const server = req.body.server ? String(req.body.server).toUpperCase() : null;
     const inputData = String(req.body.inputData || '').trim();
 
-    if (!['UG', 'VM'].includes(provider)) return res.status(400).json({ error: 'Provider không hợp lệ.' });
+    if (!['UG', 'VM', 'VS'].includes(provider)) return res.status(400).json({ error: 'Provider không hợp lệ.' });
     if (provider === 'UG' && !server) return res.status(400).json({ error: 'UGPhone cần chọn server.' });
     if (!inputData) return res.status(400).json({ error: 'Nhập dữ liệu (tài khoản|mật khẩu hoặc Local Storage).' });
-    if (provider === 'VM' && !inputData.includes('|')) return res.status(400).json({ error: 'Định dạng: tài khoản|mật khẩu' });
+    if (provider !== 'UG' && !inputData.includes('|')) return res.status(400).json({ error: 'Định dạng: tài khoản|mật khẩu' });
 
-    // VMOS claim trial qua CTVM; UGPhone vẫn mua qua Hanami.
+    // VSPhone: 100 xu/lần, chỉ trừ sau khi Hanami trả thành công.
+    const key = balanceKey(req.webUser);
+    const vsCost = provider === 'VS' ? (economy.snapshot().deviceCosts.VS || 100) : 0;
+    if (vsCost) {
+        const balance = await db.getCoins(key);
+        if (balance < vsCost) return res.status(400).json({ error: `Không đủ xu (cần ${vsCost}). Số dư: ${balance}.` });
+    }
+
+    // VMOS claim trial qua CTVM; UGPhone/VSPhone mua qua Hanami.
     const result = provider === 'VM'
         ? await services.claimVmosTrial(inputData)
         : await services.buyHanami(provider, server, inputData);
     if (!result.ok) return res.status(400).json({ error: result.message });
+    if (vsCost) await db.updateCoins(key, -vsCost);
     await recordDevicePurchase(req.webUser, {
         itemId: `cloud-${provider.toLowerCase()}`,
         itemName: `${services.CLOUD_NAMES[provider]} trial`,

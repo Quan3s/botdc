@@ -1004,25 +1004,21 @@ client.once('clientReady', async () => {
         new SlashCommandBuilder().setName('vi').setDescription('Xem số dư xu của bạn'),
         new SlashCommandBuilder().setName('code').setDescription('Nhập Gift Code để nhận xu')
             .addStringOption(o => o.setName('gift_code').setDescription('Mã quà tặng').setRequired(true)),
-        new SlashCommandBuilder().setName('buycloud').setDescription('Mua máy Cloud (Miễn phí)')
+        new SlashCommandBuilder().setName('buycloud').setDescription('Mua máy Cloud (VSPhone 100 xu, UGPhone/VMOS miễn phí)')
             .addStringOption(o => o.setName('provider').setDescription('Loại cloud').setRequired(true)
-                .addChoices({ name: 'UGPhone', value: 'UG' }, { name: 'VMOS', value: 'VM' }))
+                .addChoices({ name: 'UGPhone', value: 'UG' }, { name: 'VMOS', value: 'VM' }, { name: 'VSPhone - 100 xu', value: 'VS' }))
             .addStringOption(o => o.setName('server').setDescription('Khu vực (bắt buộc với UGPhone)').setRequired(false)
                 .addChoices({ name: 'Singapore', value: 'SG' }, { name: 'Hong Kong', value: 'HK' }, { name: 'Japan', value: 'JP' }, { name: 'Germany', value: 'DE' }, { name: 'US', value: 'US' })),
-        new SlashCommandBuilder().setName('asynctas').setDescription(`Mua nhanh UGPhone (${priceNow.UG} xu), VSPhone 6h (${priceNow.VSVIP} xu), VSPhone 8-11h (${priceNow.VS11H} xu) hoặc UmoCloud (${priceNow.UMO} xu)`.slice(0, 100))
+        new SlashCommandBuilder().setName('asynctas').setDescription(`Mua nhanh UGPhone (${priceNow.UG} xu) hoặc UmoCloud (${priceNow.UMO} xu)`.slice(0, 100))
             .addStringOption(o => o.setName('provider').setDescription('Chọn dịch vụ').setRequired(true)
                 .addChoices(
                     { name: `UGPhone — ${priceNow.UG} xu`, value: 'UG' },
-                    { name: `VSPhone 6h — ${priceNow.VSVIP} xu`, value: 'VSVIP' },
-                    { name: `VSPhone 8-11h — ${priceNow.VS11H} xu`, value: 'VS11H' },
                     { name: `UmoCloud — ${priceNow.UMO} xu`, value: 'UMO' }
                 )),
-        new SlashCommandBuilder().setName('meows').setDescription(`(Lệnh cũ) Mua nhanh UGPhone (${priceNow.UG} xu), VSPhone 6h/8-11h hoặc UmoCloud`.slice(0, 100))
+        new SlashCommandBuilder().setName('meows').setDescription(`(Lệnh cũ) Mua nhanh UGPhone (${priceNow.UG} xu) hoặc UmoCloud`.slice(0, 100))
             .addStringOption(o => o.setName('provider').setDescription('Chọn dịch vụ').setRequired(true)
                 .addChoices(
                     { name: `UGPhone — ${priceNow.UG} xu`, value: 'UG' },
-                    { name: `VSPhone 6h — ${priceNow.VSVIP} xu`, value: 'VSVIP' },
-                    { name: `VSPhone 8-11h — ${priceNow.VS11H} xu`, value: 'VS11H' },
                     { name: `UmoCloud — ${priceNow.UMO} xu`, value: 'UMO' }
                 )),
         new SlashCommandBuilder().setName('shop').setDescription('Xem danh sách hàng hoá và giá trong shop'),
@@ -1217,11 +1213,18 @@ async function handleBuycloudModal(interaction) {
         if (cloudId !== 'UG' && !inputData.includes('|')) {
             return await interaction.editReply({ content: '❌ Sai định dạng. Nhập theo dạng: `tài khoản|mật khẩu`' });
         }
+        // VSPhone: 100 xu/lần, chỉ trừ sau khi Hanami trả thành công.
+        const vsCost = cloudId === 'VS' ? (economy.snapshot().deviceCosts.VS || 100) : 0;
+        if (vsCost) {
+            const balance = await db.getCoins(userId);
+            if (balance < vsCost) return await interaction.editReply({ content: `❌ Không đủ xu (cần ${vsCost}). Số dư: ${balance} xu.` });
+        }
         const result = cloudId === 'VM'
             ? await claimVmosTrial(inputData)
             : await buyHanami(cloudId, server, inputData);
         if (result.ok) {
-            await interaction.editReply({ content: `✅ **Mua ${CLOUD_NAMES[cloudId]} thành công!**${server ? ` (${server})` : ''}\n${result.message}` });
+            if (vsCost) await db.updateCoins(userId, -vsCost);
+            await interaction.editReply({ content: `✅ **Mua ${CLOUD_NAMES[cloudId]} thành công!**${server ? ` (${server})` : ''}${vsCost ? ` Đã trừ ${vsCost} xu.` : ''}\n${result.message}` });
         } else {
             await interaction.editReply({ content: `❌ Lỗi từ ${cloudId === 'VM' ? 'CTVM' : 'Hanami'}: ${result.message}`.slice(0, 1900) });
         }
@@ -1259,8 +1262,6 @@ function buildRegPanel(ownerId) {
             '',
             '**Mua nhanh ASYNCTAS**',
             `• UGPhone — ${prices.UG} xu`,
-            `• VSPhone 6h — ${prices.VSVIP} xu`,
-            `• VSPhone 8-11h — ${prices.VS11H} xu`,
             `• UmoCloud — ${prices.UMO} xu`,
             '',
             '💰 Chỉ trừ xu khi tạo thành công.',
@@ -1286,8 +1287,6 @@ function buildRegPanel(ownerId) {
     const paidRow = new ActionRowBuilder().addComponents(
         regButton(`reg:vmos:${ownerId}`, `VMOS Cloud · ${prices.VM} xu`, ButtonStyle.Success, 'REG_EMOJI_VMOS', '🌐', false),
         regButton(`reg:meows-ug:${ownerId}`, `UGPhone · ${prices.UG} xu`, ButtonStyle.Primary, 'REG_EMOJI_UGPHONE', '🟢', false),
-        regButton(`reg:meows-vsvip:${ownerId}`, `VSPhone 6h · ${prices.VSVIP} xu`, ButtonStyle.Primary, 'REG_EMOJI_VSVIP', '💎', false),
-        regButton(`reg:meows-vs11h:${ownerId}`, `VSPhone 8-11h · ${prices.VS11H} xu`, ButtonStyle.Primary, 'REG_EMOJI_VSVIP', '💎', false),
         regButton(`reg:meows-umo:${ownerId}`, `UmoCloud · ${prices.UMO} xu`, ButtonStyle.Secondary, 'REG_EMOJI_VMOS', '☁️', false)
     );
     const freeRow = new ActionRowBuilder().addComponents(
@@ -2193,7 +2192,7 @@ async function handleInteractionInner(interaction) {
                 .setTitle('📡 Cloud Status')
                 .setDescription([
                     deviceStatusLine('VMOS Cloud', data.vmos),
-                    deviceStatusLine('VSPhone (6h/8-11h)', data.vsphone),
+                    deviceStatusLine('VSPhone', data.vsphone),
                     deviceStatusLine('UmoCloud', data.umocloud),
                     deviceStatusLine('UGPhone', data.ugphone),
                 ].join('\n'))
