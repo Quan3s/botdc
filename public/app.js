@@ -209,6 +209,25 @@ function drawAcapcha() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
 
+  const mode = acapchaState.challenge && acapchaState.challenge.mode;
+  if (mode === 'drag') {
+    // Vẽ "mảnh" đang kéo tại điểm cuối; lỗ nằm trong ảnh nền do server render.
+    const last = acapchaState.trace[acapchaState.trace.length - 1];
+    if (last) {
+      const accent = (getComputedStyle(document.documentElement).getPropertyValue('--accent') || '').trim() || '#39f58a';
+      const p = { x: (Number(last.x) / 300) * w, y: (Number(last.y) / 120) * h };
+      const size = Math.max(14, Math.min(30, w / 10));
+      ctx.fillStyle = accent;
+      ctx.globalAlpha = 0.85;
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') ctx.roundRect(p.x - size / 2, p.y - size / 2, size, size, 6);
+      else ctx.rect(p.x - size / 2, p.y - size / 2, size, size);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    return;
+  }
+
   if (acapchaState.trace.length > 1) {
     const accent = (getComputedStyle(document.documentElement).getPropertyValue('--accent') || '').trim() || '#39f58a';
     const toPx = point => ({ x: (Number(point.x) / 300) * w, y: (Number(point.y) / 120) * h });
@@ -250,10 +269,12 @@ async function prepareAcapcha(purpose) {
         purpose: acapchaState.purpose,
         deviceId: getDeviceId(),
         username: acapchaUsername(acapchaState.purpose),
+        mode: 'drag',
       }),
     });
     acapchaState.challenge = data;
     setAcapchaImage(data.image || '');
+    if (data.mode === 'drag') setAcapchaStatus('Kéo mảnh vuông vào đúng tâm vòng tròn.');
     renderAcapchaTargets();
   } catch (e) { setAcapchaStatus(e.message || t('acapcha.error'), true); }
 }
@@ -289,12 +310,13 @@ function appendAcapchaPoint(point) {
 /** Client chỉ kiểm tra hình dạng tối thiểu; server mới là nơi khớp 3 điểm. */
 function acapchaComplete() {
   const trace = acapchaState.trace;
-  if (trace.length < 10) return false;
+  if (trace.length < 14) return false;
   let total = 0;
   for (let i = 1; i < trace.length; i++) {
     total += Math.hypot(trace[i].x - trace[i - 1].x, trace[i].y - trace[i - 1].y);
   }
-  return total >= 250;
+  const mode = acapchaState.challenge && acapchaState.challenge.mode;
+  return mode === 'drag' ? total >= 80 : total >= 250;
 }
 
 async function acapchaPayload() {

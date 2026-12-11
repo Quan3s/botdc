@@ -819,7 +819,7 @@ router.post('/api/acapcha/challenge', ah(async (req, res) => {
         return res.status(429).json({ error: 'Quá nhiều lần tạo Acapcha, vui lòng đợi.' });
     }
     const purpose = String(body.purpose || 'login') === 'register' ? 'register' : 'login';
-    const challenge = await acapcha.createChallenge({ purpose, ip, deviceId });
+    const challenge = await acapcha.createChallenge({ purpose, ip, deviceId, mode: req.body && req.body.mode });
     res.json({ ok: true, ...challenge, board: { width: acapcha.BOARD_WIDTH, height: acapcha.BOARD_HEIGHT } });
 }));
 
