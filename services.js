@@ -2224,11 +2224,6 @@ async function getVsphoneCloudOfficialState({
     }
 }
 
-/** Dùng cho scheduler: luôn gọi lại API chính chủ VSPhone mỗi tick 5s. */
-function refreshVsphoneCloudStatus(options = {}) {
-    return getVsphoneCloudOfficialState({ ...options, force: true });
-}
-
 /** Đưa trạng thái lưu trong gist về đúng shape mà web/bot đang dùng (chỉ làm fallback khi API lỗi). */
 function vmosStateFromGist(saved, { stale = false, refreshing = false } = {}) {
     if (!saved || typeof saved !== 'object') {
@@ -2730,7 +2725,6 @@ module.exports = {
     fetchVsphoneCloudStock,
     vsphoneStockToState,
     getVsphoneCloudOfficialState,
-    refreshVsphoneCloudStatus,
     vsphoneStateFromGist,
     getCloudStatus,
     probeVmosCloudStatus,
