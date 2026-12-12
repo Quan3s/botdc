@@ -26,6 +26,7 @@ const state = {
   chat: { contacts: [], with: null, withAdmin: false, messages: [], poll: null, unread: 0, open: false },
   adminReviews: [],
   deviceCosts: { VM: 60, VSVIP: 150, VS11H: 400, UMO: 150, UG: 490 },
+  googleReward: 1800,
 };
 
 let cloudStatusTimer = null;
@@ -1090,7 +1091,7 @@ function setActiveSellerTab(name) {
 }
 
 const LEADERBOARD_VIEWS = ['leaderboard', 'topup-leaderboard', 'invite-leaderboard'];
-const TASK_VIEWS = ['tasks'];
+const TASK_VIEWS = ['tasks', 'google'];
 
 /** Mở/đóng một ngăn kéo trên sidebar. */
 function setNavGroupOpen(name, open) {
@@ -1178,6 +1179,7 @@ function loadAdminPanel(name) {
   } else if (name === 'discord') { loadDiscordStatus().catch(() => {}); loadServerLog().catch(() => {}); }
   else if (name === 'giftcode') { giftKindFields(); loadGiftEvents().catch(() => {}); }
   else if (name === 'terminal') $('#admin-terminal-cmd')?.focus();
+  else if (name === 'google') loadAdminGmail().catch(err => toast(err.message, 'error'));
   else if (name === 'market') loadAdminMarket().catch(() => {});
   else if (name === 'appearance') {
     loadAdminBackground().catch(() => {});
@@ -1191,6 +1193,7 @@ async function refreshUser() {
   if (!user) { showAuth(); return; }
   state.user = user;
   if (data.deviceCosts) state.deviceCosts = data.deviceCosts;
+  if (data.googleReward) state.googleReward = data.googleReward;
   applyUser();
 }
 
@@ -1224,6 +1227,7 @@ window.addEventListener('asynctas:languagechange', () => {
 const VIEW_TITLE_KEYS = {
   dashboard: 'nav.dashboard', shop: 'nav.shop', 'user-shop': 'nav.userShop',
   buydevice: 'nav.buydevice', cloudstatus: 'nav.cloudstatus', 'cloud-manager': 'nav.cloudManager', tasks: 'nav.tasks',
+  'dev_api': 'nav.devApi',
   giftcode: 'nav.giftcode', invite: 'nav.invite', topup: 'nav.topup',
   leaderboard: 'lb.coins', 'topup-leaderboard': 'nav.topupLeaderboard',
   'invite-leaderboard': 'nav.inviteLeaderboard', transfer: 'nav.transfer',
@@ -1383,6 +1387,11 @@ $('#devapi-save').addEventListener('click', async e => {
 });
 
 $('#devapi-open-docs')?.addEventListener('click', () => switchView('dev_api'));
+// Bấm vào card (trừ ô nhập/nút) cũng mở docs.
+$('#devapi-card')?.addEventListener('click', e => {
+  if (e.target.closest('input, textarea, button, a, select')) return;
+  switchView('dev_api');
+});
 
 function loadView(view) {
   if (!state.user) return;
@@ -1394,6 +1403,7 @@ function loadView(view) {
   else if (view === 'cloudstatus' || view === 'buydevice') loadCloudStatus();
   else if (view === 'cloud-manager') window.CloudManager?.init();
   else if (view === 'tasks') { loadTasks(); loadLinkHistory(); }
+  else if (view === 'google') loadGoogle();
   else if (view === 'giftcode') $('#giftcode-input').focus();
   else if (view === 'profile') loadDevApiTokens();
   else if (view === 'dev_api') renderDevApiDocs();
@@ -3296,6 +3306,72 @@ async function loadInvite() {
   } catch (err) { mini.innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
 }
 
+/** Mục "Tạo tài khoản Google" — tách riêng khỏi "Vượt link". */
+async function loadGoogle() {
+  try {
+    const data = await api('/api/tasks');
+    renderGmailTasks(data.gmail || {}, data.gmailTop || []);
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+function gmailStatusKey(status) {
+  return status === 'approved' ? 'gmail.statusApproved' : status === 'rejected' ? 'gmail.statusRejected' : 'gmail.statusPending';
+}
+
+function renderGmailTasks(gmail, top) {
+  const pill = $('#gmail-reward-pill');
+  if (pill) setText(pill, t('gmail.rewardPill', { reward: num(gmail.reward || state.googleReward || 1800) }));
+  const count = $('#gmail-task-count');
+  if (count) {
+    setText(count, t('gmail.countPill', {
+      pending: num(gmail.pending || 0), approved: num(gmail.approved || 0), rejected: num(gmail.rejected || 0),
+    }));
+  }
+  const history = $('#gmail-task-history');
+  if (history) {
+    const rows = gmail.submissions || [];
+    history.innerHTML = rows.length ? rows.map(task => `
+      <div class="gmail-history-row">
+        <div><b>${esc(task.email)}</b><small class="muted">${esc(String(task.createdAt || '').slice(0, 10))}</small></div>
+        <span class="gmail-status ${esc(task.status)}">${esc(t(gmailStatusKey(task.status)))}</span>
+        ${task.rejectReason ? `<small class="gmail-reject-note">${esc(task.rejectReason)}</small>` : ''}
+      </div>`).join('') : `<div class="empty">${esc(t('gmail.noSubmissions'))}</div>`;
+  }
+  const topBox = $('#gmail-task-top');
+  if (topBox) {
+    if (!top || !top.length) topBox.innerHTML = `<div class="empty">${esc(t('lb.empty'))}</div>`;
+    else topBox.innerHTML = top.map(r => `
+      <div class="lb-row ${r.rank <= 3 ? `top${r.rank}` : ''}">
+        <span class="lb-rank">${num(r.rank)}</span>
+        <span class="lb-name">${esc(r.display)}${r.isAdmin ? adminCrown() : ''}</span>
+        <span class="lb-value">${num(r.value)} ${esc(t('lb.gmailUnit'))}</span>
+      </div>`).join('');
+    renderIcons(topBox);
+  }
+}
+
+const gmailTaskBtn = $('#gmail-task-submit');
+if (gmailTaskBtn) gmailTaskBtn.addEventListener('click', async e => {
+  const btn = e.currentTarget;
+  const box = $('#gmail-task-result');
+  const input = $('#gmail-task-input');
+  btn.disabled = true;
+  try {
+    const data = await api('/api/tasks/gmail', {
+      method: 'POST', body: JSON.stringify({ account: input ? input.value : '' }),
+    });
+    if (input) input.value = '';
+    if (box) {
+      box.className = 'result-box';
+      setText(box, t('gmail.submitted', { email: data.task.email, reward: num(data.reward) }));
+      box.classList.remove('hidden');
+    }
+    await Promise.all([loadGoogle(), refreshUser()]);
+  } catch (err) {
+    if (box) { box.className = 'result-box error'; setText(box, err.message); box.classList.remove('hidden'); }
+  } finally { btn.disabled = false; }
+});
+
 function startCloudStatusPolling() {
   if (cloudStatusTimer) return;
   cloudStatusTimer = setInterval(() => {
@@ -3622,8 +3698,8 @@ async function loadLeaderboard(view = state.view) {
   const root = $('#lb-list');
   const note = $('#lb-note');
   const banner = $('#lb-rewards');
-  // Top nạp / Giới thiệu đã có mục riêng: bảng tổng chỉ giữ Coin, ACOIN, link.
-  const MAIN_LB_TABS = ['coins', 'acoin', 'week', 'all'];
+  // Top nạp / Giới thiệu đã có mục riêng: bảng tổng chỉ giữ Coin, ACOIN, Gmail, link.
+  const MAIN_LB_TABS = ['coins', 'acoin', 'gmail', 'week', 'all'];
   if (!MAIN_LB_TABS.includes(state.lbTab)) state.lbTab = 'coins';
   root.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
   note.classList.add('hidden');
@@ -3632,6 +3708,13 @@ async function loadLeaderboard(view = state.view) {
   try {
     if (state.lbTab === 'coins') { const data = await api('/api/leaderboard/coins'); renderLb(root, data.leaderboard, t('lb.coins')); return; }
     if (state.lbTab === 'acoin') { const data = await api('/api/leaderboard/acoin'); renderLb(root, data.leaderboard, t('lb.acoinUnit')); return; }
+    if (state.lbTab === 'gmail') {
+      const data = await api('/api/leaderboard/gmail');
+      setText(note, t('lb.gmailNote', { reward: num(data.reward || state.googleReward || 1800) }));
+      note.classList.remove('hidden');
+      renderLb(root, data.leaderboard, t('lb.gmailUnit'));
+      return;
+    }
     if (state.lbTab === 'week') {
       const data = await api('/api/leaderboard/links/week');
       setText(note, t('tasks.weekPeriod', { period: data.period || '—' }));
@@ -3935,6 +4018,152 @@ async function loadAdminWeeklyRewards() {
   input.title = `Tối thiểu ${num(data.minLinks)} link để lên BXH.`;
 }
 
+let adminGmailCache = [];
+
+function gmailAdminStatus(task) {
+  return t(gmailStatusKey(task.status));
+}
+
+async function loadAdminGmail() {
+  const list = $('#admin-gmail-list');
+  if (!list) return;
+  list.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
+  const data = await api('/api/admin/gmail');
+  adminGmailCache = data.tasks || [];
+  setText('#admin-gmail-stats', t('admin.gmailStats', {
+    pending: num(data.pending || 0), approved: num(data.approved || 0), rejected: num(data.rejected || 0),
+  }));
+  renderAdminGmail();
+}
+
+$('#admin-gmail-copy-pending').addEventListener('click', async () => {
+  try {
+    if (!adminGmailCache.length) await loadAdminGmail();
+    const emails = adminGmailCache.filter(task => task.status === 'pending').map(task => task.email).filter(Boolean);
+    if (!emails.length) return toast('Không có Gmail chờ duyệt.', 'info');
+    await navigator.clipboard.writeText(emails.join('\n'));
+    toast(`Đã copy ${emails.length} Gmail chờ duyệt.`, 'ok');
+  } catch (err) {
+    toast(err.message || 'Không copy được.', 'error');
+  }
+});
+
+function renderAdminGmail() {
+  const list = $('#admin-gmail-list');
+  if (!list) return;
+  const q = String(($('#admin-gmail-search') || {}).value || '').trim().toLowerCase();
+  const tasks = adminGmailCache.filter(task =>
+    !q || String(task.email || '').toLowerCase().includes(q) || String(task.username || '').toLowerCase().includes(q));
+  if (!tasks.length) {
+    list.innerHTML = `<div class="empty">${esc(q ? t('admin.gmailNoMatch') : t('admin.gmailEmpty'))}</div>`;
+    return;
+  }
+  list.innerHTML = tasks.map(task => `
+    <div class="gmail-admin-row${task.pinned ? ' pinned' : ''}">
+      <div class="gmail-admin-main">
+        <div class="gmail-admin-title">
+          <b>${esc(task.email)}</b>
+          ${task.pinned ? `<span class="gmail-pin-badge">${icon('star-filled', 12)}</span>` : ''}
+          <span class="gmail-status ${esc(task.status)}">${esc(gmailAdminStatus(task))}</span>
+        </div>
+        <small class="muted">${esc(task.username || '—')} · ${esc(String(task.createdAt || '').slice(0, 16).replace('T', ' '))}</small>
+        ${task.rejectReason ? `<small class="gmail-reject-note">${esc(task.rejectReason)}</small>` : ''}
+      </div>
+      <div class="gmail-admin-actions">
+        <button class="btn-icon-action" data-gmail-copy="${esc(task.id)}" title="${esc(t('gmail.copy'))}"><span class="ico">${icon('copy', 15)}</span></button>
+        <button class="btn-icon-action${task.pinned ? ' active' : ''}" data-gmail-pin="${esc(task.id)}" title="${esc(t(task.pinned ? 'gmail.unpin' : 'gmail.pin'))}"><span class="ico">${icon(task.pinned ? 'star-filled' : 'star', 15)}</span></button>
+        ${task.status === 'pending' ? `
+          <button class="btn btn-soft btn-sm" data-gmail-approve="${esc(task.id)}">${esc(t('gmail.approve'))}</button>
+          <button class="btn btn-ghost btn-sm" data-gmail-reject="${esc(task.id)}">${esc(t('gmail.reject'))}</button>` : ''}
+      </div>
+    </div>`).join('');
+  renderIcons(list);
+}
+
+function gmailApproveModal(task) {
+  openModal({
+    title: t('gmail.approveTitle'),
+    body: `<p class="muted">${esc(t('gmail.approveConfirm', { email: task.email, reward: num(task.reward || state.googleReward || 1800) }))}</p>`,
+    actions: [
+      { label: t('auth.cancel'), onClick: closeModal },
+      {
+        label: t('gmail.approve'), className: 'btn-primary', onClick: async btn => {
+          btn.disabled = true;
+          try {
+            await api(`/api/admin/gmail/${task.id}/approve`, { method: 'POST' });
+            closeModal();
+            toast(t('gmail.approvedToast', { email: task.email, reward: num(task.reward || state.googleReward || 1800) }));
+            await Promise.all([loadAdminGmail(), loadAdminUsers()]);
+          } catch (err) { btn.disabled = false; toast(err.message, 'error'); }
+        },
+      },
+    ],
+  });
+}
+
+function gmailRejectModal(task) {
+  const wrap = document.createElement('div');
+  wrap.innerHTML = `
+    <p class="muted">${esc(t('gmail.rejectConfirm', { email: task.email }))}</p>
+    <label>${esc(t('gmail.rejectReason'))}<textarea id="gmail-reject-reason" rows="4" placeholder="${esc(t('gmail.rejectReasonPlaceholder'))}"></textarea></label>`;
+  openModal({
+    title: t('gmail.rejectTitle'),
+    body: wrap,
+    actions: [
+      { label: t('auth.cancel'), onClick: closeModal },
+      {
+        label: t('gmail.reject'), className: 'btn-danger', onClick: async btn => {
+          btn.disabled = true;
+          try {
+            await api(`/api/admin/gmail/${task.id}/reject`, {
+              method: 'POST',
+              body: JSON.stringify({ reason: wrap.querySelector('#gmail-reject-reason').value }),
+            });
+            closeModal();
+            toast(t('gmail.rejectedToast', { email: task.email }));
+            await loadAdminGmail();
+          } catch (err) { btn.disabled = false; toast(err.message, 'error'); }
+        },
+      },
+    ],
+  });
+}
+
+$('#admin-gmail-refresh')?.addEventListener('click', () => loadAdminGmail().catch(err => toast(err.message, 'error')));
+$('#admin-gmail-search')?.addEventListener('input', renderAdminGmail);
+$('#admin-gmail-list')?.addEventListener('click', async e => {
+  const copyBtn = e.target.closest('[data-gmail-copy]');
+  if (copyBtn) {
+    const task = adminGmailCache.find(t => t.id === copyBtn.dataset.gmailCopy);
+    if (task) copyText(`${task.email}|${task.password || ''}`);
+    return;
+  }
+  const pinBtn = e.target.closest('[data-gmail-pin]');
+  if (pinBtn) {
+    const task = adminGmailCache.find(t => t.id === pinBtn.dataset.gmailPin);
+    if (!task) return;
+    pinBtn.disabled = true;
+    try {
+      await api(`/api/admin/gmail/${task.id}/pin`, {
+        method: 'POST', body: JSON.stringify({ pinned: !task.pinned }),
+      });
+      await loadAdminGmail();
+    } catch (err) { pinBtn.disabled = false; toast(err.message, 'error'); }
+    return;
+  }
+  const approveBtn = e.target.closest('[data-gmail-approve]');
+  if (approveBtn) {
+    const task = adminGmailCache.find(t => t.id === approveBtn.dataset.gmailApprove);
+    if (task) gmailApproveModal(task);
+    return;
+  }
+  const rejectBtn = e.target.closest('[data-gmail-reject]');
+  if (rejectBtn) {
+    const task = adminGmailCache.find(t => t.id === rejectBtn.dataset.gmailReject);
+    if (task) gmailRejectModal(task);
+  }
+});
+
 async function loadAdminExchangeRate() {
   try {
     const data = await api('/api/admin/exchange-rate');
@@ -3975,6 +4204,12 @@ async function loadAdminEconomy() {
     $('#admin-cost-ug').value = c.deviceCosts.UG;
     $('#admin-topup-fee-bank').value = c.topupFees.bank;
     $('#admin-topup-fee-card').value = c.topupFees.card;
+    if ($('#admin-reward-google')) $('#admin-reward-google').value = c.googleReward;
+    if (c.googleReward) {
+      state.googleReward = c.googleReward;
+      const pill = $('#gmail-reward-pill');
+      if (pill) setText(pill, t('gmail.rewardPill', { reward: num(c.googleReward) }));
+    }
     $('#admin-exchange-rate').value = c.coinPerAcoin;
     const orders = await api('/api/admin/topup/orders?limit=20');
     $('#admin-topup-orders').innerHTML = (orders.orders || []).length
@@ -4008,6 +4243,7 @@ function readEconomyForm() {
       bank: readFee('#admin-topup-fee-bank', economyDefaults.topupFees.bank),
       card: readFee('#admin-topup-fee-card', economyDefaults.topupFees.card),
     },
+    googleReward: Math.max(1, Number($('#admin-reward-google')?.value) || state.googleReward || 1800),
     coinPerAcoin: Math.max(1, Number($('#admin-exchange-rate').value) || 1000),
   };
 }
@@ -4022,6 +4258,7 @@ $('#admin-economy-save').addEventListener('click', async e => {
   try {
     const data = await api('/api/admin/economy', { method: 'POST', body: JSON.stringify(readEconomyForm()) });
     if (state.user) state.user.exchangeRate = data.config.coinPerAcoin;
+    if (data.config.googleReward) state.googleReward = data.config.googleReward;
     applyUser();
     box.className = 'result-box';
     setText(box, t('admin.economySaved'));

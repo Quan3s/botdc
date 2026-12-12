@@ -17,6 +17,7 @@ const linkProviders = require('./link-providers');
 const economy = require('./economy');
 const pluginEngine = require('./plugin-engine');
 const notifications = require('./notifications');
+const gmailTasks = require('./gmail-tasks');
 const twofa = require('./twofa');
 const invites = require('./invites');
 const { generateUniqueLinkToken, nextVnMidnightIso, randomId, hashPassword, sha256, LINK_TOKEN_TTL_MS } = require('./utils');
@@ -942,6 +943,15 @@ client.on('messageCreate', (message) => {
 
 client.once('clientReady', async () => {
     hook('bot:ready', { botId: client.user.id, username: client.user.username, at: new Date().toISOString() });
+    // Tự dọn xu Gmail bị kẹt ở key web_<id> sau khi user đã /connect.
+    try {
+        const reconciled = await gmailTasks.reconcileAll();
+        if (reconciled.moved > 0) {
+            console.log(`[gmail] tự dọn ${reconciled.moved} xu kẹt cho ${reconciled.users} user`);
+        }
+    } catch (e) {
+        console.error('[gmail] reconcile lúc khởi động:', e.message);
+    }
     // Admin gửi thông báo từ web -> bot đăng lên mọi kênh text có quyền (không cần webhook).
     notifications.setDiscordSender(async (message) => {
         const channels = new Map();
@@ -999,12 +1009,13 @@ client.once('clientReady', async () => {
                 .addChoices({ name: 'Bubble Interface', value: 'bubble' }, { name: 'Classic', value: 'classic' })),
         new SlashCommandBuilder().setName('username').setDescription('Đổi tên tài khoản web đã liên kết Discord')
             .addStringOption(o => o.setName('ten_moi').setDescription('Tên mới 3-24 ký tự, có chữ cái').setRequired(true)),
-        new SlashCommandBuilder().setName('history').setDescription('Xem lịch sử mua hàng / chuyển xu / nạp coin')
+        new SlashCommandBuilder().setName('history').setDescription('Xem lịch sử mua hàng / chuyển xu / nạp coin / Gmail')
             .addStringOption(o => o.setName('loai').setDescription('Loại lịch sử').setRequired(true)
                 .addChoices(
                     { name: 'Mua hàng', value: 'mua' },
                     { name: 'Chuyển xu', value: 'chuyen' },
-                    { name: 'Nạp coin', value: 'topup' }
+                    { name: 'Nạp coin', value: 'topup' },
+                    { name: 'Gmail', value: 'gmail' }
                 )),
         new SlashCommandBuilder().setName('buy').setDescription('Mua sản phẩm trong shop bằng xu')
             .addStringOption(o => o.setName('item_id').setDescription('ID sản phẩm (xem /shop)').setRequired(true))
@@ -1081,6 +1092,7 @@ client.once('clientReady', async () => {
                 .addChoices(
                     { name: 'Tổng quan', value: 'tongquan' },
                     { name: 'Kinh tế', value: 'kinhte' },
+                    { name: 'Gmail', value: 'gmail' },
                     { name: 'Thông báo', value: 'thongbao' },
                     { name: 'Shop', value: 'shop' },
                     { name: 'Plugin', value: 'plugin' },
@@ -1098,6 +1110,8 @@ client.once('clientReady', async () => {
                     { name: 'Sửa', value: 'sua' },
                     { name: 'Xoá', value: 'xoa' },
                     { name: 'Duyệt', value: 'duyet' },
+                    { name: 'Từ chối', value: 'tu' },
+                    { name: 'Ghim / bỏ ghim', value: 'ghim' },
                     { name: 'Nạp lại', value: 'naplai' },
                     { name: 'Đổi nguồn', value: 'nguon' },
                     { name: 'Thêm kho', value: 'themnhap' },
@@ -1105,7 +1119,7 @@ client.once('clientReady', async () => {
                     { name: 'Migration x10', value: 'migrate' },
                     { name: 'Trả thưởng tuần', value: 'payout' }
                 ))
-            .addStringOption(o => o.setName('id').setDescription('ID bản ghi (shop / plugin / đơn nạp)').setRequired(false))
+            .addStringOption(o => o.setName('id').setDescription('ID bản ghi (Gmail / shop / plugin / đơn nạp)').setRequired(false))
             .addStringOption(o => o.setName('ten').setDescription('Tên sản phẩm / plugin').setRequired(false))
             .addStringOption(o => o.setName('noidung').setDescription('Nội dung thông báo, tài khoản, lý do...').setRequired(false))
             .addStringOption(o => o.setName('giatri').setDescription('Giá hoặc JSON cấu hình kinh tế / thưởng tuần').setRequired(false))
@@ -1554,6 +1568,15 @@ function formatHubResult(group, action, data) {
         if (d.done !== undefined) return `🔄 Migration x10: ${d.done ? 'đã hoàn tất' : 'chưa chạy'} · users: ${d.users || 0}`;
         return `✅ Đã lưu cấu hình kinh tế.`;
     }
+    if (group === 'gmail') {
+        if (Array.isArray(d.tasks)) {
+            const rows = d.tasks.slice(0, 10).map(t => `• \`${t.id}\` · ${t.email} · ${t.status}${t.pinned ? ' · ghim' : ''}`);
+            const cleaned = d.reconcile && d.reconcile.moved > 0
+                ? `\n🧹 Đã tự dọn ${d.reconcile.moved} xu kẹt cho ${d.reconcile.users} user.` : '';
+            return `📨 **Gmail** — chờ ${d.pending || 0} · duyệt ${d.approved || 0} · từ chối ${d.rejected || 0}\n${rows.join('\n') || '(trống)'}${cleaned}`;
+        }
+        if (d.task) return `✅ ${action === 'duyet' ? 'Đã duyệt' : action === 'tu' ? 'Đã từ chối' : 'Đã cập nhật'} ${d.task.email}.`;
+    }
     if (group === 'thongbao') {
         if (action === 'gui') return `✅ Đã gửi thông báo${d.discord && d.discord.ok ? ' lên web + Discord' : ' lên web (Discord chưa cấu hình)'}.`;
         if (action === 'xoa') return '✅ Đã xoá thông báo đang hoạt động.';
@@ -1964,6 +1987,16 @@ async function handleInteractionInner(interaction) {
                     if (!confirmed) return interaction.editReply({ content: '❌ Cần `xacnhan:true` để chạy migration x10.' });
                     method = 'post'; routePath = '/api/admin/economy/migrate-x10'; opts.body = { confirm: true }; extra = { migrate: true };
                 }
+            } else if (group === 'gmail') {
+                if (action === 'xem') routePath = '/api/admin/gmail';
+                else {
+                    if (!id) return interaction.editReply({ content: '❌ Cần `id` của bản ghi Gmail.' });
+                    method = 'post';
+                    if (action === 'duyet') routePath = '/api/admin/gmail/:id/approve';
+                    else if (action === 'tu') { routePath = '/api/admin/gmail/:id/reject'; opts.body = { reason: message }; }
+                    else if (action === 'ghim') { routePath = '/api/admin/gmail/:id/pin'; opts.body = { pinned: enabled === true }; }
+                    opts.params = { id };
+                }
             } else if (group === 'thongbao') {
                 if (action === 'gui') { method = 'post'; routePath = '/api/admin/notification'; opts.body = { message }; }
                 else if (action === 'xoa') { method = 'delete'; routePath = '/api/admin/notification'; }
@@ -2258,6 +2291,11 @@ async function handleInteractionInner(interaction) {
                 const orders = (data.orders || []).slice(0, 10).map(o => `• \`${o.id}\` · ${o.amount || 0}đ · ${o.status}${o.coins ? ` · +${o.coins} xu` : ''}`);
                 const deposits = (data.deposits || []).slice(0, 5).map(d => `• ${d.code} · ${d.status} · ${d.coins || 0} xu`);
                 return interaction.editReply({ content: `💳 **Lịch sử nạp coin**\n${orders.join('\n') || '(chưa có thẻ)'}\n${deposits.join('\n') || ''}`.slice(0, 1900) });
+            }
+            if (type === 'gmail') {
+                const summary = await gmailTasks.summary(webUser.id);
+                const lines = (summary.submissions || []).slice(0, 10).map(t => `• ${t.email} · ${t.status}${t.rejectReason ? ` (${t.rejectReason})` : ''}`);
+                return interaction.editReply({ content: `📨 **Lịch sử Gmail** — chờ ${summary.pending || 0} · duyệt ${summary.approved || 0} · từ chối ${summary.rejected || 0}\n${lines.join('\n') || '(trống)'}`.slice(0, 1900) });
             }
             let list = await db.getPurchasesByUser(webUser.id, 100);
             const pendingApi = list

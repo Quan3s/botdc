@@ -99,6 +99,7 @@
         </button>
         <div id="nav-sub-tasks" class="nav-sub hidden">
           <button class="nav-subitem" type="button" data-view="tasks" data-i18n="nav.tasks">Vượt link</button>
+          <button class="nav-subitem" type="button" data-view="google" data-i18n="nav.google">Tạo tài khoản Google</button>
         </div>
       </div>
       <button class="nav-item" data-view="giftcode"><span class="ico" data-icon="gift"></span><span data-i18n="nav.giftcode">Giftcode</span></button>
@@ -136,6 +137,7 @@
       <button class="nav-item" data-admin-tab="products" data-admin-panel="products"><span class="ico" data-icon="shop"></span><span data-i18n="admin.navProducts">Sản phẩm</span></button>
       <button class="nav-item" data-admin-tab="plugins" data-admin-panel="plugins"><span class="ico" data-icon="plugin"></span><span data-i18n="admin.navPlugins">Plugin</span></button>
       <button class="nav-item" data-admin-tab="services" data-admin-panel="services"><span class="ico" data-icon="cookie"></span><span data-i18n="admin.navServices">Dịch vụ</span></button>
+      <button class="nav-item hidden" style="display:none" data-admin-tab="google" data-admin-panel="google"><span class="ico" data-icon="checkCircle"></span><span data-i18n="admin.google">Google</span></button>
       <button class="nav-item" data-admin-tab="market" data-admin-panel="market"><span class="ico" data-icon="store"></span><span data-i18n="admin.market">Market</span></button>
       <button class="nav-item" data-admin-tab="appearance" data-admin-panel="appearance"><span class="ico" data-icon="image"></span><span data-i18n="admin.appearance">Giao diện</span></button>
       <button class="nav-item" data-admin-tab="terminal" data-admin-panel="terminal"><span class="ico" data-icon="bolt"></span><span data-i18n="admin.navTerminal">Terminal</span></button>
@@ -214,6 +216,7 @@
             <div class="hero-actions">
               <button class="btn btn-primary" data-goto="buydevice"><span class="ico" data-icon="device"></span><span data-i18n="dashboard.buyNow">Mua ngay</span></button>
               <button class="btn btn-soft" data-goto="tasks"><span class="ico" data-icon="link"></span><span data-i18n="dashboard.doTasks">Vượt link</span></button>
+              <button class="btn btn-soft" data-goto="google"><span class="ico" data-icon="checkCircle"></span><span data-i18n="dashboard.createGoogle">Tạo tài khoản Google</span></button>
               <button class="btn btn-soft" data-goto="transfer"><span class="ico" data-icon="transfer"></span><span data-i18n="dashboard.transferCoins">Chuyển xu</span></button>
             </div>
             <div class="social-links">
@@ -922,6 +925,41 @@
 
       </section>
 
+      <!-- GOOGLE ACCOUNT TASK (tách riêng khỏi Vượt link) -->
+      <section id="view-google" class="view">
+        <div class="card gmail-task-card hidden">
+          <div class="card-head"><h3><span class="ico" data-icon="checkCircle"></span><span data-i18n="gmail.title">Tạo tài khoản Google</span></h3><span class="pill" id="gmail-reward-pill">Coin thưởng / Gmail hợp lệ</span></div>
+          <div class="grid two-col">
+            <div>
+              <p class="muted" data-i18n="gmail.desc">Tạo Gmail mới và gửi cho admin duyệt thủ công. Mỗi Gmail hợp lệ được cộng coin theo cấu hình admin, không giới hạn số lượng mỗi ngày.</p>
+              <h4 class="gmail-rules-title" data-i18n="gmail.rulesTitle">Yêu cầu tài khoản Gmail</h4>
+              <ul class="gmail-rules">
+                <li data-i18n="gmail.rule1">Tài khoản Gmail mới tạo, chưa qua dịch vụ.</li>
+                <li data-i18n="gmail.rule2">Không được chứa dấu chấm . trong phần tên Gmail (ví dụ: abc.def@gmail.com là KHÔNG HỢP LỆ).</li>
+                <li data-i18n="gmail.rule3">Tên tiếng Việt không dấu (VD: Phung Thanh Do, Quang Den,...).</li>
+                <li data-i18n="gmail.rule4">Mail không dính số điện thoại và phải xóa khỏi thiết bị ngay sau khi tạo.</li>
+                <li data-i18n="gmail.rule5">Mật khẩu bắt buộc đặt là: KingDevShop@1</li>
+                <li data-i18n="gmail.rule6">Lưu ý từ Admin: Gmail tạo xong phải xóa khỏi thiết bị trong cài đặt điện thoại ngay, không được đổi mật khẩu. Nếu mail nào lỗi sẽ không được duyệt, thời gian duyệt không cố định phụ thuộc vào đối tác.</li>
+                <li data-i18n="gmail.rule7">Mỗi Gmail hợp lệ được duyệt: coin theo cấu hình admin</li>
+                <li data-i18n="gmail.rule8">Gmail sẽ được cung cấp cho bên khác, nếu sử dụng thành công sẽ được duyệt.</li>
+                <li data-i18n="gmail.rule9">Không gửi spam cùng 1 tài khoản Google nhiều lần, nếu gửi spam sẽ bị ban acc vĩnh viễn!</li>
+              </ul>
+            </div>
+            <div>
+              <label><span data-i18n="gmail.inputLabel">Gmail|mật khẩu</span>
+                <input id="gmail-task-input" data-i18n-placeholder="gmail.placeholder" placeholder="abcdxyz@gmail.com|KingDevShop@1" autocomplete="off" />
+              </label>
+              <button id="gmail-task-submit" class="btn btn-primary btn-block"><span class="ico" data-icon="send"></span><span data-i18n="gmail.submit">Gửi duyệt</span></button>
+              <div id="gmail-task-result" class="result-box hidden"></div>
+              <div class="card-subhead"><b data-i18n="gmail.historyTitle">Gmail đã gửi</b><span id="gmail-task-count" class="pill">—</span></div>
+              <div id="gmail-task-history" class="gmail-history"></div>
+              <div class="card-subhead"><b data-i18n="gmail.topTitle">Bảng xếp hạng Gmail</b></div>
+              <div id="gmail-task-top" class="lb-list gmail-top"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- GIFTCODE -->
       <section id="view-giftcode" class="view">
         <div class="grid two-col">
@@ -999,6 +1037,7 @@
         <div class="tabs">
           <button class="tab active" data-lb="coins"><span class="ico" data-icon="coin"></span><span data-i18n="lb.coins">Coin</span></button>
           <button class="tab" data-lb="acoin"><span class="ico" data-icon="acoin"></span><span data-i18n="lb.acoin">ACOIN</span></button>
+          <button class="tab" data-lb="gmail"><span class="ico" data-icon="checkCircle"></span><span data-i18n="lb.gmail">Gmail</span></button>
           <button class="tab" data-lb="week"><span class="ico" data-icon="link"></span><span data-i18n="lb.week">Vượt link 7 ngày (có thưởng)</span></button>
           <button class="tab" data-lb="all"><span class="ico" data-icon="leaderboard"></span><span data-i18n="lb.all">Vượt link tổng (không thưởng)</span></button>
         </div>
@@ -1111,7 +1150,7 @@
             </div>
             <button id="twofa-toggle-btn" class="btn btn-primary btn-block" data-i18n="profile.twofaEnable">Bật 2FA</button>
           </div>
-          <div class="card">
+          <div class="card" id="devapi-card">
             <div class="card-head"><h3><span class="ico" data-icon="bolt"></span><span>Developer API</span></h3><span class="pill">Token đăng nhập</span></div>
             <p class="muted">Dùng chính token đăng nhập web để gọi API bằng tài khoản này (trừ mua device/cloud). Token không hết hạn; chỉ đổi khi bấm Reset token. Để trống IP = cho phép mọi IP (0.0.0.0).</p>
             <div class="link-box"><code id="devapi-token">—</code><button id="devapi-copy" class="btn btn-soft" type="button"><span class="ico" data-icon="copy"></span><span>Copy</span></button></div>
@@ -1166,7 +1205,8 @@ curl -X POST "$BASE/api/shop/buy" \
             <div class="mini-row"><span><code>GET /api/purchases</code> · <code>GET /api/shop/order/:orderId</code></span><small>Lịch sử mua (gồm đơn marketplace) / trạng thái đơn shop API</small></div>
             <div class="mini-row"><span><code>POST /api/giftcode</code></span><small>Nhập giftcode</small></div>
             <div class="mini-row"><span><code>GET /api/tasks</code> · <code>POST /api/tasks/link</code> · <code>GET /api/tasks/link-history</code></span><small>Nhiệm vụ vượt link</small></div>
-            <div class="mini-row"><span><code>GET /api/leaderboard/:type</code></span><small>coins, acoin, links, links/week, links/all, topup</small></div>
+            <div class="mini-row"><span><code>POST /api/tasks/gmail</code></span><small>Gửi Gmail chờ duyệt</small></div>
+            <div class="mini-row"><span><code>GET /api/leaderboard/:type</code></span><small>coins, acoin, links, links/week, links/all, gmail, topup</small></div>
             <div class="mini-row"><span><code>POST /api/transfers</code> · <code>GET /api/transfers</code></span><small>Chuyển xu / lịch sử chuyển</small></div>
             <div class="mini-row"><span><code>POST /api/daily/claim</code></span><small>Nhận quà ngày</small></div>
             <div class="mini-row"><span><code>POST /api/device/vmos-free</code></span><small>Nhận VMOS free nếu đủ điều kiện</small></div>
@@ -1401,6 +1441,22 @@ ADMIN_API: present only if token owner is a bot admin; do not assume.</pre>
           </div>
         </div>
 
+        <div class="tab-panel" data-admin-panel="google">
+          <div class="card">
+            <div class="card-head">
+              <h3><span class="ico" data-icon="checkCircle"></span><span data-i18n="admin.gmailTasks">Nhiệm vụ Gmail</span></h3>
+              <span id="admin-gmail-stats" class="pill">—</span>
+              <button id="admin-gmail-refresh" class="btn btn-ghost btn-sm" data-i18n="admin.refresh">Làm mới</button>
+              <button id="admin-gmail-copy-pending" class="btn btn-soft btn-sm"><span class="ico" data-icon="copy"></span><span>Copy Gmail chờ duyệt</span></button>
+            </div>
+            <p class="muted" data-i18n="admin.gmailDesc">Duyệt thủ công: mỗi Gmail hợp lệ cộng coin theo mức thưởng admin đã đặt, không giới hạn/ngày. Từ chối sẽ gửi tin nhắn hệ thống kèm Gmail cho user.</p>
+            <label class="gmail-search-wrap"><span data-i18n="admin.search">Tìm kiếm</span>
+              <input id="admin-gmail-search" data-i18n-placeholder="admin.gmailSearchPlaceholder" placeholder="Tìm theo email hoặc username..." autocomplete="off" />
+            </label>
+            <div id="admin-gmail-list" class="gmail-admin-list"></div>
+          </div>
+        </div>
+
         <div class="tab-panel" data-admin-panel="market">
           <div class="grid two-col">
             <div class="card">
@@ -1431,6 +1487,13 @@ ADMIN_API: present only if token owner is a bot admin; do not assume.</pre>
                 <label class="form-group"><span>bbmkts</span><input id="admin-reward-bbmkts" type="number" min="1" value="259" /></label>
                 <label class="form-group"><span>ouo</span><input id="admin-reward-ouo" type="number" min="1" value="250" /></label>
                 <label class="form-group"><span>2ktraffic</span><input id="admin-reward-2ktraffic" type="number" min="1" value="250" /></label>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3><span class="ico" data-icon="checkCircle"></span><span data-i18n="admin.googleRewardTitle">Thưởng tạo tài khoản Google</span></h3></div>
+              <p class="muted" data-i18n="admin.googleRewardDesc">Coin cộng cho mỗi Gmail hợp lệ được admin duyệt. Có hiệu lực ngay với web và bot.</p>
+              <div class="form-row">
+                <label class="form-group"><span data-i18n="admin.googleRewardLabel">Coin / Gmail hợp lệ</span><input id="admin-reward-google" type="number" min="1" value="1800" /></label>
               </div>
             </div>
             <div class="card">

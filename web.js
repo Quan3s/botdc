@@ -19,6 +19,7 @@ const linkProviders = require('./link-providers');
 const economy = require('./economy');
 const card2k = require('./card2k');
 const marketplace = require('./marketplace');
+const gmailTasks = require('./gmail-tasks');
 const meowsShop = require('./meows-shop');
 const giftcodes = require('./giftcodes');
 const notifications = require('./notifications');
@@ -969,10 +970,11 @@ router.get('/api/me', ah(async (req, res) => {
     const { language, acoin, exchangeRate, sellerStatus, isSeller, unreadMessages } = extra;
     // FE đọc cả 2 dạng: me.user.acoin và me.acoin.
     // contacts.unread (số tin chưa reply) được tính trong GET /api/messages/contacts.
-    // deviceCosts giúp FE hiển thị đúng giá sau khi admin đổi trong Kinh tế.
+    // deviceCosts / googleReward giúp FE hiển thị đúng giá & thưởng sau khi admin đổi trong Kinh tế.
     res.json({
         user, language, acoin, exchangeRate, sellerStatus, isSeller, unreadMessages,
         deviceCosts: economy.snapshot().deviceCosts,
+        googleReward: economy.snapshot().googleReward,
     });
 }));
 
@@ -1953,6 +1955,7 @@ router.get('/api/tasks', requireAuth, ah(async (req, res) => {
             ready: linkProviders.ready(p.id, req),
         };
     });
+    const gmail = await gmailTasks.summary(req.webUser.id);
     res.json({
         reward: linkRewardInfo.reward, // giữ field cũ cho client cũ, đã gồm bonus invite
         dailyMax: linkProviders.dailyMaxFor('link4m'),
@@ -1960,6 +1963,8 @@ router.get('/api/tasks', requireAuth, ah(async (req, res) => {
         providers,
         daily,
         weeklyCount,
+        gmail,
+        gmailTop: await decorate(await gmailTasks.leaderboard(10), 'count'),
         period,
         star,
         rewards: await weekly.getRewards(),
@@ -2075,6 +2080,20 @@ router.get('/api/tasks/link-history', requireAuth, ah(async (req, res) => {
     res.json({ history, serverTime: new Date().toISOString() });
 }));
 
+// Nhiệm vụ tạo Gmail — gửi bài, chờ admin duyệt thủ công.
+router.post('/api/tasks/gmail', requireAuth, ah(async (req, res) => {
+    const key = balanceKey(req.webUser);
+    if (busyUsers.has(`gmail:${key}`)) return res.status(409).json({ error: 'Bạn đang gửi Gmail, thử lại sau giây lát.' });
+    busyUsers.add(`gmail:${key}`);
+    try {
+        const task = await gmailTasks.submit(req.webUser, req.body.account);
+        hook('web:gmail:submit', { userKey: key, email: task.email });
+        res.json({ ok: true, task, reward: gmailTasks.reward(), message: 'Đã gửi Gmail, chờ admin duyệt.' });
+    } finally {
+        busyUsers.delete(`gmail:${key}`);
+    }
+}));
+
 // ==================== BẢNG XẾP HẠNG ====================
 async function decorate(rows, valueKey) {
     const keys = rows.map(r => String(r.user_id));
@@ -2152,6 +2171,16 @@ router.get('/api/leaderboard/links/week', requireAuth, ah(async (req, res) => {
 router.get('/api/leaderboard/links/all', requireAuth, ah(async (req, res) => {
     const top = await db.getAllTimeLinkLeaderboard(10);
     res.json({ leaderboard: await decorate(top, 'count'), rewards: null });
+}));
+
+/** BXH Gmail đã duyệt: mỗi Gmail hợp lệ = 1 điểm (1800 coin). */
+router.get('/api/leaderboard/gmail', requireAuth, ah(async (req, res) => {
+    const top = await gmailTasks.leaderboard(10);
+    res.json({
+        leaderboard: await decorate(top, 'count'),
+        reward: gmailTasks.reward(),
+        rewards: null,
+    });
 }));
 
 /** BXH tổng tiền nạp, tách bank (card2k_deposits) và card (card2k_orders). */
@@ -2328,6 +2357,39 @@ router.post('/api/admin/coins', requireAdmin, ah(async (req, res) => {
     // Đọc lại từ nguồn dữ liệu để số trả về (dùng để hiển thị/toast) khớp số đã lưu.
     const newBalance = await read(key);
     res.json({ ok: true, currency, current, newBalance });
+}));
+
+// ==================== ADMIN: NHIỆM VỤ GMAIL ====================
+router.get('/api/admin/gmail', requireAdmin, ah(async (req, res) => {
+    const tasks = await gmailTasks.listAdmin();
+    const reconcile = await gmailTasks.reconcileAll();
+    res.json({
+        tasks,
+        reconcile,
+        reward: gmailTasks.reward(),
+        password: gmailTasks.PASSWORD,
+        pending: tasks.filter(t => t.status === 'pending').length,
+        approved: tasks.filter(t => t.status === 'approved').length,
+        rejected: tasks.filter(t => t.status === 'rejected').length,
+    });
+}));
+
+router.post('/api/admin/gmail/:id/approve', requireAdmin, ah(async (req, res) => {
+    const task = await gmailTasks.approve(req.params.id, req.webUser.discord_id || req.webUser.id);
+    hook('web:gmail:approve', { email: task.email, userKey: task.userKey, reward: task.reward });
+    res.json({ ok: true, task });
+}));
+
+router.post('/api/admin/gmail/:id/reject', requireAdmin, ah(async (req, res) => {
+    const task = await gmailTasks.reject(req.params.id, req.webUser.discord_id || req.webUser.id, req.body.reason);
+    hook('web:gmail:reject', { email: task.email, userKey: task.userKey, reason: task.rejectReason });
+    res.json({ ok: true, task });
+}));
+
+router.post('/api/admin/gmail/:id/pin', requireAdmin, ah(async (req, res) => {
+    const pinned = Boolean(req.body.pinned);
+    const task = await gmailTasks.setPinned(req.params.id, pinned);
+    res.json({ ok: true, task });
 }));
 
 router.get('/api/admin/purchases', requireAdmin, ah(async (req, res) => {
@@ -3174,6 +3236,7 @@ router.post('/api/admin/economy', requireAdmin, ah(async (req, res) => {
     for (const group of ['linkRewards', 'deviceCosts', 'topupCoins', 'topupFees']) {
         if (req.body[group] && typeof req.body[group] === 'object') patch[group] = req.body[group];
     }
+    if (req.body.googleReward !== undefined) patch.googleReward = req.body.googleReward;
     if (req.body.coinPerAcoin !== undefined) patch.coinPerAcoin = req.body.coinPerAcoin;
     const config = await economy.save(patch);
     hook('web:admin:economy', { config });
