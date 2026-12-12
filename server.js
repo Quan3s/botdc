@@ -515,6 +515,17 @@ server.keepAliveTimeout = 10 * 1000;
 // Trả thưởng bảng xếp hạng vượt link tự động vào Chủ nhật hàng tuần (giờ VN)
 async function runWeeklyPayoutWithHook(source) {
     try {
+        // Thưởng Gmail tuần chạy trước khi kỳ link được reset (dùng chung một kỳ).
+        if (await weekly.isPayoutDue()) {
+            try {
+                const gmailResult = await gmailTasks.runWeeklyGmailPayout();
+                hook('bot:weekly:gmail', { source, result: gmailResult });
+            } catch (e) {
+                // Lỗi thưởng Gmail không được chặn thưởng link.
+                console.error('[weekly] lỗi thưởng Gmail:', e.message);
+                hook('bot:weekly:gmail:error', { source, error: e.message });
+            }
+        }
         const result = await weekly.runWeeklyPayout();
         hook('bot:weekly:payout', { source, result });
         return result;

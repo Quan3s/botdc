@@ -26,7 +26,7 @@ const state = {
   chat: { contacts: [], with: null, withAdmin: false, messages: [], poll: null, unread: 0, open: false },
   adminReviews: [],
   deviceCosts: { VM: 60, VSVIP: 150, VS11H: 400, UMO: 150, UG: 490 },
-  googleReward: 1800,
+  googleReward: 2000,
 };
 
 let cloudStatusTimer = null;
@@ -3310,7 +3310,8 @@ async function loadInvite() {
 async function loadGoogle() {
   try {
     const data = await api('/api/tasks');
-    renderGmailTasks(data.gmail || {}, data.gmailTop || []);
+    // Ưu tiên BXH tuần; server cũ không có field này thì dùng BXH tổng.
+    renderGmailTasks(data.gmail || {}, data.gmailTopWeek || data.gmailTop || []);
   } catch (err) { toast(err.message, 'error'); }
 }
 
@@ -3320,7 +3321,7 @@ function gmailStatusKey(status) {
 
 function renderGmailTasks(gmail, top) {
   const pill = $('#gmail-reward-pill');
-  if (pill) setText(pill, t('gmail.rewardPill', { reward: num(gmail.reward || state.googleReward || 1800) }));
+  if (pill) setText(pill, t('gmail.rewardPill', { reward: num(gmail.reward || state.googleReward || 2000) }));
   const count = $('#gmail-task-count');
   if (count) {
     setText(count, t('gmail.countPill', {
@@ -3710,7 +3711,12 @@ async function loadLeaderboard(view = state.view) {
     if (state.lbTab === 'acoin') { const data = await api('/api/leaderboard/acoin'); renderLb(root, data.leaderboard, t('lb.acoinUnit')); return; }
     if (state.lbTab === 'gmail') {
       const data = await api('/api/leaderboard/gmail');
-      setText(note, t('lb.gmailNote', { reward: num(data.reward || state.googleReward || 1800) }));
+      setText(note, t('lb.gmailNote', {
+        reward: num(data.weeklyReward || 2000),
+        period: data.period || '—',
+        minLinks: num(data.minLinks || 3),
+        minMails: num(data.minMails || 2),
+      }));
       note.classList.remove('hidden');
       renderLb(root, data.leaderboard, t('lb.gmailUnit'));
       return;
@@ -4083,7 +4089,7 @@ function renderAdminGmail() {
 function gmailApproveModal(task) {
   openModal({
     title: t('gmail.approveTitle'),
-    body: `<p class="muted">${esc(t('gmail.approveConfirm', { email: task.email, reward: num(task.reward || state.googleReward || 1800) }))}</p>`,
+    body: `<p class="muted">${esc(t('gmail.approveConfirm', { email: task.email, reward: num(task.reward || state.googleReward || 2000) }))}</p>`,
     actions: [
       { label: t('auth.cancel'), onClick: closeModal },
       {
@@ -4092,7 +4098,7 @@ function gmailApproveModal(task) {
           try {
             await api(`/api/admin/gmail/${task.id}/approve`, { method: 'POST' });
             closeModal();
-            toast(t('gmail.approvedToast', { email: task.email, reward: num(task.reward || state.googleReward || 1800) }));
+            toast(t('gmail.approvedToast', { email: task.email, reward: num(task.reward || state.googleReward || 2000) }));
             await Promise.all([loadAdminGmail(), loadAdminUsers()]);
           } catch (err) { btn.disabled = false; toast(err.message, 'error'); }
         },
@@ -4243,7 +4249,7 @@ function readEconomyForm() {
       bank: readFee('#admin-topup-fee-bank', economyDefaults.topupFees.bank),
       card: readFee('#admin-topup-fee-card', economyDefaults.topupFees.card),
     },
-    googleReward: Math.max(1, Number($('#admin-reward-google')?.value) || state.googleReward || 1800),
+    googleReward: Math.max(1, Number($('#admin-reward-google')?.value) || state.googleReward || 2000),
     coinPerAcoin: Math.max(1, Number($('#admin-exchange-rate').value) || 1000),
   };
 }

@@ -118,6 +118,13 @@ function isSundayVn() {
     return vnNow().getUTCDay() === 0;
 }
 
+/** Có đang đến lượt trả thưởng tuần không (Chủ nhật và hôm nay chưa trả). */
+async function isPayoutDue() {
+    if (!isSundayVn()) return false;
+    const lastPayout = await db.getKv(LAST_PAYOUT_KEY);
+    return lastPayout !== getTodayString();
+}
+
 async function notifyWebhook(lines) {
     const url = process.env.LEADERBOARD_WEBHOOK_URL;
     if (!url) return;
@@ -186,5 +193,5 @@ async function runWeeklyPayout({ force = false } = {}) {
 module.exports = {
     REWARDS, DEFAULT_REWARDS, REWARDS_KEY, MIN_WEEKLY_LINKS,
     getRewards, setRewards, resetRewards, normalizeRewards,
-    getLinkPeriod, runWeeklyPayout, isSundayVn, mergedLeaderboard, userLinkCount,
+    getLinkPeriod, runWeeklyPayout, isSundayVn, isPayoutDue, mergedLeaderboard, userLinkCount,
 };

@@ -24,7 +24,7 @@ const DEFAULTS = Object.freeze({
     }),
     // Phần trăm khấu trừ theo phương thức nạp: 10k -> 9000 xu (bank), 8000 xu (card).
     topupFees: Object.freeze({ bank: 10, card: 20 }),
-    googleReward: 1800,
+    googleReward: 2000,
     coinPerAcoin: 1000,
 });
 

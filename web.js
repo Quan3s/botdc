@@ -1964,7 +1964,14 @@ router.get('/api/tasks', requireAuth, ah(async (req, res) => {
         daily,
         weeklyCount,
         gmail,
+        // BXH Gmail tuần (mail đã duyệt trong kỳ) + BXH tổng để client cũ vẫn đọc được.
         gmailTop: await decorate(await gmailTasks.leaderboard(10), 'count'),
+        gmailTopWeek: await decorate(await gmailTasks.weeklyLeaderboard(period), 'count'),
+        gmailWeekly: {
+            reward: gmailTasks.WEEKLY_TOP_REWARD,
+            minLinks: gmailTasks.WEEKLY_MIN_LINKS,
+            minMails: gmailTasks.WEEKLY_MIN_MAILS,
+        },
         period,
         star,
         rewards: await weekly.getRewards(),
@@ -2173,12 +2180,20 @@ router.get('/api/leaderboard/links/all', requireAuth, ah(async (req, res) => {
     res.json({ leaderboard: await decorate(top, 'count'), rewards: null });
 }));
 
-/** BXH Gmail đã duyệt: mỗi Gmail hợp lệ = 1 điểm (1800 coin). */
+/**
+ * BXH Gmail theo TUẦN: số mail đã duyệt trong kỳ hiện tại.
+ * Top 1 đủ điều kiện (>= 3 link + >= 2 mail trong tuần) nhận thưởng riêng cuối tuần.
+ */
 router.get('/api/leaderboard/gmail', requireAuth, ah(async (req, res) => {
-    const top = await gmailTasks.leaderboard(10);
+    const period = await weekly.getLinkPeriod();
+    const top = await gmailTasks.weeklyLeaderboard(period);
     res.json({
         leaderboard: await decorate(top, 'count'),
         reward: gmailTasks.reward(),
+        period,
+        weeklyReward: gmailTasks.WEEKLY_TOP_REWARD,
+        minLinks: gmailTasks.WEEKLY_MIN_LINKS,
+        minMails: gmailTasks.WEEKLY_MIN_MAILS,
         rewards: null,
     });
 }));
@@ -2412,9 +2427,13 @@ router.get('/api/admin/payouts', requireAdmin, ah(async (req, res) => {
 }));
 
 router.post('/api/admin/payout', requireAdmin, ah(async (req, res) => {
+    // Thưởng Gmail tuần chạy trước (cùng kỳ với thưởng link), lỗi Gmail không chặn thưởng link.
+    let gmailResult = null;
+    try { gmailResult = await gmailTasks.runWeeklyGmailPayout({ force: true }); }
+    catch (e) { gmailResult = { error: e.message }; }
     const result = await weekly.runWeeklyPayout({ force: true });
-    hook('web:admin:payout', { by: req.webUser.id, result });
-    res.json({ ok: true, result });
+    hook('web:admin:payout', { by: req.webUser.id, result, gmailResult });
+    res.json({ ok: true, result, gmailResult });
 }));
 
 // Admin chỉnh mức thưởng tuần (lưu KV, có hiệu lực kỳ trả thưởng sau).

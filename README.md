@@ -14,7 +14,7 @@ shop lưu kho trên GitHub Gist, nhiệm vụ vượt link, bảng xếp hạng 
 - `/cloudstatus` / `/cloudphone_status` — xem trạng thái VMOS Cloud / VSPhone / UGPhone (cùng nguồn với web). `/cloudphone_status lam_moi:true` bỏ cache như nút Làm mới trên web.
 - `/theme`, `/username`, `/history`, `/buy`, `/leaderboard` — đồng bộ các chức năng web (giao diện, tên tài khoản, lịch sử mua/chuyển/**nạp coin**/**Gmail**, mua shop, BXH) lên Discord. `/history loai:topup` và `/history loai:gmail` đọc cùng dữ liệu với web.
 - `/topup` — nạp coin bằng thẻ/ngân hàng và xem lịch sử: `cauhinh`, `the` (`code`, `serial`, `telco`, `sotien`), `nganhang` (`sotien`), `kiemtra`, `lichsu`. Gọi trực tiếp handler `web.js`, xu chỉ cộng qua webhook xác nhận.
-- `/gmail` — gửi Gmail duyệt thưởng **1800 xu** (`gui taikhoan:email|mat_khau`) hoặc xem lịch sử (`lichsu`), dùng chung `gmail-tasks.js` với web.
+- `/gmail` — gửi Gmail duyệt thưởng **2000 xu** (`gui taikhoan:email|mat_khau`) hoặc xem lịch sử (`lichsu`), dùng chung `gmail-tasks.js` với web. Mật khẩu Gmail bắt buộc: `Domixi3667khoga@`. Cuối tuần, Top 1 BXH Gmail tuần (đủ >= 3 link và >= 2 mail đã duyệt trong tuần) nhận thêm **2000 coin**, mỗi kỳ 1 lần.
 - `/thongbao` — xem thông báo hệ thống đang hoạt động trên web (`admin_notification`).
 - `/hub` — **(Admin)** Admin Hub trên Discord: `tongquan`, `kinhte`, `gmail`, `thongbao`, `shop`, `plugin`, `napcoin`, `tuan`, `nen`, `mangxa`, `cookie`, `proxy`. Mọi thao tác đi qua đúng handler API của `web.js` (không gọi HTTP nội bộ, không nhân bản logic); luôn kiểm tra `isAdmin` từ server trước khi thực hiện.
 - `/wallpaper`, `/proxy`, `/cookie` — (Admin) đổi ảnh nền, proxy trạng thái và cookie dịch vụ mua nhanh ngay trong Discord.
@@ -57,7 +57,7 @@ shop lưu kho trên GitHub Gist, nhiệm vụ vượt link, bảng xếp hạng 
   - **Cookie**: nhập/lưu cookie dùng cho 2 dịch vụ mua nhanh; tự chuẩn hoá `.COOKIESECURITY=<cookie>`, đổi không cần deploy. Cùng chỗ này lưu **API key CTVM** (claim máy VMOS) và API key 2ktraffic.
   - **Kinh tế**: sửa thưởng vượt link, giá tạo tài khoản, bảng xu nạp thẻ và tỷ giá ACOIN (lưu vào KV `economy_config`); kho test Hanami; đơn thẻ chờ duyệt; nút **migration x10** cho tài khoản cũ (bấm thủ công, chỉ chạy 1 lần, không tự chạy lúc deploy). Kho test VMOS chỉ còn dùng cho luồng **claim** máy VMOS qua CTVM, không dùng cho Cloud Status.
   - **Terminal**: chạy lệnh của bot/web (chỉ admin) thay vì bấm qua giao diện: `status`, `restart`, `op`/`unop`, `coins`, `gen`, `seller`, `ban`/`tban`/`uban`; gõ `help` để xem. **Discord**: xem trạng thái bot (ping, uptime, servers, commands), chẩn đoán disconnect/login, xem **raw server log** (copy/xoá) và khởi động lại Discord client thủ công. **Cookie status**: kiểm tra cookie Meows / Hanami Web còn hạn và API key CTVM còn gọi được. Tab **Google** có nút copy toàn bộ Gmail chờ duyệt.
-  - Các tab còn lại: Market, Seller, Thưởng tuần, Gmail. Mỗi tài khoản Google/Gmail hợp lệ được duyệt cộng **1800 coin** (mức thưởng lấy từ `gmail-tasks.js`, áp dụng cả task pending cũ). Thưởng tuần lưu KV `weekly_rewards`, có hiệu lực kỳ sau.
+  - Các tab còn lại: Market, Seller, Thưởng tuần, Gmail. Mỗi tài khoản Google/Gmail hợp lệ được duyệt cộng **2000 coin** (mức thưởng lấy từ `gmail-tasks.js`/`economy.js`, admin chỉnh được, áp dụng cả task pending cũ). Thưởng tuần lưu KV `weekly_rewards`, có hiệu lực kỳ sau. BXH Gmail tuần có thưởng top 1 riêng, lưu trạng thái KV `gmail_weekly_payout:<kỳ>`.
 
 ### Thưởng bảng xếp hạng vượt link (tự động mỗi Chủ nhật)
 | Hạng | Thưởng |

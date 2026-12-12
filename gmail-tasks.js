@@ -9,8 +9,10 @@ const crypto = require('crypto');
 const db = require('./database');
 const gistStore = require('./gist-store');
 const economy = require('./economy');
+const weekly = require('./weekly');
+const { getTodayString, VN_OFFSET_MS } = require('./utils');
 
-const REWARD = 1800; // mặc định/ fallback khi chưa đọc được cấu hình admin
+const REWARD = 2000; // mặc định / fallback khi chưa đọc được cấu hình admin
 
 /** Mức thưởng hiện hành do admin chỉnh tại Admin → Kinh tế (`economy_config`). */
 function reward() {
@@ -21,8 +23,15 @@ function reward() {
         return REWARD;
     }
 }
-const PASSWORD = 'KingDevShop@1';
+const PASSWORD = 'Domixi3667khoga@';
 const PREFIX = 'gmail_task:';
+/** Thưởng BXH Gmail tuần: top 1 đủ điều kiện nhận 2000 coin, mỗi kỳ 1 lần. */
+const WEEKLY_TOP_REWARD = 2000;
+/** Điều kiện tại thời điểm chốt kỳ: >= 3 link và >= 2 mail đã duyệt trong tuần. */
+const WEEKLY_MIN_LINKS = 3;
+const WEEKLY_MIN_MAILS = 2;
+/** Trạng thái trả thưởng theo kỳ, để không trả 2 lần. */
+const WEEKLY_STATE_PREFIX = 'gmail_weekly_payout:';
 const SYSTEM_ID = 'system';
 const MAX_REASON = 500;
 
@@ -382,6 +391,129 @@ async function leaderboard(limit = 10) {
         .slice(0, Math.max(1, Math.min(100, Number(limit) || 10)));
 }
 
+/** Ngày VN (YYYY-MM-DD) của một mốc ISO; '' nếu không đọc được. */
+function vnDateString(value) {
+    const time = Date.parse(String(value || ''));
+    if (!Number.isFinite(time)) return '';
+    return getTodayString(new Date(time + VN_OFFSET_MS));
+}
+
+/**
+ * BXH Gmail theo tuần: chỉ tính mail ĐÃ DUYỆT, mốc thời gian reviewedAt
+ * (fallback createdAt), quy đổi ngày giờ VN và nằm trong [period, today].
+ * Trả [{ user_id, count, username }] đã gộp theo key thanh toán hiện tại.
+ */
+async function weeklyLeaderboard(period, today = getTodayString()) {
+    const from = String(period || today);
+    const to = String(today || from);
+    const keyCache = new Map();
+    const rows = new Map();
+    for (const task of await listAll()) {
+        if (task.status !== 'approved') continue;
+        const day = vnDateString(task.reviewedAt || task.createdAt);
+        if (!day || day < from || day > to) continue;
+        let key = keyCache.get(task.userId);
+        if (key === undefined) {
+            key = await resolveUserKey(task);
+            keyCache.set(task.userId, key);
+        }
+        if (!key) continue;
+        const row = rows.get(key) || { user_id: key, count: 0, username: '' };
+        row.count++;
+        if (!row.username && task.username) row.username = task.username;
+        rows.set(key, row);
+    }
+    return [...rows.values()].sort((a, b) => b.count - a.count || String(a.user_id).localeCompare(String(b.user_id)));
+}
+
+/**
+ * Chọn người thắng từ BXH đã sắp xếp: lấy người ĐẦU TIÊN đủ điều kiện
+ * (>= 2 mail trong tuần và >= 3 link trong tuần). Top 1 không đủ thì xét
+ * tiếp người kế tiếp cho đến khi có người đủ hoặc hết BXH.
+ */
+function pickWeeklyWinner(board, linkCounts = {}) {
+    for (const row of board || []) {
+        const links = Number(linkCounts[row.user_id] != null ? linkCounts[row.user_id] : row.links) || 0;
+        if (Number(row.count) >= WEEKLY_MIN_MAILS && links >= WEEKLY_MIN_LINKS) {
+            return { ...row, links };
+        }
+    }
+    return null;
+}
+
+/** Người thắng Gmail tuần: dựng BXH + đếm link từng ứng viên rồi chọn. */
+async function weeklyTopWinner(period, today = getTodayString()) {
+    const board = await weeklyLeaderboard(period, today);
+    const linkCounts = {};
+    for (const row of board) linkCounts[row.user_id] = await weekly.userLinkCount(row.user_id, period);
+    return pickWeeklyWinner(board, linkCounts);
+}
+
+async function notifyGmailWeeklyWebhook(winner, period) {
+    const url = process.env.LEADERBOARD_WEBHOOK_URL;
+    if (!url) return;
+    try {
+        await fetch(`${url}?wait=true`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                allowed_mentions: { parse: [] },
+                embeds: [{
+                    title: '🏆 Thưởng BXH Gmail tuần',
+                    description: `Kỳ **${period}** · Top 1: **${winner.username || winner.user_id}** · ${winner.count} mail · ${winner.links} link · +${WEEKLY_TOP_REWARD} coin`,
+                    color: 0xF1C40F,
+                    timestamp: new Date().toISOString(),
+                }],
+            }),
+        });
+    } catch (e) { console.error('[gmail] gửi webhook lỗi:', e.message); }
+}
+
+/**
+ * Trả thưởng Gmail tuần, idempotent theo kỳ:
+ * - Chỉ chạy Chủ nhật (trừ force).
+ * - Trạng thái lưu KV `gmail_weekly_payout:<period>`: paid/paying thì không trả lại.
+ * - Ghi payout riêng với period "<period>#gmail" nên không cộng trùng thưởng link weekly.
+ */
+async function runWeeklyGmailPayout(options = {}) {
+    const opts = options && typeof options === 'object' ? options : {};
+    const today = opts.today || getTodayString();
+    if (!opts.force && !weekly.isSundayVn()) return { skipped: 'not-sunday' };
+    const period = String(opts.period || await weekly.getLinkPeriod());
+    const stateKey = WEEKLY_STATE_PREFIX + period;
+    let state = null;
+    const raw = await db.getKv(stateKey);
+    if (raw) { try { state = JSON.parse(raw); } catch (e) { state = null; } }
+    if (state && (state.status === 'paid' || state.status === 'paying')) {
+        return { skipped: 'already-paid', period };
+    }
+    const winner = await weeklyTopWinner(period, today);
+    if (!winner) {
+        await db.setKv(stateKey, JSON.stringify({ status: 'no-winner', period, at: new Date().toISOString() }));
+        return { period, skipped: 'no-eligible' };
+    }
+    const at = new Date().toISOString();
+    // Đánh dấu trước khi cộng xu: process chết giữa chừng cũng không trả lần 2.
+    await db.setKv(stateKey, JSON.stringify({ status: 'paying', period, winner, reward: WEEKLY_TOP_REWARD, at }));
+    try {
+        const balance = await db.updateCoins(winner.user_id, WEEKLY_TOP_REWARD);
+        await db.setKv(stateKey, JSON.stringify({ status: 'paid', period, winner, reward: WEEKLY_TOP_REWARD, balance, at }));
+        await db.createPayout({
+            id: crypto.randomUUID(),
+            period: `${period}#gmail`,
+            total: WEEKLY_TOP_REWARD,
+            details: [{ rank: 1, user_id: winner.user_id, count: winner.count, links: winner.links, reward: WEEKLY_TOP_REWARD, balance }],
+        }).catch(e => console.error('[gmail] không ghi được payout:', e.message));
+        await notifyGmailWeeklyWebhook(winner, period);
+        console.log(`[gmail] Thưởng tuần ${period}: ${winner.user_id} +${WEEKLY_TOP_REWARD} coin (${winner.count} mail, ${winner.links} link).`);
+        return { period, reward: WEEKLY_TOP_REWARD, winner, balance };
+    } catch (e) {
+        // Chưa chắc xu đã cộng: đánh dấu failed để người vận hành kiểm tra trước khi chạy lại.
+        await db.setKv(stateKey, JSON.stringify({ status: 'failed', period, winner, error: e.message, at }));
+        throw e;
+    }
+}
+
 /** Quét mọi user có Gmail đã duyệt, dọn xu kẹt mà không cần user mở lại web. */
 async function reconcileAll() {
     const userIds = new Set();
@@ -412,6 +544,15 @@ module.exports = {
     reward,
     PASSWORD,
     SYSTEM_ID,
+    WEEKLY_TOP_REWARD,
+    WEEKLY_MIN_LINKS,
+    WEEKLY_MIN_MAILS,
+    WEEKLY_STATE_PREFIX,
+    vnDateString,
+    weeklyLeaderboard,
+    pickWeeklyWinner,
+    weeklyTopWinner,
+    runWeeklyGmailPayout,
     parseSubmission,
     listAll: async () => (await listAll()).map(publicTask),
     listAdmin: async () => (await listAll()).map(({ _storage, ...task }) => task),
