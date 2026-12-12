@@ -17,6 +17,8 @@ const KEY_PREFIX = 'acapcha:key:';
 const REPLAY_PREFIX = 'acapcha:replay:';
 /** Khoá HMAC ký proof; ưu tiên env CAPTCHA_HMAC_KEY, không có thì sinh 1 lần trong KV. */
 const HMAC_KEY_KV = 'captcha_hmac_key';
+/** jti của proof đã dùng, để proof chỉ dùng 1 lần. */
+const PROOF_JTI_PREFIX = 'acapcha:proof:jti:';
 /** Chữ ký chỉ hợp lệ trong 60 giây quanh thời điểm server nhận. */
 const SIGNATURE_WINDOW_MS = 60 * 1000;
 const REPLAY_TTL_MS = 24 * 60 * 60 * 1000;
@@ -461,6 +463,31 @@ async function issueToken(options = {}) {
     return `${payloadB64}.${mac}`;
 }
 
+/**
+ * Kiểm tra proof và (mặc định) đánh dấu jti đã dùng - proof chỉ dùng 1 lần.
+ * KV không hỗ trợ TTL nên bản ghi jti tự hết hạn theo exp của proof (120 giây).
+ * Trả payload hợp lệ, hoặc null nếu sai/hết hạn/đã dùng.
+ */
+async function consumeToken(token, options = {}) {
+    const opts = options && typeof options === 'object' ? options : {};
+    const payload = await verifyToken(token);
+    if (!payload) return null;
+    const jti = String(payload.jti || '');
+    if (!jti) return null;
+    const key = PROOF_JTI_PREFIX + sha256(jti);
+    const raw = await db.getKv(key);
+    if (raw) {
+        let seen = null;
+        try { seen = JSON.parse(raw); } catch (e) { seen = null; }
+        // jti cũ nhưng proof đã hết hạn thì coi như chưa dùng (verifyToken đã chặn exp).
+        if (seen && Number(seen.exp) > Date.now()) return null;
+    }
+    if (opts.consume !== false) {
+        await db.setKv(key, JSON.stringify({ at: Date.now(), exp: Number(payload.exp) || Date.now() + PROOF_TTL_MS }));
+    }
+    return payload;
+}
+
 /** Kiểm tra proof HMAC; trả payload nếu hợp lệ và còn hạn, ngược lại null. */
 async function verifyToken(token) {
     try {
@@ -502,6 +529,8 @@ function computeTrust(input = {}) {
     if (data.emailVerified) score += 7;
     if (data.phoneVerified) score += 8;
     if (data.passkey) score += 10;
+    // Đã liên kết Discord = danh tính rõ ràng hơn.
+    if (data.discordLinked) score += 5;
 
     // Loại IP: dân dụng tốt nhất, Tor xấu nhất.
     const ipType = String(data.ipType || '').toLowerCase();
@@ -538,10 +567,11 @@ function computeTrust(input = {}) {
 
 /** Chia mức theo điểm: <50 deny, <80 strict, <90 standard, còn lại light. */
 function challengeLevel(score) {
+    // Đúng thang trong thiết kế: <20 deny, <50 strict, <80 standard, >=80 light.
     const value = Math.max(0, Math.min(100, Number(score) || 0));
-    if (value < 50) return 'deny';
-    if (value < 80) return 'strict';
-    if (value < 90) return 'standard';
+    if (value < 20) return 'deny';
+    if (value < 50) return 'strict';
+    if (value < 80) return 'standard';
     return 'light';
 }
 
@@ -842,6 +872,7 @@ module.exports = {
     verifyChallenge,
     registerDeviceKey,
     verifyToken,
+    consumeToken,
     computeTrust,
     challengeLevel,
     // Dùng cho test nội bộ, không trả ra API.
@@ -852,4 +883,5 @@ module.exports = {
     _normalizeTrail: normalizeTrail,
     _trailHash: trailHash,
     _keyIdFor: keyIdFor,
+    _issueToken: issueToken,
 };

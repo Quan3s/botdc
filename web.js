@@ -194,6 +194,8 @@ async function enforceAcapcha(req, res, purpose) {
         fingerprint: body.captchaFingerprint,
     });
     if (result.ok) {
+        // Proof HMAC ngắn hạn để client dùng cho các thao tác nhạy cảm tiếp theo.
+        req.captchaProof = result.proof || '';
         acapchaClearFailures(req, purpose);
         return true;
     }
@@ -377,6 +379,38 @@ function acapchaClearFailures(req, purpose) {
     for (const key of acapchaIdentityKeys(req, purpose)) acapchaFailBuckets.delete(key);
 }
 
+/**
+ * Trust cho rate limit, chỉ dùng dữ liệu đang có.
+ * Giả định khi thiếu tín hiệu thì để trung tính (không cộng/không trừ):
+ * - Tuổi tài khoản: 0 nếu chưa có user/created_at (khách, đăng ký mới).
+ * - Discord: +5 khi đã liên kết, 0 khi chưa/không rõ.
+ * - Captcha fail: lấy bucket lớn nhất trong 15 phút theo IP/device/username.
+ * - Email/phone/passkey, loại IP, số tài khoản chung IP/khoá, fingerprint:
+ *   luồng này chưa thu thập nên bỏ trống (trung tính).
+ */
+function requestTrust(req, user = null) {
+    const account = user || req.webUser || null;
+    const created = account && account.created_at ? Date.parse(account.created_at) : NaN;
+    const accountAgeDays = Number.isFinite(created) ? Math.max(0, (Date.now() - created) / (24 * 60 * 60 * 1000)) : 0;
+    let failures7d = 0;
+    for (const purpose of ['login', 'register']) {
+        for (const key of acapchaIdentityKeys(req, purpose)) {
+            const bucket = acapchaFailBuckets.get(key);
+            if (bucket) failures7d = Math.max(failures7d, bucket.count);
+        }
+    }
+    return acapcha.computeTrust({
+        accountAgeDays,
+        discordLinked: !!(account && account.discord_id),
+        failures7d,
+    });
+}
+
+/** Mức strict giảm một nửa hạn mức; standard/light giữ nguyên (deny xử lý riêng trước đó). */
+function trustRateLimit(max, level) {
+    return level === 'strict' ? Math.max(1, Math.ceil(max / 2)) : max;
+}
+
 // Giữ raw body để verify chữ ký webhook nạp coin (HMAC trên chuỗi thô).
 router.use(express.json({
   limit: '2mb',
@@ -494,6 +528,70 @@ router.use(ah(async (req, res, next) => {
             }
         }
     }
+    next();
+}));
+
+// ==================== CAPTCHA PROOF (DPoP-like) ====================
+const CAPTCHA_PROOF_HEADER = 'x-captcha-proof';
+/** Nhóm route nhạy cảm: đổi mật khẩu, reset token, chuyển xu, nạp coin, mua hàng/device. */
+const CAPTCHA_PROOF_PATHS = [
+    /^\/api\/profile\/password$/,
+    /^\/api\/profile\/token$/,
+    /^\/api\/transfers$/,
+    /^\/api\/topup\/(cards|bank\/request)$/,
+    /^\/api\/shop\/buy$/,
+    /^\/api\/device\/(buycloud|reg|meows|vmos-free|vsphone\/getss)$/,
+];
+
+function captchaProofEnforced() {
+    return String(process.env.CAPTCHA_PROOF_ENFORCE || '') === '1';
+}
+
+function captchaProofSensitive(req) {
+    if (String(req.method || '').toUpperCase() !== 'POST') return false;
+    return CAPTCHA_PROOF_PATHS.some(re => re.test(String(req.path || '')));
+}
+
+/**
+ * Proof HMAC sau captcha: chỉ kiểm khi client gửi header X-Captcha-Proof.
+ * - Luôn verify + log kết quả khi có header.
+ * - Chỉ chặn khi CAPTCHA_PROOF_ENFORCE=1 và route nhạy cảm.
+ * - Không áp dụng cho Developer API token (x-api-key/Bearer link_token) hay invokeApi nội bộ
+ *   của bot (invokeApi gọi thẳng handler, không qua middleware này).
+ * - Proof dùng 1 lần: chỉ tiêu thụ jti khi thật sự enforce, để proof còn dùng được cho
+ *   thao tác nhạy cảm sau các request thường.
+ */
+router.use(ah(async (req, res, next) => {
+    const proof = String(req.get(CAPTCHA_PROOF_HEADER) || '').trim();
+    // Chỉ enforce khi request đã có danh tính web: request chưa đăng nhập để requireAuth trả 401 như cũ.
+    const enforced = captchaProofSensitive(req) && captchaProofEnforced() && !req.devApiToken && !!req.webUser;
+    if (!proof) {
+        if (enforced) {
+            return res.status(403).json({ error: 'Thiếu xác minh captcha cho thao tác này.', captchaProofRequired: true });
+        }
+        return next();
+    }
+    const payload = await acapcha.verifyToken(proof);
+    if (!payload) {
+        console.warn(`[captcha-proof] không hợp lệ path=${req.path} ip=${req.ip || '?'}`);
+        if (enforced) {
+            return res.status(403).json({ error: 'Captcha proof không hợp lệ hoặc đã hết hạn.', captchaProofRequired: true });
+        }
+        return next();
+    }
+    if (!enforced) {
+        console.log(`[captcha-proof] hợp lệ (log-only) path=${req.path} act=${payload.act || ''}`);
+        return next();
+    }
+    const consumed = await acapcha.consumeToken(proof);
+    if (!consumed) {
+        console.warn(`[captcha-proof] đã dùng path=${req.path} jti=${payload.jti || ''}`);
+        return res.status(403).json({ error: 'Captcha proof đã được dùng.', captchaProofRequired: true });
+    }
+    req.captchaProofPayload = consumed;
+    // Client biết proof đã bị tiêu thụ để xoá khỏi bộ nhớ.
+    res.set('X-Captcha-Proof-Consumed', '1');
+    console.log(`[captcha-proof] đã dùng path=${req.path} act=${consumed.act || ''}`);
     next();
 }));
 
@@ -651,7 +749,12 @@ async function discordUsername(id) {
 // ==================== AUTH ====================
 router.post('/api/auth/register', ah(async (req, res) => {
     const ip = req.ip || 'unknown';
-    if (!rateLimit(`reg:${ip}`, 10, 60 * 60 * 1000, isWhitelistedAdminIp(req))) {
+    const bypass = isWhitelistedAdminIp(req);
+    const trustLevel = bypass ? 'light' : acapcha.challengeLevel(requestTrust(req));
+    if (!bypass && trustLevel === 'deny') {
+        return res.status(429).json({ error: 'Độ tin cậy của phiên quá thấp, vui lòng thử lại sau.', challengeLevel: trustLevel });
+    }
+    if (!rateLimit(`reg:${ip}`, trustRateLimit(10, trustLevel), 60 * 60 * 1000, bypass)) {
         return res.status(429).json({ error: 'Quá nhiều lần thử, vui lòng đợi.' });
     }
     if (!(await enforceAcapcha(req, res, 'register'))) return;
@@ -697,7 +800,7 @@ router.post('/api/auth/register', ah(async (req, res) => {
     if (!(await bindDevice(req, res, user.id))) return;
     await createSession(req, res, user.id);
     hook('web:user:registered', { id: user.id, username: user.username, ip: req.ip, inviteCode: inviteRow ? inviteRow.code : '' });
-    res.json({ user: await publicUser(user) });
+    res.json({ user: await publicUser(user), captchaProof: req.captchaProof || null });
 }));
 
 router.post('/api/auth/login', ah(async (req, res) => {
@@ -707,7 +810,11 @@ router.post('/api/auth/login', ah(async (req, res) => {
     const user = await db.getWebUserByUsername(username);
     // Admin không bị chặn bởi số lần thử theo IP hay theo device đã gắn tài khoản test.
     const adminBypass = (await isAdminUser(user)) || isWhitelistedAdminIp(req);
-    if (!rateLimit(`login:${ip}`, 20, 15 * 60 * 1000, adminBypass)) {
+    const trustLevel = adminBypass ? 'light' : acapcha.challengeLevel(requestTrust(req, user));
+    if (!adminBypass && trustLevel === 'deny') {
+        return res.status(429).json({ error: 'Độ tin cậy của phiên quá thấp, vui lòng thử lại sau.', challengeLevel: trustLevel });
+    }
+    if (!rateLimit(`login:${ip}`, trustRateLimit(20, trustLevel), 15 * 60 * 1000, adminBypass)) {
         return res.status(429).json({ error: 'Quá nhiều lần thử, vui lòng đợi.' });
     }
     if (!(await enforceAcapcha(req, res, 'login'))) return;
@@ -726,7 +833,7 @@ router.post('/api/auth/login', ah(async (req, res) => {
     if (!(await bindDevice(req, res, user.id, adminBypass))) return;
     await createSession(req, res, user.id);
     hook('web:user:login', { id: user.id, username: user.username, method: 'password', ip: req.ip });
-    res.json({ user: await publicUser(user) });
+    res.json({ user: await publicUser(user), captchaProof: req.captchaProof || null });
 }));
 
 // Đổi tên cho tài khoản cũ chỉ toàn số (chưa cần session, dùng mật khẩu để xác thực)
@@ -761,7 +868,11 @@ router.post('/api/auth/claim-username', ah(async (req, res) => {
 router.post('/api/auth/discord-token', ah(async (req, res) => {
     const ip = req.ip || 'unknown';
     const adminBypass = isWhitelistedAdminIp(req);
-    if (!rateLimit(`tok:${ip}`, 20, 15 * 60 * 1000, adminBypass)) {
+    const trustLevel = adminBypass ? 'light' : acapcha.challengeLevel(requestTrust(req));
+    if (!adminBypass && trustLevel === 'deny') {
+        return res.status(429).json({ error: 'Độ tin cậy của phiên quá thấp, vui lòng thử lại sau.', challengeLevel: trustLevel });
+    }
+    if (!rateLimit(`tok:${ip}`, trustRateLimit(20, trustLevel), 15 * 60 * 1000, adminBypass)) {
         return res.status(429).json({ error: 'Quá nhiều lần thử, vui lòng đợi.' });
     }
     if (!(await enforceAcapcha(req, res, 'login'))) return;
@@ -786,7 +897,7 @@ router.post('/api/auth/discord-token', ah(async (req, res) => {
     if (!(await bindDevice(req, res, user.id, tokenAdmin))) return;
     await createSession(req, res, user.id);
     hook('web:user:login', { id: user.id, username: user.username, method: 'discord-token', discordId: user.discord_id || null });
-    res.json({ user: await publicUser(user) });
+    res.json({ user: await publicUser(user), captchaProof: req.captchaProof || null });
 }));
 
 router.post('/api/auth/logout', ah(async (req, res) => {
@@ -836,16 +947,20 @@ router.post('/api/acapcha/challenge', ah(async (req, res) => {
     const deviceId = String(body.deviceId || req.get('x-device-id') || '').trim();
     const username = String(body.username || '').trim().toLowerCase();
     const bypass = isWhitelistedAdminIp(req);
+    const trustLevel = bypass ? 'light' : acapcha.challengeLevel(requestTrust(req));
+    if (!bypass && trustLevel === 'deny') {
+        return res.status(429).json({ error: 'Độ tin cậy của phiên quá thấp, vui lòng thử lại sau.', challengeLevel: trustLevel });
+    }
     const allowed =
-        rateLimit(`acapcha:ip:${ip}`, 24, 5 * 60 * 1000, bypass) &&
-        (!deviceId || rateLimit(`acapcha:dev:${sha256(deviceId)}`, 12, 5 * 60 * 1000, bypass)) &&
-        (!username || rateLimit(`acapcha:user:${username}`, 15, 5 * 60 * 1000, bypass));
+        rateLimit(`acapcha:ip:${ip}`, trustRateLimit(24, trustLevel), 5 * 60 * 1000, bypass) &&
+        (!deviceId || rateLimit(`acapcha:dev:${sha256(deviceId)}`, trustRateLimit(12, trustLevel), 5 * 60 * 1000, bypass)) &&
+        (!username || rateLimit(`acapcha:user:${username}`, trustRateLimit(15, trustLevel), 5 * 60 * 1000, bypass));
     if (!allowed) {
-        return res.status(429).json({ error: 'Quá nhiều lần tạo Acapcha, vui lòng đợi.' });
+        return res.status(429).json({ error: 'Quá nhiều lần tạo Acapcha, vui lòng đợi.', challengeLevel: trustLevel });
     }
     const purpose = String(body.purpose || 'login') === 'register' ? 'register' : 'login';
     const challenge = await acapcha.createChallenge({ purpose, ip, deviceId, mode: req.body && req.body.mode });
-    res.json({ ok: true, ...challenge, board: { width: acapcha.BOARD_WIDTH, height: acapcha.BOARD_HEIGHT } });
+    res.json({ ok: true, ...challenge, challengeLevel: trustLevel, board: { width: acapcha.BOARD_WIDTH, height: acapcha.BOARD_HEIGHT } });
 }));
 
 router.get('/api/me', ah(async (req, res) => {

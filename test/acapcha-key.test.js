@@ -238,9 +238,9 @@ test('proof HMAC: sửa chữ ký thì verifyToken trả null', async () => {
 });
 
 test('trust score: chấm điểm và chia mức đúng ngưỡng', () => {
-    // Trung tính (không tín hiệu) = 50 -> strict.
+    // Trung tính (không tín hiệu) = 50 -> standard.
     assert.equal(acapcha.computeTrust({}), 50);
-    assert.equal(acapcha.challengeLevel(50), 'strict');
+    assert.equal(acapcha.challengeLevel(50), 'standard');
 
     // Đầy đủ tín hiệu tốt: 50 + 20 + 7 + 8 + 10 + 10 = 105 -> kẹp 100 -> light.
     const trusted = acapcha.computeTrust({
@@ -250,10 +250,10 @@ test('trust score: chấm điểm và chia mức đúng ngưỡng', () => {
     assert.equal(trusted, 100);
     assert.equal(acapcha.challengeLevel(trusted), 'light');
 
-    // 50 + 14 + 7 + 8 - 12 = 67 -> strict.
+    // 50 + 14 + 7 + 8 - 12 = 67 -> standard.
     const mid = acapcha.computeTrust({ accountAgeDays: 30, emailVerified: true, ipType: 'mobile', failures7d: 3 });
     assert.equal(mid, 67);
-    assert.equal(acapcha.challengeLevel(mid), 'strict');
+    assert.equal(acapcha.challengeLevel(mid), 'standard');
 
     // Tín hiệu xấu dồn dập -> 0 -> deny.
     const bad = acapcha.computeTrust({
@@ -263,11 +263,11 @@ test('trust score: chấm điểm và chia mức đúng ngưỡng', () => {
     assert.equal(bad, 0);
     assert.equal(acapcha.challengeLevel(bad), 'deny');
 
-    // Biên mức: 49/50, 79/80, 89/90.
-    assert.equal(acapcha.challengeLevel(49), 'deny');
-    assert.equal(acapcha.challengeLevel(50), 'strict');
-    assert.equal(acapcha.challengeLevel(79), 'strict');
-    assert.equal(acapcha.challengeLevel(80), 'standard');
-    assert.equal(acapcha.challengeLevel(89), 'standard');
+    // Biên mức: 49/50, 79/80.
+    assert.equal(acapcha.challengeLevel(49), 'strict');
+    assert.equal(acapcha.challengeLevel(50), 'standard');
+    assert.equal(acapcha.challengeLevel(79), 'standard');
+    assert.equal(acapcha.challengeLevel(80), 'light');
+    assert.equal(acapcha.challengeLevel(89), 'light');
     assert.equal(acapcha.challengeLevel(90), 'light');
 });

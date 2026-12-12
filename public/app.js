@@ -163,6 +163,8 @@ function getBrowserFingerprint() {
 
 // ==================== ACAPCHA ====================
 const acapchaState = { purpose: 'login', challenge: null, trace: [], drawing: false, done: false, keyKid: '', clockSkew: 0 };
+/** Proof HMAC ngắn hạn sau khi captcha đúng: giữ trong bộ nhớ, gửi qua header X-Captcha-Proof. */
+let acapchaProof = '';
 
 /** Khoá thiết bị: cặp ECDSA P-256 nằm trong IndexedDB, private key không xuất được. */
 const ACAPCHA_DB_NAME = 'acapcha-device';
@@ -457,9 +459,74 @@ async function acapchaPayload() {
   };
 }
 
+/** Di chuyển mảnh kéo bằng bàn phím, ghi trail nội suy như thao tác chuột. */
+function acapchaKeyboardMove(dx, dy) {
+  const last = acapchaState.trace[acapchaState.trace.length - 1];
+  const from = last ? { x: last.x, y: last.y } : { x: 150, y: 60 };
+  const to = {
+    x: Math.max(0, Math.min(300, from.x + dx)),
+    y: Math.max(0, Math.min(120, from.y + dy)),
+  };
+  const distance = Math.hypot(to.x - from.x, to.y - from.y);
+  if (!distance) return;
+  const steps = Math.max(1, Math.ceil(distance / 3));
+  let time = last ? last.t : Math.round(performance.now());
+  for (let i = 1; i <= steps; i++) {
+    time += 30; // nhịp đều như kéo chuột; server vẫn kiểm tra hình dạng + điểm đích
+    acapchaState.trace.push({
+      x: Math.round((from.x + (to.x - from.x) * (i / steps)) * 10) / 10,
+      y: Math.round((from.y + (to.y - from.y) * (i / steps)) * 10) / 10,
+      t: time,
+    });
+  }
+  drawAcapcha();
+}
+
+/** Enter/Space: thả mảnh; giữ trail nếu chưa đủ dài để người dùng đi tiếp. */
+function acapchaKeyboardDrop() {
+  if (acapchaComplete()) {
+    acapchaState.done = true;
+    setAcapchaStatus(t('acapcha.done'));
+  } else {
+    setAcapchaStatus('Kéo thêm một chút rồi nhấn Enter để thả.', true);
+  }
+}
+
 function bindAcapchaBoard() {
   const board = $('#acapcha-board');
   if (!board) return;
+  // Trợ năng: board nhận focus, điều khiển nét vẽ bằng bàn phím như chuột.
+  board.setAttribute('tabindex', '0');
+  board.setAttribute('role', 'application');
+  board.setAttribute('aria-label', 'Acapcha: dùng phím mũi tên để di chuyển nét vẽ (Shift để đi chậm), Enter hoặc Space để thả.');
+  board.setAttribute('aria-describedby', 'acapcha-status');
+  const statusEl = $('#acapcha-status');
+  if (statusEl) statusEl.setAttribute('aria-live', 'polite');
+  if (!document.getElementById('acapcha-a11y-style')) {
+    const style = document.createElement('style');
+    style.id = 'acapcha-a11y-style';
+    style.textContent = '#acapcha-board:focus-visible { outline: 2px solid var(--accent, #39f58a); outline-offset: 2px; }';
+    document.head.appendChild(style);
+  }
+  board.addEventListener('focus', () => {
+    if (acapchaState.challenge && !acapchaState.done) {
+      setAcapchaStatus('Dùng phím mũi tên để di chuyển (Shift để đi chậm), Enter hoặc Space để thả.');
+    }
+  });
+  board.addEventListener('keydown', e => {
+    if (!acapchaState.challenge || acapchaState.done) return;
+    const step = e.shiftKey ? 1 : 5;
+    const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+    if (moves[e.key]) {
+      e.preventDefault();
+      acapchaKeyboardMove(moves[e.key][0], moves[e.key][1]);
+      return;
+    }
+    if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+      e.preventDefault();
+      acapchaKeyboardDrop();
+    }
+  });
   board.addEventListener('pointerdown', e => {
     if (!acapchaState.challenge || acapchaState.done) return;
     acapchaState.drawing = true;
@@ -502,15 +569,25 @@ bindAcapchaBoard();
 async function api(path, options = {}) {
   const res = await fetch(path, {
     credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', 'X-Device-ID': getDeviceId(), ...(options.headers || {}) },
     ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Device-ID': getDeviceId(),
+      ...(options.headers || {}),
+      ...(acapchaProof ? { 'X-Captcha-Proof': acapchaProof } : {}),
+    },
   });
   let data = null;
   try { data = await res.json(); } catch (e) { data = null; }
+  // Auth trả proof mới sau khi captcha đúng -> giữ lại cho các thao tác nhạy cảm.
+  if (data && data.captchaProof) acapchaProof = data.captchaProof;
+  // Proof dùng 1 lần: server báo đã tiêu thụ thì xoá khỏi bộ nhớ.
+  if (res.headers.get('x-captcha-proof-consumed') === '1') acapchaProof = '';
   if (!res.ok) {
     const err = new Error((data && data.error) || `${t('common.error')} ${res.status}`);
     err.data = data || {};
     err.status = res.status;
+    if (data && data.captchaProofRequired) acapchaProof = '';
     throw err;
   }
   return data;
