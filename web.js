@@ -1690,8 +1690,9 @@ router.post('/api/device/meows', requireAuth, ah(async (req, res) => {
     try {
         // VSPhone account: mua từ shop Hanami (/dev/create_order), chỉ trừ xu khi có account.
         if (provider === 'VS') {
-            const productId = String(process.env.HANAMI_VS_PRODUCT_ID || '14').trim();
-            const order = await services.buyHanamiProduct({ productId, quantity: 1 });
+            const productId = String(process.env.HANAMI_VS_PRODUCT_ID || 'ID14').trim();
+            const shopId = String(process.env.HANAMI_VS_SHOP_ID || 'k3m9zq1p0a').trim();
+            const order = await services.buyHanamiProduct({ productId, quantity: 1, shopId });
             if (!order.orderId) throw new Error('Hanami không trả order_id.');
             const done = await services.waitHanamiOrder(order.orderId, { timeoutMs: 60000 });
             const accounts = Array.isArray(done.accounts) ? done.accounts.filter(Boolean) : [];

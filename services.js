@@ -1077,7 +1077,8 @@ async function buyHanamiProduct({
     if (!data || Number(data.code) !== 0) {
         throw new Error(`Hanami create_order lỗi: ${(data && (data.message || data.msg)) || String(result.raw || '').slice(0, 200)}`);
     }
-    return { orderId: (data.data && data.data.order_id) || null, raw: data };
+    // Docs có bản trả order_id ở top-level, có bản trong data.
+    return { orderId: (data.data && data.data.order_id) || data.order_id || null, raw: data };
 }
 
 async function checkHanamiOrder(orderId, { token = process.env.HANAMI_TOKEN, request = requestWithFallback } = {}) {
