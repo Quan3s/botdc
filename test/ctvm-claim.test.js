@@ -28,7 +28,7 @@ test('claimVmosTrial: claim thành công', async () => {
     assert.equal(result.claimed, true);
     assert.equal(result.alreadyClaimed, false);
     assert.match(result.message, /Đã claim máy VMOS cho a@x\.com/);
-    assert.equal(calls[0].url, 'https://ctvm-production.up.railway.app/claim-trial');
+    assert.equal(calls[0].url, 'https://ctvm-production-b44d7b7f.up.railway.app/claim-trial');
     assert.equal(calls[0].options.headers['x-api-key'], 'k');
     assert.deepEqual(JSON.parse(calls[0].options.body), { account: 'a@x.com|pass1' });
 });
@@ -72,5 +72,5 @@ test('getCtvmHealth: đọc active/queued/concurrency', async () => {
     const result = await services.getCtvmHealth({ fetcher });
     assert.equal(result.ok, true);
     assert.equal(result.data.queued, 2);
-    assert.equal(calls[0].url, 'https://ctvm-production.up.railway.app/health');
+    assert.equal(calls[0].url, 'https://ctvm-production-b44d7b7f.up.railway.app/health');
 });

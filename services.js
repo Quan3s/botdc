@@ -211,7 +211,7 @@ async function regVmosAccount() {
 // Docs API: POST /claim-trial { account: "email|password" } (hoặc { email, password },
 // hoặc { accounts: [...] }), header x-api-key. GET /health trả active/queued/concurrency/RAM/maxAttempts.
 // API tự retry tối đa 3 lần khi lỗi, nên phía bot không retry thêm để tránh claim trùng.
-const CTVM_DEFAULT_BASE = 'https://ctvm-production.up.railway.app';
+const CTVM_DEFAULT_BASE = 'https://ctvm-production-b44d7b7f.up.railway.app';
 const CTVM_TIMEOUT_MS = 120000;
 // Key ưu tiên lưu trong Admin → Cookie, fallback env CTVM_API_KEY.
 const CTVM_API_KEY_KV = 'ctvm_api_key';
