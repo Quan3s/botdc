@@ -165,6 +165,8 @@ function getBrowserFingerprint() {
 const acapchaState = { purpose: 'login', challenge: null, trace: [], drawing: false, done: false, keyKid: '', clockSkew: 0 };
 /** Proof HMAC ngắn hạn sau khi captcha đúng: giữ trong bộ nhớ, gửi qua header X-Captcha-Proof. */
 let acapchaProof = '';
+let acapchaProofAt = 0;
+const ACAPCHA_PROOF_TTL_MS = 110 * 1000; // proof server sống 120s
 
 /** Khoá thiết bị: cặp ECDSA P-256 nằm trong IndexedDB, private key không xuất được. */
 const ACAPCHA_DB_NAME = 'acapcha-device';
@@ -574,15 +576,17 @@ async function api(path, options = {}) {
       'Content-Type': 'application/json',
       'X-Device-ID': getDeviceId(),
       ...(options.headers || {}),
-      ...(acapchaProof ? { 'X-Captcha-Proof': acapchaProof } : {}),
+      ...(acapchaProof && Date.now() - acapchaProofAt < ACAPCHA_PROOF_TTL_MS ? { 'X-Captcha-Proof': acapchaProof } : {}),
     },
   });
   let data = null;
   try { data = await res.json(); } catch (e) { data = null; }
   // Auth trả proof mới sau khi captcha đúng -> giữ lại cho các thao tác nhạy cảm.
-  if (data && data.captchaProof) acapchaProof = data.captchaProof;
+  if (data && data.captchaProof) { acapchaProof = data.captchaProof; acapchaProofAt = Date.now(); }
   // Proof dùng 1 lần: server báo đã tiêu thụ thì xoá khỏi bộ nhớ.
   if (res.headers.get('x-captcha-proof-consumed') === '1') acapchaProof = '';
+  // Proof hết hạn/sai: xoá để không gửi lại ở mọi request.
+  if (res.headers.get('x-captcha-proof-invalid') === '1') acapchaProof = '';
   if (!res.ok) {
     const err = new Error((data && data.error) || `${t('common.error')} ${res.status}`);
     err.data = data || {};

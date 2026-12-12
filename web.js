@@ -533,6 +533,8 @@ router.use(ah(async (req, res, next) => {
 
 // ==================== CAPTCHA PROOF (DPoP-like) ====================
 const CAPTCHA_PROOF_HEADER = 'x-captcha-proof';
+// Log lỗi proof tối đa 1 lần/phút/IP (proof hết hạn sau 120s nên trước đây spam mỗi request).
+const captchaProofLogAt = new Map();
 /** Nhóm route nhạy cảm: đổi mật khẩu, reset token, chuyển xu, nạp coin, mua hàng/device. */
 const CAPTCHA_PROOF_PATHS = [
     /^\/api\/profile\/password$/,
@@ -573,7 +575,13 @@ router.use(ah(async (req, res, next) => {
     }
     const payload = await acapcha.verifyToken(proof);
     if (!payload) {
-        console.warn(`[captcha-proof] không hợp lệ path=${req.path} ip=${req.ip || '?'}`);
+        // Báo client xoá proof cũ khỏi bộ nhớ (hết hạn/sai) để không gửi lại mãi.
+        res.set('X-Captcha-Proof-Invalid', '1');
+        const logKey = String(req.ip || '?');
+        if (Date.now() - (captchaProofLogAt.get(logKey) || 0) > 60 * 1000) {
+            captchaProofLogAt.set(logKey, Date.now());
+            console.warn(`[captcha-proof] không hợp lệ path=${req.path} ip=${logKey}`);
+        }
         if (enforced) {
             return res.status(403).json({ error: 'Captcha proof không hợp lệ hoặc đã hết hạn.', captchaProofRequired: true });
         }
