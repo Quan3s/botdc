@@ -507,6 +507,29 @@ module.exports = {
         return await supabaseFetch(`web_users?select=*&order=created_at.desc&limit=${n}`);
     },
 
+    /**
+     * Tìm web user theo username / id / discord_id (không phân biệt hoa thường).
+     * Query rỗng trả user mới nhất. Giới hạn tối đa 50 dòng.
+     */
+    async searchWebUsers(query, limit = 20) {
+        const n = Math.min(50, Math.max(1, parseInt(limit, 10) || 20));
+        const q = String(query || '').trim().toLowerCase();
+        if (!q) return await module.exports.listWebUsers(n);
+        if (USE_LOCAL) {
+            return [...table('web_users')]
+                .filter(u => String(u.username || '').toLowerCase().includes(q)
+                    || String(u.id || '').toLowerCase().includes(q)
+                    || String(u.discord_id || '').toLowerCase().includes(q))
+                .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+                .slice(0, n);
+        }
+        // Bỏ ký tự có thể phá cú pháp filter của PostgREST.
+        const safe = q.replace(/[(),*%_]/g, ' ').trim();
+        if (!safe) return await module.exports.listWebUsers(n);
+        const pattern = enc(`*${safe}*`);
+        return await supabaseFetch(`web_users?select=*&or=(username.ilike.${pattern},id.ilike.${pattern},discord_id.ilike.${pattern})&order=created_at.desc&limit=${n}`);
+    },
+
     async getWebUsersByIds(ids) {
         const list = [...new Set((ids || []).filter(Boolean).map(String))];
         if (!list.length) return [];

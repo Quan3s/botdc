@@ -20,6 +20,7 @@ const notifications = require('./notifications');
 const gmailTasks = require('./gmail-tasks');
 const twofa = require('./twofa');
 const invites = require('./invites');
+const userSearch = require('./user-search');
 const { generateUniqueLinkToken, nextVnMidnightIso, randomId, hashPassword, sha256, LINK_TOKEN_TTL_MS } = require('./utils');
 
 // Marketplace có thể được thêm bởi module khác: require an toàn, gọi phòng thủ.
@@ -140,7 +141,49 @@ async function restartBot() {
     }
 }
 
+/**
+ * Tìm thành viên Discord cho bộ chọn user ở admin dashboard.
+ * Quét cache trước; nếu ít kết quả thì fetch theo query vài guild đầu
+ * (bọc try/catch vì có thể thiếu intent/quyền hoặc lỗi mạng).
+ */
+async function searchDiscordMembers(query) {
+    const raw = String(query || '').trim().replace(/^@+/, '');
+    if (!raw) return []; // query rỗng: web trả user gần đây, không quét toàn bộ member
+    const results = new Map();
+    const collect = (member, guild) => {
+        const user = (member && member.user) || member;
+        if (!user || user.bot || !user.id) return;
+        const item = {
+            id: String(user.id),
+            username: String(user.username || ''),
+            displayName: String((member && member.displayName) || user.globalName || user.username || ''),
+            guild: guild ? String(guild.name || '') : '',
+        };
+        const score = userSearch.scoreCandidate(raw, { id: item.id, name: item.username, display: item.displayName });
+        if (score <= 0) return;
+        const current = results.get(item.id);
+        if (!current || score > current.score) results.set(item.id, { ...item, score });
+    };
+    for (const guild of client.guilds.cache.values()) {
+        for (const member of guild.members.cache.values()) collect(member, guild);
+    }
+    // Cache thiếu member (intent GuildMembers tắt hoặc chưa fetch): thử fetch theo query.
+    if (results.size < 5) {
+        let fetched = 0;
+        for (const guild of client.guilds.cache.values()) {
+            if (fetched >= 5) break;
+            fetched++;
+            try {
+                const members = await guild.members.fetch({ query: raw, limit: 20 });
+                for (const member of members.values()) collect(member, guild);
+            } catch (e) { /* thiếu quyền/intent hoặc lỗi mạng: bỏ qua */ }
+        }
+    }
+    return [...results.values()].sort((a, b) => b.score - a.score).slice(0, 50);
+}
+
 web.setBotControl({
+    searchMembers: (query) => searchDiscordMembers(query),
     status: () => ({
         ready: client.isReady(),
         wsStatus: client.ws ? client.ws.status : null,

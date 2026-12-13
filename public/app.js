@@ -4075,6 +4075,100 @@ async function loadAdminUsers() {
   $$('[data-adjust]').forEach(b => b.addEventListener('click', () => coinsModal(b.dataset.target, b.dataset.adjust)));
 }
 
+// ==================== USER PICKER (GỢI Ý KHI NHẬP ID) ====================
+/**
+ * Gắn dropdown gợi ý user cho input có `data-user-picker`.
+ * Picker là optional: mọi lỗi đều bị bỏ qua để input vẫn nhập tay bình thường.
+ */
+function bindUserPicker(input) {
+  if (!input || input.dataset.pickerBound || !input.parentElement) return;
+  input.dataset.pickerBound = '1';
+  try {
+    input.parentElement.classList.add('user-picker-host');
+    const dropdown = document.createElement('div');
+    dropdown.className = 'user-picker-dropdown hidden';
+    dropdown.setAttribute('role', 'listbox');
+    input.parentElement.appendChild(dropdown);
+
+    let items = [];
+    let active = -1;
+    let timer = null;
+    let seq = 0;
+
+    const close = () => {
+      dropdown.classList.add('hidden');
+      dropdown.innerHTML = '';
+      items = [];
+      active = -1;
+    };
+
+    const fill = item => {
+      if (!item) return;
+      input.value = item.id;
+      // Chỉ báo change: tránh input event kích hoạt lại tìm kiếm và mở dropdown.
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      close();
+    };
+
+    const render = () => {
+      if (!items.length) {
+        dropdown.innerHTML = `<div class="user-picker-empty">${esc(t('admin.userPickerEmpty'))}</div>`;
+      } else {
+        dropdown.innerHTML = items.map((item, i) => `
+          <div class="user-picker-item${i === active ? ' active' : ''}" role="option" data-index="${i}" aria-selected="${i === active}">
+            <span class="user-picker-avatar">${esc(String(item.label || '?').slice(0, 1).toUpperCase())}</span>
+            <span class="user-picker-text"><b>${esc(item.label)}</b><small>${esc(item.sub || '')}</small></span>
+            <span class="user-picker-meta"><span class="pill">${esc(item.kind)}</span><code>${esc(item.id)}</code></span>
+          </div>`).join('');
+      }
+      dropdown.classList.remove('hidden');
+      const activeEl = dropdown.querySelector('.user-picker-item.active');
+      if (activeEl && activeEl.scrollIntoView) activeEl.scrollIntoView({ block: 'nearest' });
+      $$('.user-picker-item', dropdown).forEach(el => {
+        el.addEventListener('mousedown', e => {
+          e.preventDefault();
+          fill(items[Number(el.dataset.index)]);
+        });
+      });
+    };
+
+    const search = async () => {
+      const q = String(input.value || '').trim();
+      const current = ++seq;
+      try {
+        const data = await api(`/api/admin/user-search?q=${encodeURIComponent(q)}`);
+        if (current !== seq) return; // bỏ kết quả của lần gõ trước
+        items = data.results || [];
+        active = items.length ? 0 : -1;
+        render();
+      } catch (e) { if (current === seq) close(); }
+    };
+
+    input.setAttribute('autocomplete', 'off');
+    input.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(search, 250);
+    });
+    input.addEventListener('focus', () => { if (!String(input.value || '').trim()) search(); });
+    input.addEventListener('keydown', e => {
+      if (dropdown.classList.contains('hidden')) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (!items.length) return;
+        active = (active + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+        render();
+      } else if (e.key === 'Enter') {
+        if (active >= 0 && items[active]) { e.preventDefault(); fill(items[active]); }
+      } else if (e.key === 'Escape') {
+        close();
+      }
+    });
+    input.addEventListener('blur', () => setTimeout(close, 150));
+  } catch (e) { /* picker lỗi: input vẫn dùng bình thường */ }
+}
+
+$$('[data-user-picker]').forEach(bindUserPicker);
+
 // ==================== ROLE QUẢN LÝ (chỉ admin thật gán) ====================
 let adminRolesCache = [];
 let adminRolesRegistry = {};

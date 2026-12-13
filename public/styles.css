@@ -3128,3 +3128,16 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* ==================== USER PICKER (gợi ý khi nhập ID) ==================== */
+.user-picker-host { position: relative; }
+.user-picker-dropdown { position: absolute; z-index: 60; left: 0; right: 0; top: calc(100% + 4px); max-height: 280px; overflow: auto; background: var(--panel-2); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: var(--shadow); }
+.user-picker-item { display: flex; align-items: center; gap: 9px; padding: 8px 10px; cursor: pointer; }
+.user-picker-item.active, .user-picker-item:hover { background: rgba(57, 245, 138, 0.1); }
+.user-picker-avatar { width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: rgba(57, 245, 138, 0.16); color: var(--accent); font-weight: 700; flex: 0 0 auto; }
+.user-picker-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.user-picker-text b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-picker-text small { color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-picker-meta { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.user-picker-meta code { font-size: 10.5px; color: var(--muted); }
+.user-picker-empty { padding: 10px; color: var(--muted); font-size: 12.5px; }

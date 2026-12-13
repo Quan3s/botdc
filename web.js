@@ -28,6 +28,7 @@ const twofa = require('./twofa');
 const invites = require('./invites');
 const acapcha = require('./acapcha');
 const adminRoles = require('./admin-roles');
+const userSearch = require('./user-search');
 const { getTodayString, nextVnMidnightIso, generateUniqueLinkToken, sha256, randomId, hashPassword, verifyPassword } = require('./utils');
 
 const router = express.Router();
@@ -146,6 +147,16 @@ async function hasAdminRole(webUser, role) {
     if (!webUser) return false;
     if (await isDiscordAdmin(webUser.discord_id)) return true;
     return adminRoles.hasRole(webUser, role);
+}
+
+/** Admin thật hoặc người có ít nhất 1 role quản lý hợp lệ. */
+async function hasAnyAdminRole(webUser) {
+    if (!webUser) return false;
+    if (await isDiscordAdmin(webUser.discord_id)) return true;
+    const id = adminRoles.identityId(webUser);
+    if (!id) return false;
+    const entry = (await adminRoles.listRoles()).find(item => item.id === id);
+    return !!(entry && entry.roles.length);
 }
 
 function balanceKey(user) {
@@ -2757,6 +2768,55 @@ router.post('/api/admin/terminal', requireAdmin, ah(async (req, res) => {
     const result = await botControl.runCommand(command, req.webUser);
     hook('web:admin:terminal', { by: req.webUser.id, command: command.slice(0, 200), ok: result.ok !== false });
     res.json(result);
+}));
+
+// ==================== ADMIN: TÌM USER (PICKER NHẬP ID) ====================
+/**
+ * Tìm user web + thành viên Discord để chọn ID.
+ * Cho admin thật hoặc bất kỳ role quản lý nào; chỉ hỗ trợ nhập liệu,
+ * quyền thực thi vẫn do từng route tự kiểm tra.
+ */
+router.get('/api/admin/user-search', ah(async (req, res) => {
+    if (!req.webUser) return res.status(401).json({ error: 'Bạn cần đăng nhập.' });
+    if (!(await hasAnyAdminRole(req.webUser))) return res.status(403).json({ error: 'Bạn không có quyền tìm user.' });
+    const raw = String(req.query.q || '').slice(0, 80).trim().replace(/^@+/, '');
+    const candidates = [];
+
+    let webRows = [];
+    try { webRows = await db.searchWebUsers(raw, 20); }
+    catch (e) { console.error('[user-search] DB lỗi:', e.message); }
+    for (const user of webRows || []) {
+        candidates.push({
+            id: String(user.discord_id || user.id),
+            kind: 'web',
+            label: String(user.username || user.id),
+            sub: user.discord_id ? `Discord ${user.discord_id}` : `Web ${user.id}`,
+            name: String(user.username || ''),
+            display: String(user.discord_id || ''),
+            recentAt: Date.parse(user.created_at) || 0,
+        });
+    }
+
+    if (botControl && typeof botControl.searchMembers === 'function') {
+        try {
+            const members = await botControl.searchMembers(raw);
+            for (const member of members || []) {
+                candidates.push({
+                    id: String(member.id),
+                    kind: 'discord',
+                    label: String(member.displayName || member.username || member.id),
+                    sub: `${member.username ? `@${member.username}` : ''}${member.guild ? ` · ${member.guild}` : ''}`.trim(),
+                    name: String(member.username || ''),
+                    display: String(member.displayName || ''),
+                    recentAt: 0,
+                });
+            }
+        } catch (e) { console.error('[user-search] Discord lỗi:', e.message); }
+    }
+
+    const results = userSearch.rankCandidates(raw, candidates, 20)
+        .map(({ id, kind, label, sub, score }) => ({ id, kind, label, sub, score }));
+    res.json({ results, q: raw });
 }));
 
 // ==================== ADMIN: ROLE QUẢN LÝ ====================
