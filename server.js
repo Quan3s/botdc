@@ -1052,6 +1052,8 @@ client.once('clientReady', async () => {
             .addBooleanOption(o => o.setName('xoa').setDescription('Xoá cookie hiện tại').setRequired(false)),
         new SlashCommandBuilder().setName('reg').setDescription('Tạo tài khoản cloud nhanh (Panel chọn dịch vụ)'),
         new SlashCommandBuilder().setName('vi').setDescription('Xem số dư xu của bạn'),
+        new SlashCommandBuilder().setName('gift').setDescription('Tạo giftcode từ ví của bạn (phí 3%)')
+            .addIntegerOption(o => o.setName('xutat').setDescription('Số xu tặng').setRequired(true).setMinValue(10)),
         new SlashCommandBuilder().setName('code').setDescription('Nhập Gift Code để nhận xu')
             .addStringOption(o => o.setName('gift_code').setDescription('Mã quà tặng').setRequired(true)),
         new SlashCommandBuilder().setName('buycloud').setDescription('Mua máy Cloud (VSPhone 100 xu, UGPhone/VMOS miễn phí)')
@@ -2579,6 +2581,31 @@ async function handleInteractionInner(interaction) {
             await interaction.editReply({ content: `💰 Số dư của bạn: **${coins} xu**` });
         } catch (error) {
             await interaction.editReply({ content: `❌ Lỗi khi lấy số dư.` });
+        }
+    }
+
+    // LỆNH /gift - user tự tạo giftcode trích ví (USER-XXXXX), phí 3%
+    if (interaction.commandName === 'gift') {
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        try {
+            const amount = interaction.options.getInteger('xutat');
+            const fee = Math.ceil(amount * 0.03);
+            const total = amount + fee;
+            const balance = await db.getCoins(userId);
+            if (balance < total) return interaction.editReply({ content: `❌ Không đủ xu (cần ${total}: ${amount} + phí ${fee}). Số dư: ${balance} xu.` });
+            const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+            const code = 'USER-' + Array.from(crypto.randomBytes(5), b => chars[b % chars.length]).join('');
+            const newBalance = await db.updateCoins(userId, -total);
+            try {
+                await db.createGiftCode(code, amount);
+            } catch (e) {
+                await db.updateCoins(userId, total).catch(() => {});
+                throw e;
+            }
+            hook('bot:giftcode:create', { userId, code, amount, fee });
+            return interaction.editReply({ content: `🎁 Đã tạo mã \`${code}\` trị giá **${amount} xu** (phí ${fee} xu).\n💰 Số dư: **${newBalance} xu**` });
+        } catch (error) {
+            return interaction.editReply({ content: `❌ ${error.message}`.slice(0, 1900) });
         }
     }
 
