@@ -591,7 +591,8 @@ const TEMPBAN_MAX_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** "10m" / "2h" / "3d" / "1d12h" -> { ms, label }; tối đa 30 ngày. */
 function parseBanDuration(value) {
-    const text = String(value || '').trim().toLowerCase();
+    // Chấp nhận "15p" (phút) như "15m".
+    const text = String(value || '').trim().toLowerCase().replace(/(\d)\s*p\b/g, '$1m');
     const match = /^(?:(\d{1,3})d)?(?:(\d{1,3})h)?(?:(\d{1,3})m)?$/.exec(text);
     if (!match || (!match[1] && !match[2] && !match[3])) return null;
     const days = Number(match[1]) || 0;
@@ -730,7 +731,10 @@ async function runBotTerminal(line, webUser) {
                 .join('\n') || 'Chưa có seller.');
         }
         if (cmd === 'ban' || cmd === 'tban' || cmd === 'uban') {
-            if (!guild) return fail('Bot chưa ở server nào.');
+            if (!client.isReady()) {
+                return fail(`Bot đang không kết nối Discord (WS status=${client.ws?.status ?? '?'}). Thử lại sau hoặc khởi động lại bot.`);
+            }
+            if (!guild) return fail('Bot chưa tham gia server nào.');
             const [targetId, ...tail] = parts;
             if (!isId(targetId)) return fail('Cần ID Discord hợp lệ.');
             if (cmd === 'uban') {
