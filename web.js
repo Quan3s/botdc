@@ -27,6 +27,7 @@ const logBuffer = require('./log-buffer');
 const twofa = require('./twofa');
 const invites = require('./invites');
 const acapcha = require('./acapcha');
+const adminRoles = require('./admin-roles');
 const { getTodayString, nextVnMidnightIso, generateUniqueLinkToken, sha256, randomId, hashPassword, verifyPassword } = require('./utils');
 
 const router = express.Router();
@@ -135,6 +136,16 @@ async function isDiscordAdmin(discordId) {
 async function isAdminUser(user) {
     if (!user) return false;
     return isDiscordAdmin(user.discord_id);
+}
+
+/**
+ * Admin thật luôn có mọi role; người được gán thì theo danh sách trong KV.
+ * Role gắn với danh tính web user (Discord ID nếu có, fallback web user id).
+ */
+async function hasAdminRole(webUser, role) {
+    if (!webUser) return false;
+    if (await isDiscordAdmin(webUser.discord_id)) return true;
+    return adminRoles.hasRole(webUser, role);
 }
 
 function balanceKey(user) {
@@ -265,6 +276,26 @@ async function discordAvatar(discordId) {
     } catch (e) {
         return null;
     }
+}
+
+/** Role quản lý đã gán cho user (admin thật không cần role vẫn có mọi quyền). */
+async function rolesForUser(webUser) {
+    try {
+        const id = adminRoles.identityId(webUser);
+        const entry = (await adminRoles.listRoles()).find(item => item.id === id);
+        return entry ? entry.roles : [];
+    } catch (e) {
+        return [];
+    }
+}
+
+/** publicUser + role/permission để client hiện menu "Quản lý" và lọc tab. */
+async function userPayload(user) {
+    const payload = await publicUser(user);
+    const roles = await rolesForUser(user);
+    payload.adminRoles = roles;
+    payload.managerPermissions = adminRoles.permissionsFor(roles);
+    return payload;
 }
 
 async function publicUser(user) {
@@ -634,6 +665,15 @@ async function requireAdmin(req, res, next) {
     next();
 }
 
+/** Cho admin thật hoặc người được gán đúng role quản lý (vd seller_manager). */
+function requireAdminOrRole(role) {
+    return ah(async (req, res, next) => {
+        if (!req.webUser) return res.status(401).json({ error: 'Bạn cần đăng nhập.' });
+        if (await hasAdminRole(req.webUser, role)) return next();
+        return res.status(403).json({ error: `Bạn không có quyền ${role}.` });
+    });
+}
+
 /** Trạng thái 2FA an toàn để trả về cho chính user đó (không kèm secret). */
 function twofaStatusPayload(user) {
     const lockUntil = user && user.twofa_lock_until && Date.parse(user.twofa_lock_until) > Date.now()
@@ -808,7 +848,7 @@ router.post('/api/auth/register', ah(async (req, res) => {
     if (!(await bindDevice(req, res, user.id))) return;
     await createSession(req, res, user.id);
     hook('web:user:registered', { id: user.id, username: user.username, ip: req.ip, inviteCode: inviteRow ? inviteRow.code : '' });
-    res.json({ user: await publicUser(user), captchaProof: req.captchaProof || null });
+    res.json({ user: await userPayload(user), captchaProof: req.captchaProof || null });
 }));
 
 router.post('/api/auth/login', ah(async (req, res) => {
@@ -841,7 +881,7 @@ router.post('/api/auth/login', ah(async (req, res) => {
     if (!(await bindDevice(req, res, user.id, adminBypass))) return;
     await createSession(req, res, user.id);
     hook('web:user:login', { id: user.id, username: user.username, method: 'password', ip: req.ip });
-    res.json({ user: await publicUser(user), captchaProof: req.captchaProof || null });
+    res.json({ user: await userPayload(user), captchaProof: req.captchaProof || null });
 }));
 
 // Đổi tên cho tài khoản cũ chỉ toàn số (chưa cần session, dùng mật khẩu để xác thực)
@@ -869,7 +909,7 @@ router.post('/api/auth/claim-username', ah(async (req, res) => {
     user.username_lower = newUsername.toLowerCase();
     await createSession(req, res, user.id);
     hook('web:user:renamed', { id: user.id, from: currentUsername, to: newUsername });
-    res.json({ user: await publicUser(user) });
+    res.json({ user: await userPayload(user) });
 }));
 
 // Đăng nhập bằng token Discord (token có hạn = link_token trên web)
@@ -905,7 +945,7 @@ router.post('/api/auth/discord-token', ah(async (req, res) => {
     if (!(await bindDevice(req, res, user.id, tokenAdmin))) return;
     await createSession(req, res, user.id);
     hook('web:user:login', { id: user.id, username: user.username, method: 'discord-token', discordId: user.discord_id || null });
-    res.json({ user: await publicUser(user), captchaProof: req.captchaProof || null });
+    res.json({ user: await userPayload(user), captchaProof: req.captchaProof || null });
 }));
 
 router.post('/api/auth/logout', ah(async (req, res) => {
@@ -973,7 +1013,7 @@ router.post('/api/acapcha/challenge', ah(async (req, res) => {
 
 router.get('/api/me', ah(async (req, res) => {
     if (!req.webUser) return res.json({ user: null });
-    const user = await publicUser(req.webUser);
+    const user = await userPayload(req.webUser);
     const extra = await marketplace.summaryForUser(req.webUser);
     const { language, acoin, exchangeRate, sellerStatus, isSeller, unreadMessages } = extra;
     // FE đọc cả 2 dạng: me.user.acoin và me.acoin.
@@ -1075,7 +1115,7 @@ router.post('/api/profile/unlink-discord', requireAuth, ah(async (req, res) => {
     hook('web:profile:unlink-discord', {
         id: user.id, discordId: oldKey, movedCoins: moved.coins, movedAcoin: moved.acoin,
     });
-    res.json({ ok: true, moved, user: await publicUser(user) });
+    res.json({ ok: true, moved, user: await userPayload(user) });
 }));
 
 // ==================== 2FA ====================
@@ -2719,14 +2759,57 @@ router.post('/api/admin/terminal', requireAdmin, ah(async (req, res) => {
     res.json(result);
 }));
 
+// ==================== ADMIN: ROLE QUẢN LÝ ====================
+// Chỉ admin thật được quản lý role; role mở thêm quyền cho các mục được liệt kê.
+router.get('/api/admin/roles', requireAdmin, ah(async (req, res) => {
+    const id = adminRoles.identityId(req.webUser);
+    const roles = await adminRoles.listRoles();
+    const mine = roles.find(entry => entry.id === id);
+    res.json({
+        roles,
+        valid: adminRoles.VALID_ROLES,
+        registry: adminRoles.ROLE_REGISTRY,
+        me: {
+            id,
+            username: req.webUser.username || '',
+            roles: mine ? mine.roles : [],
+            isAdmin: await isDiscordAdmin(req.webUser.discord_id),
+        },
+    });
+}));
+
+router.post('/api/admin/roles', requireAdmin, ah(async (req, res) => {
+    const id = String(req.body.id || '').trim();
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
+        return res.status(400).json({ error: 'ID Discord hoặc web user id không hợp lệ.' });
+    }
+    let entry;
+    try {
+        entry = await adminRoles.setRoles(id, req.body.roles, req.body.name);
+    } catch (e) {
+        return res.status(400).json({ error: e.message });
+    }
+    hook('web:admin:roles', { by: req.webUser.id, id, roles: entry ? entry.roles : [] });
+    res.json({ ok: true, entry, roles: await adminRoles.listRoles() });
+}));
+
+router.delete('/api/admin/roles/:id', requireAdmin, ah(async (req, res) => {
+    const removed = await adminRoles.removeRoles(req.params.id);
+    hook('web:admin:roles:remove', { by: req.webUser.id, id: req.params.id, removed });
+    res.json({ ok: true, removed, roles: await adminRoles.listRoles() });
+}));
+
 // ==================== ADMIN: GIFTCODE ====================
 // single = mã dùng 1 lần (bảng gift_codes); event = nhiều user, mỗi user 1 lần,
 // giới hạn theo thời gian hoặc số user (KV giftcode_events).
-router.get('/api/admin/giftcodes/events', requireAdmin, ah(async (req, res) => {
+// Admin thật hoặc giftcode_manager được xem/tạo/xoá event.
+const giftcodeAdmin = requireAdminOrRole('giftcode_manager');
+
+router.get('/api/admin/giftcodes/events', giftcodeAdmin, ah(async (req, res) => {
     res.json({ events: await giftcodes.listEvents() });
 }));
 
-router.post('/api/admin/giftcodes', requireAdmin, ah(async (req, res) => {
+router.post('/api/admin/giftcodes', giftcodeAdmin, ah(async (req, res) => {
     const kind = String(req.body.kind || 'single').toLowerCase();
     const amount = Math.floor(Number(req.body.amount));
     if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ error: 'Số xu phải > 0.' });
@@ -2759,7 +2842,7 @@ router.post('/api/admin/giftcodes', requireAdmin, ah(async (req, res) => {
     res.json({ ok: true, kind: 'single', codes, amount });
 }));
 
-router.delete('/api/admin/giftcodes/events/:code', requireAdmin, ah(async (req, res) => {
+router.delete('/api/admin/giftcodes/events/:code', giftcodeAdmin, ah(async (req, res) => {
     const removed = await giftcodes.removeEvent(req.params.code);
     if (!removed) return res.status(404).json({ error: 'Không tìm thấy event giftcode.' });
     hook('web:admin:giftcode:event-remove', { code: req.params.code, by: req.webUser.id });
@@ -3350,12 +3433,15 @@ router.post('/api/admin/hanami/test-accounts', requireAdmin, ah(async (req, res)
     res.json({ ok: true, count: accounts.length });
 }));
 
-router.get('/api/admin/topup/orders', requireAdmin, ah(async (req, res) => {
+// Admin thật hoặc topup_manager được xem/duyệt cộng xu đơn thẻ.
+const topupAdmin = requireAdminOrRole('topup_manager');
+
+router.get('/api/admin/topup/orders', topupAdmin, ah(async (req, res) => {
     const orders = await db.listCardOrders({}, Number(req.query.limit) || 200);
     res.json({ orders: orders.map(publicTopupOrder) });
 }));
 
-router.post('/api/admin/topup/orders/:id/credit', requireAdmin, ah(async (req, res) => {
+router.post('/api/admin/topup/orders/:id/credit', topupAdmin, ah(async (req, res) => {
     const order = await db.getCardOrderByRequest(String(req.params.id));
     const target = order || (await db.listCardOrders({ id: String(req.params.id) }, 1))[0];
     if (!target) return res.status(404).json({ error: 'Không tìm thấy đơn thẻ.' });
@@ -3483,4 +3569,4 @@ async function invokeApi(method, routePath, options = {}) {
     return res.body;
 }
 
-module.exports = { router, isDiscordAdmin, balanceKey, COOKIE_NAME, requireAuth, requireAdmin, publicUser, invokeApi, setBotControl };
+module.exports = { router, isDiscordAdmin, balanceKey, COOKIE_NAME, requireAuth, requireAdmin, hasAdminRole, publicUser, invokeApi, setBotControl };

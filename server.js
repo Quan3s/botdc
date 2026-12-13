@@ -569,6 +569,22 @@ async function isAdmin(userId) {
     try { return await db.isAdmin(userId); } catch (e) { console.error('[admin] không đọc được bảng admins:', e.message); return false; }
 }
 
+/**
+ * Admin thật hoặc người được gán role quản lý (seller/giftcode/appeal/topup manager).
+ * Chỉ đọc web user đã liên kết Discord, không tự tạo tài khoản mới.
+ */
+async function hasDiscordAdminRole(discordUserId, role) {
+    if (await isAdmin(discordUserId)) return true;
+    try {
+        const users = await db.getWebUsersByDiscordIds([String(discordUserId)]);
+        const webUser = users && users[0];
+        return webUser ? await web.hasAdminRole(webUser, role) : false;
+    } catch (e) {
+        console.error('[roles] kiểm tra quyền lỗi:', e.message);
+        return false;
+    }
+}
+
 // ===== BAN TẠM: lưu hàng đợi trong KV, tự unban khi hết hạn =====
 const TEMPBAN_INDEX_KEY = 'tempban_index';
 const TEMPBAN_MAX_MS = 30 * 24 * 60 * 60 * 1000;
@@ -2915,7 +2931,7 @@ async function handleInteractionInner(interaction) {
 
     // LỆNH /gen
     if (interaction.commandName === 'gen') {
-        if (!(await isAdmin(userId))) {
+        if (!(await hasDiscordAdminRole(userId, 'giftcode_manager'))) {
             return interaction.reply({ content: '❌ Không có quyền.', flags: MessageFlags.Ephemeral });
         }
         const count = interaction.options.getInteger('soluong');
@@ -3012,8 +3028,8 @@ async function handleInteractionInner(interaction) {
         if (!['request', 'trust', 'list'].includes(action)) {
             return interaction.reply({ content: '[FAIL] Hanh dong khong hop le.', flags: MessageFlags.Ephemeral });
         }
-        if (action !== 'request' && !(await isAdmin(userId))) {
-            return interaction.reply({ content: '[FAIL] Chi admin duoc dung hanh dong nay.', flags: MessageFlags.Ephemeral });
+        if (action !== 'request' && !(await hasDiscordAdminRole(userId, 'seller_manager'))) {
+            return interaction.reply({ content: '[FAIL] Chi admin hoac seller_manager duoc dung hanh dong nay.', flags: MessageFlags.Ephemeral });
         }
         let targetId = null;
         if (action === 'trust') {
@@ -3194,8 +3210,8 @@ async function handleInteractionInner(interaction) {
 
     // LỆNH /appeal — admin override review/complaint
     if (interaction.commandName === 'appeal') {
-        if (!(await isAdmin(userId))) {
-            return interaction.reply({ content: '[FAIL] Chi admin duoc dung lenh nay.', flags: MessageFlags.Ephemeral });
+        if (!(await hasDiscordAdminRole(userId, 'appeal_manager'))) {
+            return interaction.reply({ content: '[FAIL] Chi admin hoac appeal_manager duoc dung lenh nay.', flags: MessageFlags.Ephemeral });
         }
         const type = String(interaction.options.getString('loai') || '');
         const id = String(interaction.options.getString('id') || '').trim();

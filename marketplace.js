@@ -12,6 +12,7 @@ const shop = require('./shop');
 const github = require('./github');
 const gistStore = require('./gist-store');
 const pluginEngine = require('./plugin-engine');
+const adminRoles = require('./admin-roles');
 const { randomId } = require('./utils');
 
 const router = express.Router();
@@ -95,6 +96,16 @@ async function requireAdmin(req, res, next) {
         return res.status(403).json({ error: 'Chỉ admin mới truy cập được.' });
     }
     next();
+}
+
+/** Cho admin thật hoặc người được gán đúng role quản lý (vd seller_manager). */
+function requireAdminOrRole(role) {
+    return ah(async (req, res, next) => {
+        if (!req.webUser) return res.status(401).json({ error: 'Bạn cần đăng nhập.' });
+        if (await isAdmin(req.webUser.discord_id)) return next();
+        if (await adminRoles.hasRole(req.webUser, role)) return next();
+        return res.status(403).json({ error: 'Chỉ admin hoặc người có role quản lý mới truy cập được.' });
+    });
 }
 
 async function requireSeller(req, res, next) {
@@ -1100,7 +1111,10 @@ router.post('/api/user-shop/:id/review/:reviewId/appeal', requireAuth, ah(async 
 }));
 
 // ==================== ADMIN ====================
-router.get('/api/admin/sellers', requireAdmin, ah(async (req, res) => {
+// Admin thật hoặc seller_manager được xem/duyệt seller.
+const sellerAdmin = requireAdminOrRole('seller_manager');
+
+router.get('/api/admin/sellers', sellerAdmin, ah(async (req, res) => {
     const sellers = await listSellers();
     const shops = await safe(() => db.listShops(), []);
     const out = [];
@@ -1118,13 +1132,16 @@ router.get('/api/admin/sellers', requireAdmin, ah(async (req, res) => {
     res.json({ sellers: out });
 }));
 
-router.post('/api/admin/sellers/:id/approve', requireAdmin, ah(async (req, res) => {
+router.post('/api/admin/sellers/:id/approve', sellerAdmin, ah(async (req, res) => {
     await approveSeller(req.params.id, req.webUser.id);
     hook('web:admin:seller:approved', { id: req.params.id, by: req.webUser.id });
     res.json({ ok: true });
 }));
 
-router.post('/api/admin/reviews/:id/decision', requireAdmin, ah(async (req, res) => {
+// Admin thật hoặc appeal_manager được duyệt/từ chối review & khiếu nại.
+const appealAdmin = requireAdminOrRole('appeal_manager');
+
+router.post('/api/admin/reviews/:id/decision', appealAdmin, ah(async (req, res) => {
     try {
         await decideReview(req.params.id, req.body.approve, req.body.note);
     } catch (e) {
@@ -1133,7 +1150,7 @@ router.post('/api/admin/reviews/:id/decision', requireAdmin, ah(async (req, res)
     res.json({ ok: true });
 }));
 
-router.post('/api/admin/complaints/:id/decision', requireAdmin, ah(async (req, res) => {
+router.post('/api/admin/complaints/:id/decision', appealAdmin, ah(async (req, res) => {
     try {
         await decideComplaint(req.params.id, req.body.approve, req.body.note);
     } catch (e) {

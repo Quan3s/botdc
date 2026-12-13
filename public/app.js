@@ -1004,7 +1004,10 @@ function applyUser() {
   setText('#profile-username', u.username);
   setText('#profile-balance', t('profile.coinUnit', { amount: num(u.balance) }));
   setText('#profile-discord', u.linked ? t('profile.linked', { id: u.discordId }) : t('profile.notLinked'));
-  setText('#profile-role', u.isAdmin ? `${t('profile.admin')} / ${t('nav.admin')}` : t('profile.member'));
+  const managerRoles = Array.isArray(u.adminRoles) ? u.adminRoles : [];
+  setText('#profile-role', u.isAdmin
+    ? `${t('profile.admin')} / ${t('nav.admin')}`
+    : managerRoles.length ? `${t('nav.manager')} (${managerRoles.join(', ')})` : t('profile.member'));
   renderInviteCard(u.invite || {});
   setText('#link-token', u.linkToken || t('profile.noToken'));
   const expiryText = u.linkTokenExpiresAt
@@ -1012,6 +1015,7 @@ function applyUser() {
     : '';
   setText('#link-token-expiry', expiryText);
   $$('.admin-only').forEach(el => el.classList.toggle('hidden', !u.isAdmin));
+  $$('.manager-only').forEach(el => el.classList.toggle('hidden', !hasManagerRoles()));
   updateSellerChrome();
   // Token vẫn hiển thị sau khi liên kết; linked-note chỉ là thông tin bổ sung.
   ['#link-box', '#copy-token-btn', '#regen-token-btn'].forEach(sel => $(sel)?.classList.remove('hidden'));
@@ -1082,6 +1086,19 @@ function isSeller() { return !!(state.user && (state.user.isSeller || state.user
 /** Quyền admin chỉ tin vào cờ do server trả về trong /api/me, không tin CSS/URL. */
 function isAdmin() { return !!(state.user && state.user.isAdmin); }
 
+/** Quyền quản lý do server tính từ role đã gán (registry ở admin-roles.js). */
+function managerPermissions() { return new Set((state.user && state.user.managerPermissions) || []); }
+function hasManagerRoles() { return managerPermissions().size > 0; }
+
+/** Tab admin được xem: admin thật thấy hết, manager chỉ thấy mục có quyền. */
+function adminPanelAllowed(name) {
+  if (isAdmin()) return true;
+  const perms = managerPermissions();
+  if (name === 'market') return perms.has('seller') || perms.has('appeal') || perms.has('topup');
+  if (name === 'giftcode') return perms.has('giftcode');
+  return false;
+}
+
 /** Menu avatar đổi nhãn theo trạng thái seller; sidebar seller do switchView quản lý. */
 function updateSellerChrome() {
   const seller = isSeller();
@@ -1112,7 +1129,8 @@ function setTaskGroupOpen(open) { setNavGroupOpen('tasks', open); }
 
 function syncSidebar(view) {
   const seller = view === 'seller';
-  const admin = view === 'admin' && isAdmin();
+  // Admin thật hoặc người có role quản lý đều dùng chung khung admin (đã lọc tab).
+  const admin = view === 'admin' && (isAdmin() || hasManagerRoles());
   const nav = $('#nav');
   const sellerNav = $('#seller-nav');
   const adminNav = $('#admin-nav');
@@ -1155,24 +1173,43 @@ function setActiveAdminTab(name) {
 }
 
 function showAdminPanel(name) {
-  if (!isAdmin()) return;
+  if (!isAdmin() && !hasManagerRoles()) return;
   const panels = $$('#admin-dashboard-content .tab-panel');
   if (!panels.length) return;
-  const target = panels.find(p => p.dataset.adminPanel === name) || panels[0];
+  // Manager chỉ thấy tab được role cho phép; tab khác bị ẩn khỏi sidebar.
+  const allowed = panels.filter(p => adminPanelAllowed(p.dataset.adminPanel));
+  if (!allowed.length) return;
+  const target = allowed.find(p => p.dataset.adminPanel === name) || allowed[0];
   panels.forEach(p => p.classList.toggle('active', p === target));
   const panel = target.dataset.adminPanel;
   state.adminTab = panel;
   setActiveAdminTab(panel);
+  filterAdminNav();
   closeSidebar();
   loadAdminPanel(panel);
 }
 
+/** Ẩn/hiện mục sidebar admin theo quyền; chỉ đảo những mục do chính hàm này ẩn. */
+function filterAdminNav() {
+  $$('#admin-nav .nav-item[data-admin-panel]').forEach(item => {
+    const allowed = adminPanelAllowed(item.dataset.adminPanel);
+    if (!allowed) {
+      item.classList.add('hidden');
+      item.dataset.roleHidden = '1';
+    } else if (item.dataset.roleHidden) {
+      item.classList.remove('hidden');
+      delete item.dataset.roleHidden;
+    }
+  });
+}
+
 function loadAdminPanel(name) {
-  if (!isAdmin()) return;
+  if (!adminPanelAllowed(name)) return;
   if (name === 'overview') loadAdminOverview().catch(() => {});
   else if (name === 'users') {
     loadAdminUsers().catch(() => {});
     loadAdminWeeklyRewards().catch(() => {});
+    loadAdminRoles().catch(() => {});
   } else if (name === 'products') loadAdminItems().catch(() => {});
   else if (name === 'plugins') loadAdminPlugins().catch(() => {});
   else if (name === 'services') {
@@ -1282,11 +1319,12 @@ $('#avatar-seller').addEventListener('click', () => {
   else requestSeller();
 });
 $('#avatar-admin').addEventListener('click', () => { closeAvatarMenu(); switchView('admin'); });
+$('#avatar-manager')?.addEventListener('click', () => { closeAvatarMenu(); switchView('admin'); });
 
 function switchView(view) {
   if (!VIEW_TITLE_KEYS[view]) view = 'dashboard';
   // Chặn mọi lối vào #admin: hashchange, avatar, data-goto hay init đều đi qua đây.
-  if (view === 'admin' && !isAdmin()) {
+  if (view === 'admin' && !isAdmin() && !hasManagerRoles()) {
     view = 'dashboard';
     toast(t('admin.denied'), 'error');
   }
@@ -4037,6 +4075,90 @@ async function loadAdminUsers() {
   $$('[data-adjust]').forEach(b => b.addEventListener('click', () => coinsModal(b.dataset.target, b.dataset.adjust)));
 }
 
+// ==================== ROLE QUẢN LÝ (chỉ admin thật gán) ====================
+let adminRolesCache = [];
+let adminRolesRegistry = {};
+
+/** Nhãn role: ưu tiên i18n, thiếu thì lấy label từ registry server. */
+function roleLabel(role) {
+  const key = `admin.role_${role}`;
+  const text = t(key);
+  return text === key ? ((adminRolesRegistry[role] || {}).label || role) : text;
+}
+
+async function loadAdminRoles() {
+  const list = $('#admin-roles-list');
+  if (!list) return;
+  const data = await api('/api/admin/roles');
+  adminRolesCache = data.roles || [];
+  adminRolesRegistry = data.registry || {};
+  const valid = data.valid || Object.keys(adminRolesRegistry);
+  const checks = $('#admin-roles-checks');
+  if (checks) {
+    checks.innerHTML = valid.map(role => `
+      <label><input type="checkbox" id="admin-role-${esc(role)}" value="${esc(role)}" /> ${esc(roleLabel(role))}</label>`).join('');
+  }
+  const me = data.me || {};
+  const mine = (me.roles || []).map(roleLabel).join(', ');
+  setText('#admin-roles-me', `${me.id || '?'} · ${me.isAdmin
+    ? t('admin.rolesMeAdmin')
+    : mine ? t('admin.rolesMe', { roles: mine }) : t('admin.rolesMeNone')}`);
+  renderAdminRoles();
+}
+
+function renderAdminRoles() {
+  const list = $('#admin-roles-list');
+  if (!list) return;
+  list.innerHTML = adminRolesCache.length ? adminRolesCache.map(entry => `
+    <div class="mini-row">
+      <span><b>${esc(entry.id)}</b>${entry.name ? ` · ${esc(entry.name)}` : ''}<br /><small class="muted">${esc((entry.roles || []).map(roleLabel).join(', '))}</small></span>
+      <span>
+        <button class="btn btn-ghost btn-sm" data-role-edit="${esc(entry.id)}">${esc(t('admin.edit'))}</button>
+        <button class="btn btn-danger btn-sm" data-role-remove="${esc(entry.id)}">${esc(t('admin.delete'))}</button>
+      </span>
+    </div>`).join('') : `<div class="empty">${esc(t('admin.rolesEmpty'))}</div>`;
+  $$('[data-role-edit]', list).forEach(btn => btn.addEventListener('click', () => fillAdminRoleForm(btn.dataset.roleEdit)));
+  $$('[data-role-remove]', list).forEach(btn => btn.addEventListener('click', () => removeAdminRole(btn.dataset.roleRemove)));
+}
+
+function fillAdminRoleForm(id) {
+  const entry = adminRolesCache.find(item => item.id === id);
+  if (!entry) return;
+  const input = $('#admin-roles-id');
+  if (input) input.value = entry.id;
+  $$('#admin-roles-checks input[type="checkbox"]').forEach(box => {
+    box.checked = (entry.roles || []).includes(box.value);
+  });
+}
+
+async function saveAdminRole() {
+  const id = String($('#admin-roles-id')?.value || '').trim();
+  const roles = $$('#admin-roles-checks input[type="checkbox"]').filter(box => box.checked).map(box => box.value);
+  const box = $('#admin-roles-result');
+  if (!id) return toast(t('admin.rolesIdRequired'), 'error');
+  try {
+    await api('/api/admin/roles', { method: 'POST', body: JSON.stringify({ id, roles }) });
+    await loadAdminRoles();
+    if (box) {
+      box.className = 'result-box';
+      setText(box, roles.length ? t('admin.rolesSaved') : t('admin.rolesRemoved'));
+      box.classList.remove('hidden');
+    }
+  } catch (err) {
+    if (box) { box.className = 'result-box error'; setText(box, err.message); box.classList.remove('hidden'); }
+  }
+}
+
+async function removeAdminRole(id) {
+  try {
+    await api(`/api/admin/roles/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    toast(t('admin.rolesRemoved'));
+    await loadAdminRoles();
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+$('#admin-roles-save')?.addEventListener('click', saveAdminRole);
+
 async function loadAdminWeeklyRewards() {
   const input = $('#admin-weekly-rewards');
   if (!input) return;
@@ -4239,10 +4361,6 @@ async function loadAdminEconomy() {
       if (pill) setText(pill, t('gmail.rewardPill', { reward: num(c.googleReward) }));
     }
     $('#admin-exchange-rate').value = c.coinPerAcoin;
-    const orders = await api('/api/admin/topup/orders?limit=20');
-    $('#admin-topup-orders').innerHTML = (orders.orders || []).length
-      ? orders.orders.slice(0, 8).map(o => `<div class="mini-row"><span>${esc(o.telco)} ${num(o.amount / 1000)}k · ${esc(o.username || o.userKey || '')}</span><b>${esc(topupStatusLabel(o.status))}${o.coins ? ` +${num(o.coins)}` : ''}</b></div>`).join('')
-      : `<div class="empty">${esc(t('topup.empty'))}</div>`;
   } catch (err) { /* giữ mặc định nếu route chưa sẵn */ }
 }
 
@@ -4359,49 +4477,107 @@ $('#admin-hanami-accounts-save').addEventListener('click', async e => {
   finally { e.currentTarget.disabled = false; }
 });
 
-async function loadAdminMarket() {
-  loadAdminExchangeRate().catch(() => {});
-  loadAdminEconomy().catch(() => {});
-  loadAdminMigration().catch(() => {});
-  loadAdminHanamiAccounts().catch(() => {});
-  const sellersRoot = $('#admin-sellers');
-  const reviewsRoot = $('#admin-reviews');
-  const complaintsRoot = $('#admin-complaints');
-  sellersRoot.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
+/** Ẩn/hiện cả card chứa phần tử; dùng cho Manager Dashboard lọc theo quyền. */
+function toggleAdminCard(selector, visible) {
+  const card = $(selector)?.closest('.card');
+  if (card) card.classList.toggle('hidden', !visible);
+}
+
+async function loadAdminTopupOrders() {
+  const root = $('#admin-topup-orders');
+  if (!root) return;
+  root.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
   try {
-    const data = await api('/api/admin/sellers');
-    const sellers = data.sellers || [];
-    sellersRoot.innerHTML = sellers.length ? sellers.map(s => `
+    const data = await api('/api/admin/topup/orders?limit=20');
+    const orders = data.orders || [];
+    root.innerHTML = orders.length ? orders.map(o => `
       <div class="mini-row">
-        <span>${icon('seller', 14)} ${esc(s.display || s.username || s.userId || s.id)} <span class="pill">${esc(statusLabel(s.status))}</span></span>
-        ${s.status === 'pending' ? `<button class="btn btn-soft btn-sm" data-approve-seller="${esc(s.id || s.userId || s.discordId)}">${icon('check', 13)}<span>${esc(t('admin.approve'))}</span></button>` : ''}
-      </div>`).join('') : `<div class="empty">${esc(t('admin.noPending'))}</div>`;
-    $$('[data-approve-seller]', sellersRoot).forEach(btn => btn.addEventListener('click', async () => {
+        <span>${esc(o.telco || '')} ${num(o.amount / 1000)}k · ${esc(o.username || o.userKey || '')} <span class="pill">${esc(topupStatusLabel(o.status))}</span>${o.coins ? ` +${num(o.coins)}` : ''}</span>
+        ${o.status === 'success' ? '' : `<span class="form-row">
+          <input type="number" min="1" style="width:96px" value="${num(o.coins || 0)}" data-topup-coins="${esc(o.id)}" />
+          <button class="btn btn-soft btn-sm" data-topup-credit="${esc(o.id)}">${icon('check', 13)}<span>${esc(t('admin.topupCredit'))}</span></button>
+        </span>`}
+      </div>`).join('') : `<div class="empty">${esc(t('topup.empty'))}</div>`;
+    $$('[data-topup-credit]', root).forEach(btn => btn.addEventListener('click', async () => {
+      const id = btn.dataset.topupCredit;
+      const input = root.querySelector(`[data-topup-coins="${id}"]`);
+      const coins = Number(input && input.value);
+      if (!(coins > 0)) return toast(t('admin.topupCoinsRequired'), 'error');
+      btn.disabled = true;
       try {
-        await api(`/api/admin/sellers/${encodeURIComponent(btn.dataset.approveSeller)}/approve`, { method: 'POST' });
+        await api(`/api/admin/topup/orders/${encodeURIComponent(id)}/credit`, { method: 'POST', body: JSON.stringify({ coins }) });
+        toast(t('admin.topupCredited'));
+        loadAdminTopupOrders();
+      } catch (err) { btn.disabled = false; toast(err.message, 'error'); }
+    }));
+  } catch (err) {
+    root.innerHTML = `<div class="empty">${esc(err.message)}</div>`;
+  }
+}
+
+$('#admin-topup-refresh')?.addEventListener('click', () => loadAdminTopupOrders());
+
+async function loadAdminMarket() {
+  const perms = managerPermissions();
+  const full = isAdmin();
+  // Cấu hình kinh tế/tỷ giá/migration chỉ dành cho admin thật.
+  if (full) {
+    loadAdminExchangeRate().catch(() => {});
+    loadAdminEconomy().catch(() => {});
+    loadAdminMigration().catch(() => {});
+    loadAdminHanamiAccounts().catch(() => {});
+  }
+  const canSeller = full || perms.has('seller');
+  const canAppeal = full || perms.has('appeal');
+  const canTopup = full || perms.has('topup');
+  toggleAdminCard('#admin-sellers', canSeller);
+  toggleAdminCard('#admin-reviews', canAppeal);
+  toggleAdminCard('#admin-complaints', canAppeal);
+  toggleAdminCard('#admin-topup-orders', canTopup);
+
+  if (canSeller) {
+    const sellersRoot = $('#admin-sellers');
+    sellersRoot.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
+    try {
+      const data = await api('/api/admin/sellers');
+      const sellers = data.sellers || [];
+      sellersRoot.innerHTML = sellers.length ? sellers.map(s => `
+        <div class="mini-row">
+          <span>${icon('seller', 14)} ${esc(s.display || s.username || s.userId || s.id)} <span class="pill">${esc(statusLabel(s.status))}</span></span>
+          ${s.status === 'pending' ? `<button class="btn btn-soft btn-sm" data-approve-seller="${esc(s.id || s.userId || s.discordId)}">${icon('check', 13)}<span>${esc(t('admin.approve'))}</span></button>` : ''}
+        </div>`).join('') : `<div class="empty">${esc(t('admin.noPending'))}</div>`;
+      $$('[data-approve-seller]', sellersRoot).forEach(btn => btn.addEventListener('click', async () => {
+        try {
+          await api(`/api/admin/sellers/${encodeURIComponent(btn.dataset.approveSeller)}/approve`, { method: 'POST' });
+          toast(t('admin.approved'));
+          loadAdminMarket();
+        } catch (err) { toast(err.message, 'error'); }
+      }));
+    } catch (err) { sellersRoot.innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+  }
+
+  if (canAppeal) {
+    const reviewsRoot = $('#admin-reviews');
+    reviewsRoot.innerHTML = state.adminReviews.length ? state.adminReviews.map(r => `
+      <div class="mini-row">
+        <span>${icon('star', 13)} ${esc(r.buyer || r.content || r.id)}${r.buyerIsAdmin ? adminCrown() : ''}</span>
+        <span><button class="btn btn-soft btn-sm" data-admin-review="${esc(r.id)}" data-approve="1">${icon('check', 13)}</button>
+        <button class="btn btn-danger btn-sm" data-admin-review="${esc(r.id)}" data-approve="0">${icon('close', 13)}</button></span>
+      </div>`).join('') : `<div class="empty">${esc(t('admin.noPending'))}</div>`;
+    $$('[data-admin-review]', reviewsRoot).forEach(btn => btn.addEventListener('click', async () => {
+      try {
+        await api(`/api/admin/reviews/${encodeURIComponent(btn.dataset.adminReview)}/decision`, {
+          method: 'POST', body: JSON.stringify({ approve: btn.dataset.approve === '1' }),
+        });
+        state.adminReviews = state.adminReviews.filter(r => r.id !== btn.dataset.adminReview);
         toast(t('admin.approved'));
         loadAdminMarket();
       } catch (err) { toast(err.message, 'error'); }
     }));
-  } catch (err) { sellersRoot.innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+    $('#admin-complaints').innerHTML = `<div class="empty">${esc(t('admin.noPending'))}</div>`;
+  }
 
-  reviewsRoot.innerHTML = state.adminReviews.length ? state.adminReviews.map(r => `
-    <div class="mini-row">
-      <span>${icon('star', 13)} ${esc(r.buyer || r.content || r.id)}${r.buyerIsAdmin ? adminCrown() : ''}</span>
-      <span><button class="btn btn-soft btn-sm" data-admin-review="${esc(r.id)}" data-approve="1">${icon('check', 13)}</button>
-      <button class="btn btn-danger btn-sm" data-admin-review="${esc(r.id)}" data-approve="0">${icon('close', 13)}</button></span>
-    </div>`).join('') : `<div class="empty">${esc(t('admin.noPending'))}</div>`;
-  $$('[data-admin-review]', reviewsRoot).forEach(btn => btn.addEventListener('click', async () => {
-    try {
-      await api(`/api/admin/reviews/${encodeURIComponent(btn.dataset.adminReview)}/decision`, {
-        method: 'POST', body: JSON.stringify({ approve: btn.dataset.approve === '1' }),
-      });
-      state.adminReviews = state.adminReviews.filter(r => r.id !== btn.dataset.adminReview);
-      toast(t('admin.approved'));
-      loadAdminMarket();
-    } catch (err) { toast(err.message, 'error'); }
-  }));
-  complaintsRoot.innerHTML = `<div class="empty">${esc(t('admin.noPending'))}</div>`;
+  if (canTopup) loadAdminTopupOrders();
 }
 
 async function loadAdminBackground() {

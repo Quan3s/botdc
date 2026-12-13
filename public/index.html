@@ -197,6 +197,7 @@
             <button id="avatar-orders" class="dropdown-item" type="button" role="menuitem"><span class="ico" data-icon="orders" data-size="17"></span><span data-i18n="topbar.orders">Lịch sử đơn hàng</span></button>
             <button id="avatar-seller" class="dropdown-item" type="button" role="menuitem"><span class="ico" data-icon="seller" data-size="17"></span><span data-i18n="topbar.sellerRequest">Gửi yêu cầu seller</span></button>
             <button id="avatar-admin" class="dropdown-item admin-only hidden" type="button" role="menuitem"><span class="ico" data-icon="admin" data-size="17"></span><span data-i18n="nav.admin">Quản trị</span></button>
+            <button id="avatar-manager" class="dropdown-item manager-only hidden" type="button" role="menuitem"><span class="ico" data-icon="admin" data-size="17"></span><span data-i18n="nav.manager">Quản lý</span></button>
             <div class="dropdown-sep"></div>
             <button id="avatar-logout" class="dropdown-item danger" type="button" role="menuitem"><span class="ico" data-icon="logout" data-size="17"></span><span data-i18n="topbar.logout">Đăng xuất</span></button>
           </div>
@@ -1320,6 +1321,17 @@ ADMIN_API: present only if token owner is a bot admin; do not assume.</pre>
             <div id="admin-users" class="mini-list"></div>
           </div>
           <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="admin"></span><span data-i18n="admin.rolesTitle">Role quản lý</span></h3></div>
+            <p class="muted" data-i18n="admin.rolesDesc">Gán quyền quản lý theo ID Discord hoặc web user id. Admin thật luôn có mọi quyền; role gắn với đúng ID được gán.</p>
+            <p id="admin-roles-me" class="muted"></p>
+            <label><span data-i18n="admin.rolesId">ID Discord / web user id</span><input id="admin-roles-id" placeholder="123456789012345678" autocomplete="off" /></label>
+            <div id="admin-roles-checks" class="form-row"></div>
+            <button id="admin-roles-save" class="btn btn-primary"><span class="ico" data-icon="check"></span><span data-i18n="admin.save">Lưu</span></button>
+            <div id="admin-roles-result" class="result-box hidden"></div>
+            <div class="card-subhead"><b data-i18n="admin.rolesAssigned">Người đã được gán</b></div>
+            <div id="admin-roles-list" class="mini-list"></div>
+          </div>
+          <div class="card">
             <div class="card-head"><h3><span class="ico" data-icon="gift"></span><span data-i18n="admin.weeklyRewards">Thưởng tuần</span></h3><button id="admin-payout-btn" class="btn btn-soft" data-i18n="admin.runPayout">Chạy trả thưởng ngay</button></div>
             <p class="muted" data-i18n="admin.weeklyRewardsDesc">Mức thưởng theo thứ hạng, cách nhau bằng dấu phẩy (top 1 đến top 10). Áp dụng kỳ trả thưởng kế tiếp.</p>
             <label><span data-i18n="admin.weeklyRewardsList">Mức thưởng (coin)</span><input id="admin-weekly-rewards" type="text" placeholder="300, 150, 75, 40, ..." autocomplete="off" /></label>
@@ -1528,6 +1540,10 @@ ADMIN_API: present only if token owner is a bot admin; do not assume.</pre>
                 <button id="admin-economy-reset" class="btn btn-soft"><span class="ico" data-icon="refresh"></span><span data-i18n="admin.useDefault">Dùng mặc định</span></button>
               </div>
               <div id="admin-economy-result" class="result-box hidden"></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3><span class="ico" data-icon="coin"></span><span data-i18n="admin.topupOrders">Đơn nạp thẻ</span></h3><button id="admin-topup-refresh" class="btn btn-ghost btn-sm" data-i18n="admin.refresh">Làm mới</button></div>
+              <p class="muted" data-i18n="admin.topupOrdersDesc">Admin hoặc topup_manager có thể cộng xu cho đơn thẻ đang chờ.</p>
               <div id="admin-topup-orders" class="mini-list"></div>
             </div>
             <div class="card">
