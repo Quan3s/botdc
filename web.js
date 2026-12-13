@@ -1264,6 +1264,32 @@ router.get('/api/transfers', requireAuth, ah(async (req, res) => {
 }));
 
 // ==================== GIFT CODE ====================
+// User tự tạo giftcode trích từ ví mình: mã USER-XXXXX, phí 3%, người nhận dùng 1 lần.
+router.post('/api/giftcode/create', requireAuth, ah(async (req, res) => {
+    const key = balanceKey(req.webUser);
+    const amount = Math.floor(Number(req.body.amount));
+    if (!Number.isFinite(amount) || amount < 10) return res.status(400).json({ error: 'Số xu tối thiểu 10.' });
+    if (amount > 1000000) return res.status(400).json({ error: 'Tối đa 1.000.000 xu mỗi mã.' });
+
+    const fee = Math.ceil(amount * 0.03);
+    const total = amount + fee;
+    const balance = await db.getCoins(key);
+    if (balance < total) return res.status(400).json({ error: `Không đủ xu (cần ${total}: ${amount} + phí ${fee}). Số dư: ${balance}.` });
+
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const code = 'USER-' + Array.from(crypto.randomBytes(5), b => chars[b % chars.length]).join('');
+
+    const newBalance = await db.updateCoins(key, -total);
+    try {
+        await db.createGiftCode(code, amount);
+    } catch (e) {
+        await db.updateCoins(key, total).catch(() => {});
+        throw e;
+    }
+    hook('web:giftcode:create', { userKey: key, code, amount, fee });
+    res.json({ ok: true, code, amount, fee, total, newBalance });
+}));
+
 router.post('/api/giftcode', requireAuth, ah(async (req, res) => {
     const ip = req.ip || 'unknown';
     if (!rateLimit(`gift:${ip}`, 30, 15 * 60 * 1000)) return res.status(429).json({ error: 'Quá nhiều lần thử, vui lòng đợi.' });

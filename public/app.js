@@ -3444,6 +3444,23 @@ $('#cloud-status-refresh').addEventListener('click', async e => {
   finally { e.currentTarget.disabled = false; }
 });
 
+$('#giftcode-create-btn').addEventListener('click', async e => {
+  const btn = e.currentTarget;
+  const box = $('#giftcode-create-result');
+  const amount = Number($('#giftcode-create-amount').value);
+  btn.disabled = true;
+  try {
+    const data = await api('/api/giftcode/create', { method: 'POST', body: JSON.stringify({ amount }) });
+    box.className = 'result-box';
+    box.innerHTML = `Đã tạo mã <b>${esc(data.code)}</b> trị giá ${num(data.amount)} xu (phí ${num(data.fee)} xu). Số dư: ${num(data.newBalance)} xu.`;
+    box.classList.remove('hidden');
+  } catch (err) {
+    box.className = 'result-box error';
+    box.textContent = err.message;
+    box.classList.remove('hidden');
+  } finally { btn.disabled = false; }
+});
+
 $('#giftcode-btn').addEventListener('click', async e => {
   const btn = e.currentTarget;
   const box = $('#giftcode-result');
