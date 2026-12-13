@@ -1377,7 +1377,7 @@ async function claimFreeDeviceForUser(interaction, userId) {
     if (linkCount < 1) {
         return interaction.editReply({ content: '🔒 Bạn cần vượt ít nhất **1 link hôm nay** để mở quà free.' });
     }
-    const result = await services.regVmosAccount();
+    const result = await services.withStockMessage(() => services.regVmosAccount());
     await db.increaseDailyLimit(userId, 'vmos_free', today);
     hook('bot:device:vmos-free', { userId, linkCount, date: today });
     const lines = [
@@ -1403,15 +1403,18 @@ async function regVsphoneAccount(interaction, userId) {
     const balance = await db.getCoins(userId);
     if (balance < cost) return interaction.editReply({ content: `❌ Không đủ xu (cần ${cost}). Số dư: ${balance} xu.` });
 
-    const productId = String(process.env.HANAMI_VS_PRODUCT_ID || 'ID14').trim();
-    const shopId = String(process.env.HANAMI_VS_SHOP_ID || 'k3m9zq1p0a').trim();
-    const order = await services.buyHanamiProduct({ productId, quantity: 1, shopId });
-    if (!order.orderId) throw new Error('Hanami không trả order_id.');
-    const done = await services.waitHanamiOrder(order.orderId, { timeoutMs: 60000 });
-    const accounts = Array.isArray(done.accounts) ? done.accounts.filter(Boolean) : [];
-    if (String(done.status || '').toLowerCase() !== 'completed' || !accounts.length) {
-        throw new Error(`Đơn Hanami ${done.order_id || order.orderId}: ${done.status || 'pending'} - chưa nhận được account. Không trừ xu.`);
-    }
+    const { done, accounts } = await services.withStockMessage(async () => {
+        const productId = String(process.env.HANAMI_VS_PRODUCT_ID || 'ID14').trim();
+        const shopId = String(process.env.HANAMI_VS_SHOP_ID || 'k3m9zq1p0a').trim();
+        const order = await services.buyHanamiProduct({ productId, quantity: 1, shopId });
+        if (!order.orderId) throw new Error('Hanami không trả order_id.');
+        const orderState = await services.waitHanamiOrder(order.orderId, { timeoutMs: 60000 });
+        const list = Array.isArray(orderState.accounts) ? orderState.accounts.filter(Boolean) : [];
+        if (String(orderState.status || '').toLowerCase() !== 'completed' || !list.length) {
+            throw new Error(`Đơn Hanami ${orderState.order_id || order.orderId}: ${orderState.status || 'pending'} - chưa nhận được account.`);
+        }
+        return { done: orderState, accounts: list };
+    });
 
     const newBalance = await db.updateCoins(userId, -cost);
     return sendAccountWithCopy(interaction, {
@@ -1430,7 +1433,7 @@ async function regVmos(interaction, userId) {
     if (currentCoins < cost) {
         return interaction.editReply({ content: `❌ Bạn không đủ xu (Cần ${cost} xu). Số dư: **${currentCoins} xu**.` });
     }
-    const result = await regVmosAccount();
+    const result = await services.withStockMessage(() => regVmosAccount());
     const newBalance = await db.updateCoins(userId, -cost);
     return sendAccountWithCopy(interaction, {
         header: `Tạo VMOS thành công! (Đã trừ ${cost} xu)`,
@@ -1453,7 +1456,7 @@ async function buyMeowsForUser(interaction, userId, provider) {
         return interaction.editReply({ content: `❌ Bạn không đủ xu (cần ${cost} xu). Số dư: **${balance} xu**.` });
     }
 
-    const result = await services.buyMeows(provider, { waitMs: provider === 'UMO' ? 180000 : 0 });
+    const result = await services.withStockMessage(() => services.buyMeows(provider, { waitMs: provider === 'UMO' ? 180000 : 0 }));
     const newBalance = await db.updateCoins(userId, -cost);
     hook('bot:device:meows', {
         userId, provider, cost, newBalance, source: result.source || null,

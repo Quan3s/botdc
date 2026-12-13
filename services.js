@@ -23,6 +23,20 @@ const HANAMI_PROBE_TTL_MS = 5 * 60 * 1000;
 const HANAMI_PROBE_KV = 'hanami_cloud_probe';
 const HANAMI_TEST_ACCOUNTS_KV = 'hanami_test_accounts';
 const REG_COST = 10; // giữ alias cũ; giá thật đọc từ economy.js
+// Khi provider hết hàng/hết coin: không lộ message thô của Hanami/Meows ra user.
+const STOCK_ERROR_MESSAGE = 'Kho đang hết hàng, vui lòng đợi và thử lại.';
+
+/** Chạy thao tác mua; lỗi provider được log lại nhưng user chỉ thấy thông báo chung. */
+async function withStockMessage(fn) {
+    try {
+        return await fn();
+    } catch (error) {
+        console.error('[stock] mua thất bại:', (error && error.message) || error);
+        const wrapped = new Error(STOCK_ERROR_MESSAGE);
+        wrapped.cause = error;
+        throw wrapped;
+    }
+}
 
 // Giá mặc định mới (admin chỉnh trong Admin Hub → Kinh tế).
 const DEVICE_COSTS = { VM: 60, VSVIP: 150, VS11H: 400, UMO: 150, UG: 490 };
@@ -2656,6 +2670,8 @@ module.exports = {
     MEOWS_UA,
     CLOUD_NAMES,
     REG_COST,
+    STOCK_ERROR_MESSAGE,
+    withStockMessage,
     DEVICE_COSTS,
     MEOWS_COOKIE_KEY,
     MEOWS_COSTS,
