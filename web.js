@@ -113,7 +113,10 @@ function parseCookies(header) {
         if (idx === -1) continue;
         const key = part.slice(0, idx).trim();
         const val = part.slice(idx + 1).trim();
-        if (key) out[key] = decodeURIComponent(val);
+        // Cookie hỏng (%E0...) không được làm 500 mọi request: giữ nguyên raw.
+        let decoded = val;
+        try { decoded = decodeURIComponent(val); } catch (e) { decoded = val; }
+        if (key) out[key] = decoded;
     }
     return out;
 }
@@ -456,6 +459,14 @@ function requestTrust(req, user = null) {
 function trustRateLimit(max, level) {
     return level === 'strict' ? Math.max(1, Math.ceil(max / 2)) : max;
 }
+
+/** Dọn bucket rate limit / captcha fail đã hết hạn để Map không phình mãi. */
+function pruneRateBuckets() {
+    const now = Date.now();
+    for (const [key, bucket] of rateBuckets) if (!bucket || now > bucket.reset) rateBuckets.delete(key);
+    for (const [key, bucket] of acapchaFailBuckets) if (!bucket || now > bucket.reset) acapchaFailBuckets.delete(key);
+}
+setInterval(pruneRateBuckets, 5 * 60 * 1000).unref?.();
 
 // Giữ raw body để verify chữ ký webhook nạp coin (HMAC trên chuỗi thô).
 router.use(express.json({
@@ -1480,17 +1491,25 @@ router.post('/api/shop/buy', requireAuth, ah(async (req, res) => {
         await writeBalance(key, total).catch(() => {});
         return res.status(400).json({ error: e.message });
     }
-    await shop.persistStock(item, taken.stockFields);
-    const purchase = await db.createPurchase({
-        id: randomId(),
-        web_user_id: req.webUser.id,
-        item_id: item.id,
-        item_name: item.name,
-        quantity,
-        unit_price: Number(item.price),
-        total_price: total,
-        accounts: taken.accounts.join('\n'),
-    });
+    let purchase;
+    try {
+        await shop.persistStock(item, taken.stockFields);
+        purchase = await db.createPurchase({
+            id: randomId(),
+            web_user_id: req.webUser.id,
+            item_id: item.id,
+            item_name: item.name,
+            quantity,
+            unit_price: Number(item.price),
+            total_price: total,
+            accounts: taken.accounts.join('\n'),
+        });
+    } catch (e) {
+        // Hoàn xu + kho nếu lưu đơn thất bại (giống luồng mua bằng Discord).
+        await writeBalance(key, total).catch(() => {});
+        await shop.restoreStock(item, taken.accounts);
+        return res.status(500).json({ error: `Mua hàng thất bại: ${e.message}` });
+    }
     hook('web:shop:purchase', {
         purchaseId: purchase.id, userId: req.webUser.id, itemId: item.id,
         itemName: item.name, quantity, total, remaining: taken.remaining,
@@ -1576,7 +1595,10 @@ router.get('/api/shop/order/:orderId', requireAuth, ah(async (req, res) => {
 }));
 
 // Test POST qua chain hiện tại, KHÔNG gọi API mua máy (đích là /api/cloud-status).
-router.get('/api/debug/meows-post', ah(async (req, res) => {
+router.get('/api/debug/meows-post', requireAdmin, ah(async (req, res) => {
+    if (!rateLimit(`debug:${req.ip || 'unknown'}`, 10, 60 * 1000, isWhitelistedAdminIp(req))) {
+        return res.status(429).json({ error: 'Quá nhiều lần gọi debug, thử lại sau.' });
+    }
     try {
         res.json(await services.probeMeowsPost());
     } catch (e) {
@@ -1584,11 +1606,23 @@ router.get('/api/debug/meows-post', ah(async (req, res) => {
     }
 }));
 
-// ==================== CHẨN ĐOÁN PROXY (public, không lộ cookie) ====================
-router.get('/api/debug/meows', ah(async (req, res) => {
-    const mask = (u) => String(u || '').replace(/\/\/[^@/]*@/, '//***@');
-    const proxyEnv = mask(process.env.MEOWS_API_PROXY || process.env.MEOWS_STATUS_PROXY || '');
-    const proxyDb = mask((await db.getKv('meows_status_proxy')) || '');
+// ==================== CHẨN ĐOÁN PROXY (chỉ admin) ====================
+/** Che cả user:pass lẫn host:port của proxy trước khi trả ra ngoài. */
+function maskProxy(value) {
+    const raw = String(value || '');
+    if (!raw) return '';
+    try {
+        const u = new URL(raw.includes('://') ? raw : `http://${raw}`);
+        return `${u.protocol}//***`;
+    } catch (e) { return '***'; }
+}
+
+router.get('/api/debug/meows', requireAdmin, ah(async (req, res) => {
+    if (!rateLimit(`debug:${req.ip || 'unknown'}`, 10, 60 * 1000, isWhitelistedAdminIp(req))) {
+        return res.status(429).json({ error: 'Quá nhiều lần gọi debug, thử lại sau.' });
+    }
+    const proxyEnv = maskProxy(process.env.MEOWS_API_PROXY || process.env.MEOWS_STATUS_PROXY || '');
+    const proxyDb = maskProxy((await db.getKv('meows_status_proxy')) || '');
     const proxy = services.normalizeStatusProxy(process.env.MEOWS_API_PROXY || process.env.MEOWS_STATUS_PROXY || (await db.getKv('meows_status_proxy')) || '');
     const url = 'https://meows.vn/api/cloud-status';
     const headers = { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' };
@@ -1645,7 +1679,7 @@ router.get('/api/debug/meows', ah(async (req, res) => {
         renderWarp: process.env.RENDER_WARP || '0',
         proxyEnv,
         proxyDb,
-        proxyActive: mask(proxy),
+        proxyActive: maskProxy(proxy),
         cookieSet: !!(await services.getMeowsCookie()),
         direct,
         viaProxy,
@@ -3186,7 +3220,7 @@ async function applyCard2kWebhook(data) {
     const reference = String(data.reference || '');
     const order = reference ? await db.getCardOrderByRequest(reference) : null;
     if (!order) return { ignored: true, reason: 'order_not_found' };
-    if (['success', 'wrong_value', 'invalid', 'failed', 'needs_review'].includes(order.status)) {
+    if (['success', 'wrong_value', 'invalid', 'failed', 'needs_review', 'processing'].includes(order.status)) {
         return { skipped: true, status: order.status };
     }
 
@@ -3200,18 +3234,32 @@ async function applyCard2kWebhook(data) {
         provider_card_id: String(data.id || ''),
     };
 
+    // Claim có điều kiện pending -> processing: webhook trùng không cộng xu 2 lần.
+    const claimed = await db.claimCardOrder(order.id, patch);
+    if (!claimed) {
+        const latest = await db.getCardOrderByRequest(reference);
+        return { skipped: true, status: latest ? latest.status : 'processing' };
+    }
+
     if (status === 'success') {
         const coins = economy.coinsForAmount(patch.declared_value, 'card');
         if (coins < 1) {
-            patch.status = 'needs_review';
-            patch.note = 'Thẻ đúng nhưng chưa có cấu hình xu cho mệnh giá này.';
-            await db.updateCardOrder(order.id, patch);
+            await db.updateCardOrder(order.id, {
+                status: 'needs_review',
+                note: 'Thẻ đúng nhưng chưa có cấu hình xu cho mệnh giá này.',
+            });
             return { status: 'needs_review', reason: 'coin_mapping_missing' };
         }
-        patch.status = 'success';
-        patch.coins = coins;
-        await db.updateCardOrder(order.id, patch);
-        const newBalance = await db.updateCoins(order.user_key, coins);
+        let newBalance;
+        try {
+            newBalance = await db.updateCoins(order.user_key, coins);
+        } catch (e) {
+            // Cộng xu lỗi: trả đơn về pending để webhook sau thử lại.
+            await db.updateCardOrder(order.id, { status: 'pending', note: `Cộng xu lỗi: ${e.message}` }).catch(() => {});
+            throw e;
+        }
+        // Giữ 'processing' nếu bước này lỗi: thà cần admin đối soát còn hơn cộng 2 lần.
+        await db.updateCardOrder(order.id, { status: 'success', coins });
         const commission = await safeCommission({ sourceId: `card:${order.id}`, inviteeKey: order.user_key, coins });
         hook('web:topup:credited', {
             orderId: order.id, requestId: order.request_id, userId: order.user_id,
@@ -3220,9 +3268,9 @@ async function applyCard2kWebhook(data) {
         return { status: 'success', coins, newBalance, ...commission };
     }
 
-    patch.status = ['wrong_value', 'invalid', 'failed', 'pending'].includes(status) ? status : 'pending';
-    await db.updateCardOrder(order.id, patch);
-    return { status: patch.status };
+    const nextStatus = ['wrong_value', 'invalid', 'failed', 'pending'].includes(status) ? status : 'pending';
+    await db.updateCardOrder(order.id, { status: nextStatus });
+    return { status: nextStatus };
 }
 
 /** Tỷ giá nạp ngân hàng: 1đ = 1coin trừ phí bank (mặc định 10% => 10k = 9000 xu). */
@@ -3283,18 +3331,32 @@ async function applyCard2kDeposit(data = {}, eventId = '', event = '') {
         event_id: eventId || deposit.event_id || '',
     };
 
+    // Claim có điều kiện pending -> processing: callback trùng không cộng xu 2 lần.
+    const claimed = await db.claimCardDeposit(deposit.id, patch);
+    if (!claimed) {
+        const latest = await db.getCardDepositByCode(code);
+        return { skipped: true, status: latest ? latest.status : 'processing' };
+    }
+
     if (status === 'completed' && paid > 0) {
         const coins = bankCoinsForAmount(paid);
         if (coins < 1) {
-            patch.status = 'needs_review';
-            patch.note = 'Tiền đã vào nhưng chưa có cấu hình xu. Admin cần duyệt tay.';
-            await db.updateCardDeposit(deposit.id, patch);
+            await db.updateCardDeposit(deposit.id, {
+                status: 'needs_review',
+                note: 'Tiền đã vào nhưng chưa có cấu hình xu. Admin cần duyệt tay.',
+            });
             return { status: 'needs_review', reason: 'coin_mapping_missing' };
         }
-        patch.status = 'success';
-        patch.coins = coins;
-        await db.updateCardDeposit(deposit.id, patch);
-        const newBalance = await db.updateCoins(deposit.user_key, coins);
+        let newBalance;
+        try {
+            newBalance = await db.updateCoins(deposit.user_key, coins);
+        } catch (e) {
+            // Cộng xu lỗi: trả deposit về pending để callback sau thử lại.
+            await db.updateCardDeposit(deposit.id, { status: 'pending', note: `Cộng xu lỗi: ${e.message}` }).catch(() => {});
+            throw e;
+        }
+        // Giữ 'processing' nếu bước này lỗi để tránh cộng 2 lần.
+        await db.updateCardDeposit(deposit.id, { status: 'success', coins });
         const commission = await safeCommission({ sourceId: `bank:${deposit.id}`, inviteeKey: deposit.user_key, coins });
         hook('web:topup:bank:credited', {
             depositId: deposit.id, code, userId: deposit.user_id, paid, coins, newBalance, ...commission,
@@ -3302,9 +3364,9 @@ async function applyCard2kDeposit(data = {}, eventId = '', event = '') {
         return { status: 'success', coins, newBalance, ...commission };
     }
 
-    patch.status = ['pending', 'expired', 'completed', 'needs_review'].includes(patch.status) ? patch.status : 'pending';
-    await db.updateCardDeposit(deposit.id, patch);
-    return { status: patch.status };
+    const nextStatus = ['pending', 'expired', 'completed', 'needs_review'].includes(status) ? status : 'pending';
+    await db.updateCardDeposit(deposit.id, { status: nextStatus });
+    return { status: nextStatus };
 }
 
 router.get('/api/topup/config', requireAuth, ah(async (req, res) => {
@@ -3630,7 +3692,10 @@ router.use(marketplace.router);
 
 // ==================== DEBUG GITHUB (cần đăng nhập) ====================
 // Tự tạo 1 gist test rồi xóa, trả nguyên response lỗi để xác định đúng nguyên nhân 422.
-router.get('/api/debug/github', requireAuth, ah(async (req, res) => {
+router.get('/api/debug/github', requireAdmin, ah(async (req, res) => {
+    if (!rateLimit(`debug:${req.ip || 'unknown'}`, 10, 60 * 1000, isWhitelistedAdminIp(req))) {
+        return res.status(429).json({ error: 'Quá nhiều lần gọi debug, thử lại sau.' });
+    }
     const before = github.getLastError();
     let created = null;
     let createError = null;
@@ -3712,4 +3777,9 @@ async function invokeApi(method, routePath, options = {}) {
     return res.body;
 }
 
-module.exports = { router, isDiscordAdmin, balanceKey, COOKIE_NAME, requireAuth, requireAdmin, hasAdminRole, publicUser, invokeApi, setBotControl };
+module.exports = {
+    router, isDiscordAdmin, balanceKey, COOKIE_NAME, requireAuth, requireAdmin, hasAdminRole, publicUser, invokeApi, setBotControl,
+    // Test-only: kiểm tra dọn bucket bộ nhớ.
+    _rateBuckets: rateBuckets,
+    _pruneRateBuckets: pruneRateBuckets,
+};

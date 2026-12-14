@@ -209,8 +209,26 @@ async function supabaseFetch(endpoint, method = 'GET', body = null, extraHeaders
 
 const enc = encodeURIComponent;
 
+/**
+ * Hàng đợi theo key cho read-modify-write số dư.
+ * GIỚI HẠN: chỉ serialize trong 1 process; nhiều instance vẫn cần RPC/khoá
+ * nguyên tử ở DB để tránh mất delta.
+ */
+const balanceLocks = new Map();
+function withBalanceLock(key, fn) {
+    const name = String(key);
+    const previous = balanceLocks.get(name) || Promise.resolve();
+    const run = previous.catch(() => {}).then(fn);
+    const tail = run.catch(() => {});
+    balanceLocks.set(name, tail);
+    return run.finally(() => {
+        if (balanceLocks.get(name) === tail) balanceLocks.delete(name);
+    });
+}
+
 module.exports = {
     mode: USE_LOCAL ? 'local' : 'supabase',
+    _withBalanceLock: withBalanceLock,
 
     // ==================== XU ====================
     async getCoins(userId) {
@@ -236,16 +254,19 @@ module.exports = {
             await module.exports.bumpCoinVersion(userId);
             return row.balance;
         }
-        const rows = await supabaseFetch(`user_coins?user_id=eq.${enc(userId)}`);
-        const current = rows.length > 0 ? Number(rows[0].balance) || 0 : 0;
-        const newBalance = Math.max(0, current + delta);
-        if (rows.length === 0) {
-            await supabaseFetch('user_coins', 'POST', { user_id: String(userId), balance: newBalance });
-        } else {
-            await supabaseFetch(`user_coins?user_id=eq.${enc(userId)}`, 'PATCH', { balance: newBalance });
-        }
-        await module.exports.bumpCoinVersion(userId);
-        return newBalance;
+        // Serialize theo user để 2 request đồng thời không ghi đè mất delta.
+        return await withBalanceLock(`coin:${userId}`, async () => {
+            const rows = await supabaseFetch(`user_coins?user_id=eq.${enc(userId)}`);
+            const current = rows.length > 0 ? Number(rows[0].balance) || 0 : 0;
+            const newBalance = Math.max(0, current + delta);
+            if (rows.length === 0) {
+                await supabaseFetch('user_coins', 'POST', { user_id: String(userId), balance: newBalance });
+            } else {
+                await supabaseFetch(`user_coins?user_id=eq.${enc(userId)}`, 'PATCH', { balance: newBalance });
+            }
+            await module.exports.bumpCoinVersion(userId);
+            return newBalance;
+        });
     },
 
     async getTopCoins(limit = 10) {
@@ -295,9 +316,9 @@ module.exports = {
             persist();
             return Number(row.amount);
         }
-        const res = await supabaseFetch(`gift_codes?code=eq.${enc(code)}&is_used=eq.false`);
-        if (res.length === 0) return null;
-        await supabaseFetch(`gift_codes?code=eq.${enc(code)}`, 'PATCH', { is_used: true });
+        // UPDATE có điều kiện is_used=false: 2 lần redeem đồng thời chỉ 1 lần trả row.
+        const res = await supabaseFetch(`gift_codes?code=eq.${enc(code)}&is_used=eq.false`, 'PATCH', { is_used: true });
+        if (!res || res.length === 0) return null;
         return Number(res[0].amount);
     },
 
@@ -1085,11 +1106,14 @@ module.exports = {
             persist();
             return row.balance;
         }
-        const res = await supabaseFetch(`acoin_balances?select=balance&user_id=eq.${enc(userId)}`);
-        const next = Math.max(0, (res.length ? Number(res[0].balance) || 0 : 0) + delta);
-        if (!res.length) await supabaseFetch('acoin_balances', 'POST', { user_id: String(userId), balance: next });
-        else await supabaseFetch(`acoin_balances?user_id=eq.${enc(userId)}`, 'PATCH', { balance: next });
-        return next;
+        // Cùng cơ chế khoá theo key với coin (chỉ trong process).
+        return await withBalanceLock(`acoin:${userId}`, async () => {
+            const res = await supabaseFetch(`acoin_balances?select=balance&user_id=eq.${enc(userId)}`);
+            const next = Math.max(0, (res.length ? Number(res[0].balance) || 0 : 0) + delta);
+            if (!res.length) await supabaseFetch('acoin_balances', 'POST', { user_id: String(userId), balance: next });
+            else await supabaseFetch(`acoin_balances?user_id=eq.${enc(userId)}`, 'PATCH', { balance: next });
+            return next;
+        });
     },
 
     /** BXH ACOIN: lấy từ acoin_balances, chỉ user có số dư > 0. */
@@ -1142,6 +1166,16 @@ module.exports = {
         });
         return rows && rows[0];
     },
+    /**
+     * Claim đơn thẻ có điều kiện pending -> processing (chống webhook trùng).
+     * Trả row vừa claim, hoặc null nếu request khác đã claim trước.
+     */
+    async claimCardOrder(id, patch = {}) {
+        const rows = await patchRowsGeneric('card2k_orders', { id: String(id), status: 'pending' }, {
+            ...patch, status: 'processing', updated_at: new Date().toISOString(),
+        });
+        return rows && rows[0] ? rows[0] : null;
+    },
 
     // ==================== CARD2K (NẠP NGÂN HÀNG) ====================
     async createCardDeposit(row) {
@@ -1158,6 +1192,13 @@ module.exports = {
             ...patch, updated_at: new Date().toISOString(),
         });
         return rows && rows[0];
+    },
+    /** Claim deposit có điều kiện pending -> processing (chống callback trùng). */
+    async claimCardDeposit(id, patch = {}) {
+        const rows = await patchRowsGeneric('card2k_deposits', { id: String(id), status: 'pending' }, {
+            ...patch, status: 'processing', updated_at: new Date().toISOString(),
+        });
+        return rows && rows[0] ? rows[0] : null;
     },
 
     // ==================== LỊCH SỬ LINK (tồn tại đến 00:00 giờ VN) ====================

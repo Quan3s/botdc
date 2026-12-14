@@ -208,34 +208,54 @@ async function leaderboard(limit = 10) {
 }
 
 /** Cộng hoa hồng 5% cho inviter khi invitee nạp thành công. Idempotent theo sourceId. */
+/**
+ * Hàng đợi theo sourceId: check ledger + append + cộng xu chạy tuần tự trong process.
+ * GIỚI HẠN: nhiều instance vẫn cần khoá/unique index ở nơi lưu ledger.
+ */
+const commissionLocks = new Map();
+function withCommissionLock(marker, fn) {
+    const name = String(marker);
+    const previous = commissionLocks.get(name) || Promise.resolve();
+    const run = previous.catch(() => {}).then(fn);
+    const tail = run.catch(() => {});
+    commissionLocks.set(name, tail);
+    return run.finally(() => {
+        if (commissionLocks.get(name) === tail) commissionLocks.delete(name);
+    });
+}
+
 async function creditCommission({ sourceId, inviteeKey, coins } = {}) {
     const result = { commission: 0, inviterKey: '' };
     const marker = String(sourceId || '');
     if (!marker || !inviteeKey || !(Number(coins) > 0)) return result;
-    const ledger = await allLedger();
-    if (ledger.some(row => String(row.sourceId) === marker)) return result;
 
-    const binding = (await allBindings()).find(b => String(b.inviteeKey) === String(inviteeKey));
-    // Hoa hồng chỉ áp dụng cho invite đã hợp lệ (đã quá 24h kể từ lúc nhập mã).
-    if (!binding || binding.counted === false || !binding.inviterKey ||
-        Date.now() - Date.parse(binding.boundAt || binding.createdAt || 0) < COUNT_AFTER_MS) return result;
-    const commission = Math.floor(Number(coins) * COMMISSION_RATE);
-    if (commission < 1) return result;
+    // Serialize theo sourceId: 2 lần gọi đồng thời không cùng qua bước check ledger.
+    return await withCommissionLock(marker, async () => {
+        const ledger = await allLedger();
+        if (ledger.some(row => String(row.sourceId) === marker)) return result;
 
-    // Ghi ledger trước để webhook replay không cộng lại lần 2.
-    await gistStore.appendJson(LEDGER_KIND, {
-        sourceId: marker,
-        bindingId: binding.id,
-        inviterKey: binding.inviterKey,
-        inviteeKey: String(inviteeKey),
-        coins: Number(coins),
-        commission,
-        createdAt: new Date().toISOString(),
+        const binding = (await allBindings()).find(b => String(b.inviteeKey) === String(inviteeKey));
+        // Hoa hồng chỉ áp dụng cho invite đã hợp lệ (đã quá 24h kể từ lúc nhập mã).
+        if (!binding || binding.counted === false || !binding.inviterKey ||
+            Date.now() - Date.parse(binding.boundAt || binding.createdAt || 0) < COUNT_AFTER_MS) return result;
+        const commission = Math.floor(Number(coins) * COMMISSION_RATE);
+        if (commission < 1) return result;
+
+        // Ghi ledger trước để webhook replay không cộng lại lần 2.
+        await gistStore.appendJson(LEDGER_KIND, {
+            sourceId: marker,
+            bindingId: binding.id,
+            inviterKey: binding.inviterKey,
+            inviteeKey: String(inviteeKey),
+            coins: Number(coins),
+            commission,
+            createdAt: new Date().toISOString(),
+        });
+        await db.updateCoins(binding.inviterKey, commission);
+        result.commission = commission;
+        result.inviterKey = binding.inviterKey;
+        return result;
     });
-    await db.updateCoins(binding.inviterKey, commission);
-    result.commission = commission;
-    result.inviterKey = binding.inviterKey;
-    return result;
 }
 
 /** Reward vượt link sau bonus +5% nếu user đã mời >15 người hợp lệ. */

@@ -488,27 +488,32 @@ app.get('/redeem', async (req, res) => {
 
 // Bước 1: chỉ kiểm tra cookie trình duyệt, KHÔNG tiêu session / cộng xu.
 app.post('/redeem/verify', express.json(), async (req, res) => {
-    const sid = String((req.body && req.body.sid) || '').trim();
-    const sessionData = await db.getSession(sid).catch(() => null);
-    if (!sessionData) return res.status(403).json({ ok: false, error: 'Link này đã được sử dụng hoặc đã hết hạn.' });
-    const meta = await getRedeemMeta(sid);
-    const browserId = readBrowserCookie(req);
-    if (!meta.browserId || !browserId || meta.browserId !== browserId) {
-        return res.status(403).json({ ok: false, error: 'Trình duyệt này không khớp với trình duyệt đã tạo link. Hãy mở lại link bằng đúng trình duyệt đã bấm "Vượt link".' });
+    try {
+        const sid = String((req.body && req.body.sid) || '').trim();
+        const sessionData = await db.getSession(sid).catch(() => null);
+        if (!sessionData) return res.status(403).json({ ok: false, error: 'Link này đã được sử dụng hoặc đã hết hạn.' });
+        const meta = await getRedeemMeta(sid);
+        const browserId = readBrowserCookie(req);
+        if (!meta.browserId || !browserId || meta.browserId !== browserId) {
+            return res.status(403).json({ ok: false, error: 'Trình duyệt này không khớp với trình duyệt đã tạo link. Hãy mở lại link bằng đúng trình duyệt đã bấm "Vượt link".' });
+        }
+        const { reward, providerName, bonus } = await redeemProviderInfo(sessionData);
+        return res.json({ ok: true, reward, bonus, providerName });
+    } catch (error) {
+        console.error('[redeem] lỗi xác minh:', error);
+        return res.status(500).json({ ok: false, error: 'Lỗi Server khi xác minh.' });
     }
-    const { reward, providerName, bonus } = await redeemProviderInfo(sessionData);
-    return res.json({ ok: true, reward, bonus, providerName });
 });
 
 // Bước 2: verify lại rồi mới tiêu session và cộng xu.
 app.post('/redeem/claim', express.json(), async (req, res) => {
-    const sid = String((req.body && req.body.sid) || '').trim();
-    const meta = await getRedeemMeta(sid);
-    const browserId = readBrowserCookie(req);
-    if (!meta.browserId || !browserId || meta.browserId !== browserId) {
-        return res.status(403).json({ ok: false, error: 'Xác minh trình duyệt thất bại. Vui lòng tải lại trang và thử lại.' });
-    }
     try {
+        const sid = String((req.body && req.body.sid) || '').trim();
+        const meta = await getRedeemMeta(sid);
+        const browserId = readBrowserCookie(req);
+        if (!meta.browserId || !browserId || meta.browserId !== browserId) {
+            return res.status(403).json({ ok: false, error: 'Xác minh trình duyệt thất bại. Vui lòng tải lại trang và thử lại.' });
+        }
         const sessionData = await db.getAndDeleteSession(sid);
         if (!sessionData) return res.status(403).json({ ok: false, error: 'Link này đã được sử dụng hoặc đã hết hạn.' });
 

@@ -999,35 +999,47 @@ router.post('/api/user-shop/:id/buy', requireAuth, ah(async (req, res) => {
     if (currency === 'acoin') await db.updateAcoin(key, -total);
     else await db.updateCoins(key, -total);
 
+    const refund = async () => {
+        if (currency === 'acoin') await db.updateAcoin(key, total).catch(() => {});
+        else await db.updateCoins(key, total).catch(() => {});
+    };
+
     let taken;
     try {
         taken = await shop.takeStock(product, quantity);
     } catch (e) {
-        if (currency === 'acoin') await db.updateAcoin(key, total).catch(() => {});
-        else await db.updateCoins(key, total).catch(() => {});
+        await refund();
         return res.status(400).json({ error: e.message });
     }
-    await db.updateShopItem(product.id, taken.stockFields);
 
-    const order = await db.createOrder({
-        id: randomId(),
-        buyer_id: req.webUser.id,
-        seller_id: shopRow.owner_id,
-        shop_id: shopRow.id,
-        shop_name: shopRow.name,
-        product_id: product.id,
-        item_name: product.name,
-        quantity,
-        total,
-        currency,
-        status: 'pending',
-        viewed: false,
-        payout_state: 'pending',
-        seller_amount: Math.floor(total * (1 - FEE_RATE)),
-        hold_until: new Date(Date.now() + HOLD_MS).toISOString(),
-        accounts: taken.accounts.join('\n'),
-    });
-    await persistOrder({ ...order, accounts: taken.accounts, createdAt: order.created_at });
+    let order;
+    try {
+        await db.updateShopItem(product.id, taken.stockFields);
+        order = await db.createOrder({
+            id: randomId(),
+            buyer_id: req.webUser.id,
+            seller_id: shopRow.owner_id,
+            shop_id: shopRow.id,
+            shop_name: shopRow.name,
+            product_id: product.id,
+            item_name: product.name,
+            quantity,
+            total,
+            currency,
+            status: 'pending',
+            viewed: false,
+            payout_state: 'pending',
+            seller_amount: Math.floor(total * (1 - FEE_RATE)),
+            hold_until: new Date(Date.now() + HOLD_MS).toISOString(),
+            accounts: taken.accounts.join('\n'),
+        });
+        await persistOrder({ ...order, accounts: taken.accounts, createdAt: order.created_at });
+    } catch (e) {
+        // Hoàn tiền + kho nếu lưu đơn thất bại giữa chừng.
+        await refund();
+        await shop.restoreStock(product, taken.accounts);
+        return res.status(500).json({ error: `Mua hàng thất bại: ${e.message}` });
+    }
     hook('web:order:purchase', { id: order.id, shopId: shopRow.id, sellerId: shopRow.owner_id, total, currency });
     res.json({ ok: true, order: publicOrder(order, true) });
 }));

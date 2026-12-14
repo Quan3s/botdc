@@ -25,6 +25,8 @@ function reward() {
 }
 const PASSWORD = 'Domixi3667khoga@';
 const PREFIX = 'gmail_task:';
+/** Marker thưởng đã cộng cho từng task, để retry không cộng 2 lần. */
+const REWARD_MARKER_PREFIX = 'gmail_reward:';
 /** Thưởng BXH Gmail tuần: top 1 đủ điều kiện nhận 2000 coin, mỗi kỳ 1 lần. */
 const WEEKLY_TOP_REWARD = 2000;
 /** Điều kiện tại thời điểm chốt kỳ: >= 3 link và >= 2 mail đã duyệt trong tuần. */
@@ -315,7 +317,28 @@ async function approve(id, adminKey) {
         await sweepStrandedCoins(task.userId, [task], true);
         task.userKey = key;
         task.reward = reward();
-        task.coinAfter = await db.updateCoins(key, task.reward);
+        // Marker trước khi cộng xu: retry sau khi process chết không cộng 2 lần.
+        const markerKey = `${REWARD_MARKER_PREFIX}${task.id}`;
+        let marker = null;
+        try { marker = JSON.parse(await db.getKv(markerKey) || 'null'); } catch (e) { marker = null; }
+        if (marker && marker.status === 'paying') {
+            throw new Error('Thưởng Gmail đang được xử lý, kiểm tra lại trước khi duyệt.');
+        }
+        if (!marker || marker.status === 'failed') {
+            await db.setKv(markerKey, JSON.stringify({ status: 'paying', at: new Date().toISOString() }));
+            try {
+                task.coinAfter = await db.updateCoins(key, task.reward);
+                await db.setKv(markerKey, JSON.stringify({
+                    status: 'paid', amount: task.reward, balance: task.coinAfter, at: new Date().toISOString(),
+                }));
+            } catch (e) {
+                await db.setKv(markerKey, JSON.stringify({ status: 'failed', error: e.message, at: new Date().toISOString() })).catch(() => {});
+                throw e;
+            }
+        } else if (marker.balance != null) {
+            // Đã cộng ở lần trước: không cộng lại, chỉ chốt trạng thái.
+            task.coinAfter = Number(marker.balance);
+        }
         task.status = 'approved';
         task.reviewedAt = new Date().toISOString();
         task.reviewedBy = String(adminKey || '');
