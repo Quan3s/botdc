@@ -13,6 +13,7 @@ const github = require('./github');
 const gistStore = require('./gist-store');
 const pluginEngine = require('./plugin-engine');
 const adminRoles = require('./admin-roles');
+const badges = require('./badges');
 const { randomId } = require('./utils');
 
 const router = express.Router();
@@ -147,13 +148,52 @@ async function getAcoin(discordId) {
     return Number(await safe(() => db.getAcoin(String(discordId)), 0)) || 0;
 }
 
+/** Giới hạn số seller active; 0 = không giới hạn. Admin chỉnh trong Admin Hub. */
+const SELLER_LIMIT_KV = 'seller_max_slots';
+const SELLER_FULL_MESSAGE = 'Hiện đã hết slot làm seller, vui lòng thử lại vào tuần sau';
+
+async function getSellerLimit() {
+    const raw = await safe(() => db.getKv(SELLER_LIMIT_KV), '');
+    const value = parseInt(raw, 10);
+    return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+async function setSellerLimit(value) {
+    const n = Math.max(0, Math.min(100000, parseInt(value, 10) || 0));
+    await db.setKv(SELLER_LIMIT_KV, String(n));
+    return n;
+}
+
 async function requestSeller(discordId) {
     const userId = await resolveUserId(discordId);
     const current = await safe(() => db.getSeller(userId), null);
     if (current && current.status !== 'none') return { ok: true, status: current.status };
+    // Đủ slot mới nhận đơn; active seller chiếm slot (pending chưa chiếm).
+    const limit = await getSellerLimit();
+    if (limit > 0) {
+        const active = (await listSellers()).filter(s => String(s.status) === 'active').length;
+        if (active >= limit) return { ok: false, status: 'full', error: SELLER_FULL_MESSAGE };
+    }
     const seller = await db.upsertSeller({ user_id: userId, status: 'pending', note: '' });
     hook('web:seller:request', { id: userId });
     return { ok: true, status: 'pending', seller };
+}
+
+/** Từ chối đơn seller đang chờ: đưa về none + ghi lý do + báo user. */
+async function rejectSeller(sellerIdOrDiscordId, adminId = null, reason = '') {
+    const userId = await resolveUserId(sellerIdOrDiscordId);
+    const seller = await db.getSeller(userId);
+    if (!seller) throw new Error('Không tìm thấy yêu cầu seller.');
+    const note = String(reason || '').trim().slice(0, 300);
+    await db.updateSeller(userId, { status: 'none', note });
+    hook('web:seller:rejected', { id: userId, by: adminId });
+    try {
+        const notifications = require('./notifications');
+        await notifications.pushUserNotice(userId, `Yêu cầu làm seller bị từ chối${note ? `: ${note}` : '.'}`);
+    } catch (e) {
+        console.error('[seller] không lưu được thông báo từ chối:', e.message);
+    }
+    return { ok: true };
 }
 
 async function approveSeller(sellerIdOrDiscordId, adminId = null) {
@@ -419,10 +459,53 @@ router.get('/api/orders/history', requireAuth, ah(async (req, res) => {
 }));
 
 // ==================== CHAT RIÊNG ====================
+/** Admin env duy nhất từ ADMIN_DISCORD_ID (KHÔNG gồm admin cấp qua /op). */
+function envAdminId() {
+    return String(process.env.ADMIN_DISCORD_ID || '').split(',').map(s => s.trim()).filter(Boolean)[0] || '';
+}
+
 router.get('/api/messages/contacts', requireAuth, ah(async (req, res) => {
     const contacts = await gistStore.listContacts(req.webUser.id, displayName);
-    const withCrown = await Promise.all(contacts.map(async c => ({ ...c, isAdmin: await isAdminUserKey(c.userId) })));
+    const withCrown = await Promise.all(contacts.map(async c => {
+        const owner = await safe(() => db.getWebUserById(String(c.userId)), null);
+        return { ...c, isAdmin: await isAdminUserKey(c.userId), badge: owner ? await badges.badgeFor(owner) : null };
+    }));
+    // Luôn có admin env trong danh bạ để user chat ngay, kể cả acc cũ chưa từng nhắn.
+    // Ưu tiên web user id đã liên kết Discord của admin (chat mới tới được hộp thư web),
+    // chưa liên kết thì dùng chính Discord ID.
+    const envAdmin = envAdminId();
+    if (envAdmin && envAdmin !== String(req.webUser.id)) {
+        const adminWeb = await safe(() => db.getWebUserByDiscordId(envAdmin), null);
+        const adminChatId = adminWeb ? String(adminWeb.id) : envAdmin;
+        if (adminChatId !== String(req.webUser.id) && !withCrown.some(c => String(c.userId) === adminChatId)) {
+            withCrown.unshift({
+                userId: adminChatId,
+                display: await displayName(adminChatId),
+                lastMessage: '',
+                updatedAt: new Date().toISOString(),
+                unread: 0,
+                isAdmin: true,
+                pinned: true,
+                badge: await badges.badgeFor(adminWeb || { id: envAdmin, discord_id: envAdmin }),
+            });
+        }
+    }
     res.json({ contacts: withCrown });
+}));
+
+/** Tìm user web để bắt đầu chat (mọi user, không riêng seller). */
+router.get('/api/messages/search', requireAuth, ah(async (req, res) => {
+    const q = String(req.query.q || '').trim().slice(0, 60);
+    if (q.length < 2) return res.json({ users: [] });
+    const rows = await db.searchWebUsers(q, 10);
+    const me = String(req.webUser.id);
+    res.json({
+        users: (rows || []).filter(u => String(u.id) !== me).map(u => ({
+            userId: String(u.id),
+            username: u.username,
+            discordId: u.discord_id || null,
+        })),
+    });
 }));
 
 router.get('/api/messages', requireAuth, ah(async (req, res) => {
@@ -457,6 +540,7 @@ router.post('/api/messages', requireAuth, ah(async (req, res) => {
 // ==================== SELLER ====================
 router.post('/api/seller/request', requireAuth, ah(async (req, res) => {
     const result = await requestSeller(req.webUser.id);
+    if (result && result.ok === false) return res.status(400).json({ error: result.error || result.message });
     res.json({ ok: true, status: result.status });
 }));
 
@@ -1138,6 +1222,25 @@ router.post('/api/admin/sellers/:id/approve', sellerAdmin, ah(async (req, res) =
     res.json({ ok: true });
 }));
 
+router.post('/api/admin/sellers/:id/reject', sellerAdmin, ah(async (req, res) => {
+    try {
+        await rejectSeller(req.params.id, req.webUser.id, req.body.reason);
+    } catch (e) {
+        return res.status(404).json({ error: e.message });
+    }
+    res.json({ ok: true });
+}));
+
+router.get('/api/admin/sellers/settings', sellerAdmin, ah(async (req, res) => {
+    res.json({ maxSellers: await getSellerLimit() });
+}));
+
+router.post('/api/admin/sellers/settings', sellerAdmin, ah(async (req, res) => {
+    const maxSellers = await setSellerLimit(req.body.maxSellers);
+    hook('web:admin:seller:settings', { by: req.webUser.id, maxSellers });
+    res.json({ ok: true, maxSellers });
+}));
+
 // Admin thật hoặc appeal_manager được duyệt/từ chối review & khiếu nại.
 const appealAdmin = requireAdminOrRole('appeal_manager');
 
@@ -1203,7 +1306,11 @@ async function runMaintenance() {
 module.exports = {
     // ==== Hợp đồng CONTRACT.md (bot/FE gọi trực tiếp) ====
     approveSeller,
+    rejectSeller,
     requestSeller,
+    getSellerLimit,
+    setSellerLimit,
+    SELLER_FULL_MESSAGE,
     searchShops,
     getAcoin,
     adjustAcoin,

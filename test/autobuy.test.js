@@ -1,0 +1,121 @@
+const { test, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+// DB tạm để test không ghi vào data/local-db.json (database.js đọc env lúc require).
+const TMP_DB = path.join(os.tmpdir(), `autobuy-test-${process.pid}-${Date.now()}.json`);
+process.env.LOCAL_DB_FILE = TMP_DB;
+delete process.env.AUTOBUY_API_KEY;
+delete process.env.AUTOBUY_URL;
+
+const autobuy = require('../autobuy');
+
+after(() => {
+    try { fs.rmSync(TMP_DB, { force: true }); } catch (e) { /* ignore */ }
+});
+
+test('normalizeProvider: nhận mã và tên hiển thị cũ', () => {
+    assert.equal(autobuy.normalizeProvider('vm'), 'vm');
+    assert.equal(autobuy.normalizeProvider('VMOS'), 'vm');
+    assert.equal(autobuy.normalizeProvider('VSphone'), 'vs');
+    assert.equal(autobuy.normalizeProvider('UMOCloud'), 'umo');
+    assert.equal(autobuy.normalizeProvider('ug'), '');
+    assert.equal(autobuy.normalizeProvider(null), '');
+});
+
+test('parseError: 401 / 503 / 500 / 400 và hint lỗi provider', () => {
+    assert.equal(autobuy.parseError(401, { error: 'invalid api key' }, ''), 'AutoBuy: API key không hợp lệ.');
+    assert.match(autobuy.parseError(503, { error: 'pool umo chưa có account đủ điều kiện' }, ''), /pool chưa có account/);
+    assert.match(autobuy.parseError(500, { provider: 'vs', error: 'Old user claim failed 1084' }, ''), /VSPhone/);
+    assert.match(autobuy.parseError(400, { error: 'cần provider và account' }, ''), /yêu cầu không hợp lệ/);
+    assert.match(autobuy.parseError(418, null, ' teapot  '), /HTTP 418.*teapot/);
+    assert.match(autobuy.parseError(500, { error: 'code 3316' }, ''), /claimProxies/);
+});
+
+test('providerCost: VM 60, VS 150, UMO 150 và tôn trọng cấu hình kinh tế', () => {
+    assert.equal(autobuy.providerCost('vm', {}), 60);
+    assert.equal(autobuy.providerCost('vs', {}), 150);
+    assert.equal(autobuy.providerCost('umo', {}), 150);
+    assert.equal(autobuy.providerCost('VMOS', { VM: 99 }), 99);
+    assert.equal(autobuy.providerCost('ug', {}), null);
+});
+
+test('cloudBuyCost: mặc định 10 xu, đọc cấu hình economy', () => {
+    assert.equal(autobuy.cloudBuyCost({}), 10);
+    assert.equal(autobuy.cloudBuyCost({ BUYCLOUD: 25 }), 25);
+    assert.equal(autobuy.cloudBuyCost({ BUYCLOUD: 0 }), 10);
+});
+
+test('parseAccountText: email|pass, umo email|userId|token, JSON lỗi', () => {
+    const vm = autobuy.parseAccountText('a@gmail.com|pass1', 'vm');
+    assert.equal(vm.ok, true);
+    assert.equal(vm.account, 'a@gmail.com');
+    assert.equal(vm.password, 'pass1');
+
+    const umo = autobuy.parseAccountText('b@gmail.com|uid-1|tok-2', 'umo');
+    assert.equal(umo.ok, true);
+    assert.equal(umo.userId, 'uid-1');
+    assert.equal(umo.token, 'tok-2');
+
+    const error = autobuy.parseAccountText('{"ok":false,"error":"pool vm chưa có account đủ điều kiện"}', 'vm');
+    assert.equal(error.ok, false);
+    assert.match(error.message, /pool/);
+
+    assert.equal(autobuy.parseAccountText('', 'vm').ok, false);
+    assert.equal(autobuy.parseAccountText('khong-hop-le', 'vm').ok, false);
+});
+
+test('claim: gửi đúng /claim, provider chuẩn hoá, claimProxies và header key', async () => {
+    const calls = [];
+    const original = global.fetch;
+    global.fetch = async (url, init) => {
+        calls.push({ url, init });
+        return new Response(JSON.stringify({ provider: 'umo', service: 'UMOCloud', ok: true, email: 'a@b.c' }), { status: 200 });
+    };
+    try {
+        const result = await autobuy.claim({ provider: 'UMOCloud', account: 'a@b.c|pass', claimProxies: 'socks4://1.2.3.4:1080' });
+        assert.equal(result.ok, true);
+        assert.equal(calls.length, 1);
+        assert.equal(calls[0].url, `${autobuy.DEFAULT_URL}/claim`);
+        const body = JSON.parse(calls[0].init.body);
+        assert.equal(body.provider, 'umo');
+        assert.equal(body.account, 'a@b.c|pass');
+        assert.equal(body.claimProxies, 'socks4://1.2.3.4:1080');
+        assert.equal(calls[0].init.headers['x-api-key'], 'sk-asynctas');
+    } finally {
+        global.fetch = original;
+    }
+});
+
+test('takeAccount: gọi đúng /reg_umo và parse account', async () => {
+    const calls = [];
+    const original = global.fetch;
+    global.fetch = async url => {
+        calls.push(String(url));
+        return new Response('x@y.com|uid|tok', { status: 200 });
+    };
+    try {
+        const result = await autobuy.takeAccount('umo');
+        assert.equal(calls[0], `${autobuy.DEFAULT_URL}/reg_umo`);
+        assert.equal(result.ok, true);
+        assert.equal(result.account, 'x@y.com');
+        assert.equal(result.userId, 'uid');
+        assert.equal(result.token, 'tok');
+    } finally {
+        global.fetch = original;
+    }
+});
+
+test('takeAccount: HTTP 503 trả lỗi pool, không ném', async () => {
+    const original = global.fetch;
+    global.fetch = async () => new Response('{"ok":false,"error":"pool vs chưa có account đủ điều kiện"}', { status: 503 });
+    try {
+        const result = await autobuy.takeAccount('vs');
+        assert.equal(result.ok, false);
+        assert.match(result.message, /pool chưa có account/);
+    } finally {
+        global.fetch = original;
+    }
+});

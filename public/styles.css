@@ -3141,3 +3141,66 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
 .user-picker-meta { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
 .user-picker-meta code { font-size: 10.5px; color: var(--muted); }
 .user-picker-empty { padding: 10px; color: var(--muted); font-size: 12.5px; }
+
+/* ==================== BUY CLOUD: TAB PROVIDER ==================== */
+/* Hình chữ nhật bo nhẹ 7px (không phải pill) để dễ phân biệt tab active. */
+.cloud-provider-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+.cloud-provider-tab { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); background: transparent; color: var(--text); padding: 7px 10px; border-radius: 7px; cursor: pointer; font-size: 12.5px; font-family: inherit; }
+.cloud-provider-tab:hover { border-color: var(--border-strong); }
+.cloud-provider-tab.active { border-color: var(--accent); background: rgba(57, 245, 138, 0.12); color: var(--accent); }
+.provider-logo-icon { display: inline-flex; align-items: center; justify-content: center; color: var(--accent); }
+
+/* ==================== USER BADGE / CHAT COSMETIC ==================== */
+.user-badge { display: inline-flex; align-items: center; gap: 2px; margin-left: 5px; padding: 1px 5px; border-radius: 999px; color: var(--badge-color, #ffc107); border: 1px solid var(--badge-color, #ffc107); background: rgba(255, 255, 255, 0.06); vertical-align: middle; position: relative; }
+.user-badge svg { width: 12px; height: 12px; }
+.user-badge-crown { display: inline-flex; margin-left: -2px; }
+.user-badge-admin { box-shadow: 0 0 8px rgba(255, 193, 7, 0.35); }
+
+/* Nền khung chat theo loại badge của người đang chat. */
+#chat-conversation-view { position: relative; }
+#chat-conversation-view.chat-bg-admin::after {
+  content: '👑';
+  position: absolute;
+  left: 50%;
+  bottom: 6px;
+  transform: translateX(-50%);
+  font-size: 44px;
+  opacity: 0.3;
+  pointer-events: none;
+}
+#chat-messages.chat-bg-topup {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.02), transparent 60%);
+  box-shadow: inset 0 0 0 1px var(--chat-badge-color, #b87333);
+}
+#chat-messages.chat-bg-coin {
+  background:
+    radial-gradient(circle at 15% 15%, rgba(255, 215, 0, 0.16), transparent 45%),
+    radial-gradient(circle at 85% 80%, rgba(255, 215, 0, 0.1), transparent 40%);
+}
+#chat-messages.chat-bg-link {
+  background-image:
+    linear-gradient(rgba(255, 193, 7, 0.1) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 193, 7, 0.1) 1px, transparent 1px);
+  background-size: 24px 24px;
+  animation: chat-grid 6s linear infinite;
+}
+@keyframes chat-grid {
+  from { background-position: 0 0, 0 0; }
+  to { background-position: 24px 24px, 24px 24px; }
+}
+
+/* Hiệu ứng riêng cho từng khung tin nhắn theo badge. */
+.chat-bg-admin .chat-bubble { box-shadow: 0 0 0 1px rgba(255, 193, 7, 0.35); }
+.chat-bg-topup .chat-bubble { border-left: 3px solid var(--chat-badge-color, #b87333); }
+.chat-bg-coin .chat-bubble { box-shadow: inset 0 0 12px rgba(255, 215, 0, 0.18); }
+.chat-bg-link .chat-bubble { animation: chat-bubble-pulse 2.6s ease-in-out infinite; }
+@keyframes chat-bubble-pulse {
+  0%, 100% { box-shadow: 0 0 0 rgba(255, 193, 7, 0); }
+  50% { box-shadow: 0 0 10px rgba(255, 193, 7, 0.35); }
+}
+
+/* Tôn trọng người dùng giảm chuyển động. */
+@media (prefers-reduced-motion: reduce) {
+  #chat-messages.chat-bg-link { animation: none; }
+  .chat-bg-link .chat-bubble { animation: none; }
+}

@@ -29,6 +29,8 @@ const invites = require('./invites');
 const acapcha = require('./acapcha');
 const adminRoles = require('./admin-roles');
 const userSearch = require('./user-search');
+const autobuy = require('./autobuy');
+const badges = require('./badges');
 const { getTodayString, nextVnMidnightIso, generateUniqueLinkToken, sha256, randomId, hashPassword, verifyPassword } = require('./utils');
 
 const router = express.Router();
@@ -341,6 +343,8 @@ async function publicUser(user) {
         twofaLockedUntil: (user.twofa_lock_until && Date.parse(user.twofa_lock_until) > Date.now()) ? user.twofa_lock_until : null,
         createdAt: user.created_at,
         theme,
+        // Chỉ metadata huy hiệu (type/tier/color/label), không kèm số tiền.
+        badge: await badges.badgeFor(user),
         avatar: await discordAvatar(user.discord_id),
         background,
         youtubeUrl,
@@ -1688,37 +1692,60 @@ router.get('/api/status/cloud', ah(async (req, res) => {
 }));
 
 // ==================== DEVICE ====================
+/**
+ * VMOS có 2 backend: CTVM (cũ) và AutoBuy. Khi client không chỉ định backend
+ * (client cũ / gọi chung), luân phiên CTVM -> AutoBuy -> CTVM... để chia tải.
+ */
+let vmosBackendTurn = 0;
+function pickVmosBackend() {
+    const backend = vmosBackendTurn % 2 === 0 ? 'ctvm' : 'autobuy';
+    vmosBackendTurn++;
+    return backend;
+}
+
 router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
     const provider = String(req.body.provider || '').toUpperCase();
-    const server = req.body.server ? String(req.body.server).toUpperCase() : null;
+    const backend = String(req.body.backend || '').toLowerCase();
     const inputData = String(req.body.inputData || '').trim();
+    const claimProxies = String(req.body.claimProxies || '').trim();
 
-    if (!['UG', 'VM', 'VS'].includes(provider)) return res.status(400).json({ error: 'Provider không hợp lệ.' });
-    if (provider === 'UG' && !server) return res.status(400).json({ error: 'UGPhone cần chọn server.' });
+    // UG đã bỏ khỏi buy_device; account UG vẫn mua qua Meows ở luồng khác.
+    if (!['VM', 'VS', 'UMO'].includes(provider)) return res.status(400).json({ error: 'Provider không hợp lệ.' });
     if (!inputData) return res.status(400).json({ error: 'Nhập dữ liệu (tài khoản|mật khẩu hoặc Local Storage).' });
-    if (provider !== 'UG' && !inputData.includes('|')) return res.status(400).json({ error: 'Định dạng: tài khoản|mật khẩu' });
 
-    // VSPhone: 150 xu/lần, chỉ trừ sau khi Hanami trả thành công.
     const key = balanceKey(req.webUser);
-    const vsCost = provider === 'VS' ? (economy.snapshot().deviceCosts.VS || 100) : 0;
-    if (vsCost) {
-        const balance = await db.getCoins(key);
-        if (balance < vsCost) return res.status(400).json({ error: `Không đủ xu (cần ${vsCost}). Số dư: ${balance}.` });
-    }
+    // Giá mua cloud dùng chung cho mọi provider (mặc định 10 xu), chỉ trừ khi thành công.
+    const cost = autobuy.cloudBuyCost(economy.snapshot().deviceCosts);
+    const balance = await db.getCoins(key);
+    if (balance < cost) return res.status(400).json({ error: `Không đủ xu (cần ${cost}). Số dư: ${balance}.` });
 
-    // VMOS claim trial qua CTVM; UGPhone/VSPhone mua qua Hanami.
-    const result = provider === 'VM'
-        ? await services.claimVmosTrial(inputData)
-        : await services.buyHanami(provider, server, inputData);
-    if (!result.ok) return res.status(400).json({ error: result.message });
-    if (vsCost) await db.updateCoins(key, -vsCost);
-    await recordDevicePurchase(req.webUser, {
-        itemId: `cloud-${provider.toLowerCase()}`,
-        itemName: `${services.CLOUD_NAMES[provider]} trial`,
-        price: 0,
-        accounts: result.message,
-    });
-    res.json({ ok: true, message: result.message, provider: services.CLOUD_NAMES[provider], server });
+    if (busyUsers.has(key)) return res.status(409).json({ error: 'Bạn đang có thao tác khác, thử lại sau.' });
+    busyUsers.add(key);
+    try {
+        let result;
+        if (provider === 'VM') {
+            // 2 backend: CTVM hoặc AutoBuy; không chỉ định thì luân phiên.
+            const chosen = ['ctvm', 'autobuy'].includes(backend) ? backend : pickVmosBackend();
+            result = chosen === 'autobuy'
+                ? await autobuy.claim({ provider: 'vm', account: inputData, claimProxies })
+                : await services.claimVmosTrial(inputData);
+        } else {
+            result = await autobuy.claim({ provider: provider.toLowerCase(), account: inputData, claimProxies });
+        }
+        if (!result.ok) return res.status(400).json({ error: result.message });
+
+        const newBalance = await db.updateCoins(key, -cost);
+        const name = provider === 'VM' ? 'VMOS' : provider === 'VS' ? 'VSPhone' : 'UmoCloud';
+        await recordDevicePurchase(req.webUser, {
+            itemId: `cloud-${provider.toLowerCase()}`,
+            itemName: `${name} cloud claim`,
+            price: cost,
+            accounts: result.message,
+        });
+        res.json({ ok: true, message: result.message, provider: name, cost, newBalance });
+    } finally {
+        busyUsers.delete(key);
+    }
 }));
 
 router.post('/api/device/reg', requireAuth, ah(async (req, res) => {
@@ -1734,7 +1761,21 @@ router.post('/api/device/reg', requireAuth, ah(async (req, res) => {
 
     busyUsers.add(key);
     try {
-        const result = await services.withStockMessage(() => services.regVmosAccount());
+        // VMOS: CTVM hoặc AutoBuy. Không chỉ định backend thì luân phiên (tài liệu ở pickVmosBackend).
+        const backend = ['ctvm', 'autobuy'].includes(String(req.body.backend || '').toLowerCase())
+            ? String(req.body.backend).toLowerCase()
+            : pickVmosBackend();
+        let result;
+        try {
+            result = backend === 'autobuy'
+                ? await autobuy.takeAccount('vm')
+                : await services.withStockMessage(() => services.regVmosAccount());
+        } catch (e) {
+            return res.status(400).json({ error: e.message });
+        }
+        if (!result || result.ok === false) {
+            return res.status(400).json({ error: (result && result.message) || 'Không tạo được VMOS.' });
+        }
         const newBalance = await db.updateCoins(key, -cost);
         await recordDevicePurchase(req.webUser, {
             itemId: 'device-vmos',
@@ -1742,16 +1783,60 @@ router.post('/api/device/reg', requireAuth, ah(async (req, res) => {
             price: cost,
             accounts: result.copyText || `${result.account}|${result.password}`,
         });
-        hook('web:device:reg', { service, userKey: key, cost, newBalance });
+        hook('web:device:reg', { service, backend, userKey: key, cost, newBalance });
         res.json({
             ok: true,
             service,
+            backend,
             account: result.account,
             password: result.password,
             token: result.token || null,
             userId: result.userId || null,
             copyText: result.copyText,
             newBalance,
+        });
+    } finally {
+        busyUsers.delete(key);
+    }
+}));
+
+/** Mua account từ pool AutoBuy: vm 60, vs 150, umo 150 (giá lấy từ economy). */
+router.post('/api/device/autobuy', requireAuth, ah(async (req, res) => {
+    const provider = autobuy.normalizeProvider(req.body.provider);
+    const meta = autobuy.PROVIDER_META[provider];
+    if (!meta) return res.status(400).json({ error: 'Provider không hợp lệ.' });
+
+    const key = balanceKey(req.webUser);
+    if (busyUsers.has(key)) return res.status(409).json({ error: 'Bạn đang có thao tác khác, thử lại sau.' });
+
+    const cost = autobuy.providerCost(provider, economy.snapshot().deviceCosts);
+    const balance = await db.getCoins(key);
+    if (balance < cost) return res.status(400).json({ error: `Bạn không đủ coin (cần ${cost}). Số dư: ${balance}.` });
+
+    busyUsers.add(key);
+    try {
+        const result = await autobuy.takeAccount(provider);
+        if (!result.ok) return res.status(400).json({ error: result.message });
+        const newBalance = await db.updateCoins(key, -cost);
+        await recordDevicePurchase(req.webUser, {
+            itemId: `device-autobuy-${provider}`,
+            itemName: `${meta.label} account (AutoBuy)`,
+            price: cost,
+            accounts: result.copyText,
+        });
+        hook('web:device:autobuy', { provider, userKey: key, cost, newBalance });
+        res.json({
+            ok: true,
+            provider: meta.label,
+            kind: 'autobuy',
+            cost,
+            newBalance,
+            account: result.account,
+            password: result.password || null,
+            token: result.token || null,
+            userId: result.userId || null,
+            copyText: result.copyText,
+            message: result.message,
         });
     } finally {
         busyUsers.delete(key);
@@ -1775,31 +1860,21 @@ router.post('/api/device/meows', requireAuth, ah(async (req, res) => {
 
     busyUsers.add(key);
     try {
-        // VSPhone account: mua từ shop Hanami (/dev/create_order), chỉ trừ xu khi có account.
+        // VSPhone account: lấy từ pool AutoBuy (/reg_vs), chỉ trừ xu khi có account.
         if (provider === 'VS') {
-            const { done, accounts } = await services.withStockMessage(async () => {
-                const productId = String(process.env.HANAMI_VS_PRODUCT_ID || 'ID14').trim();
-                const shopId = String(process.env.HANAMI_VS_SHOP_ID || 'k3m9zq1p0a').trim();
-                const order = await services.buyHanamiProduct({ productId, quantity: 1, shopId });
-                if (!order.orderId) throw new Error('Hanami không trả order_id.');
-                const orderState = await services.waitHanamiOrder(order.orderId, { timeoutMs: 60000 });
-                const list = Array.isArray(orderState.accounts) ? orderState.accounts.filter(Boolean) : [];
-                if (String(orderState.status || '').toLowerCase() !== 'completed' || !list.length) {
-                    throw new Error(`Đơn Hanami ${orderState.order_id || order.orderId}: ${orderState.status || 'pending'} - chưa nhận được account.`);
-                }
-                return { done: orderState, accounts: list };
-            });
+            const result = await autobuy.takeAccount('vs');
+            if (!result.ok) return res.status(400).json({ error: result.message });
             const newBalance = await db.updateCoins(key, -cost);
             await recordDevicePurchase(req.webUser, {
-                itemId: 'device-vsphone', itemName: 'VSPhone account', price: cost, accounts: accounts.join('\n'),
+                itemId: 'device-vsphone', itemName: 'VSPhone account', price: cost, accounts: result.copyText,
             });
-            hook('web:device:vsphone', { userKey: key, cost, newBalance });
+            hook('web:device:vsphone', { userKey: key, cost, newBalance, source: 'autobuy' });
             return res.json({
-                ok: true, provider: 'VSPhone', kind: 'hanami-shop', cost, newBalance,
-                account: String(accounts[0]).split('|')[0] || null,
-                password: String(accounts[0]).split('|')[1] || null,
-                copyText: accounts.join('\n'),
-                message: done.description || 'Mua VSPhone thành công',
+                ok: true, provider: 'VSPhone', kind: 'autobuy', cost, newBalance,
+                account: result.account,
+                password: result.password || null,
+                copyText: result.copyText,
+                message: result.message,
             });
         }
         const result = await services.withStockMessage(() => services.buyMeows(provider));
@@ -2223,13 +2298,21 @@ async function decorate(rows, valueKey) {
             : key;
         return discordId ? isDiscordAdmin(discordId) : false;
     }));
-    return rows.map((r, i) => ({
-        rank: i + 1,
-        userId: String(r.user_id),
-        display: map.get(String(r.user_id)) || (String(r.user_id).startsWith('web_') ? 'Người dùng web' : `Discord ${r.user_id}`),
-        value: Number(r[valueKey]) || 0,
-        isAdmin: !!adminFlags[i],
+    const rowsOut = await Promise.all(rows.map(async (r, i) => {
+        const rowKey = String(r.user_id);
+        const owner = rowKey.startsWith('web_')
+            ? byId.find(u => `web_${u.id}` === rowKey)
+            : byDiscord.find(u => String(u.discord_id) === rowKey);
+        return {
+            rank: i + 1,
+            userId: rowKey,
+            display: map.get(rowKey) || (rowKey.startsWith('web_') ? 'Người dùng web' : `Discord ${r.user_id}`),
+            value: Number(r[valueKey]) || 0,
+            isAdmin: !!adminFlags[i],
+            badge: owner ? await badges.badgeFor(owner) : null,
+        };
     }));
+    return rowsOut;
 }
 
 router.get('/api/leaderboard/coins', requireAuth, ah(async (req, res) => {

@@ -1,0 +1,213 @@
+/**
+ * AutoBuy: gateway hợp nhất claim cloud phone (vm = VMOS, vs = VSPhone, umo = UMOCloud).
+ *
+ * - Base URL: AUTOBUY_URL (mặc định https://buffer-powdering-around.ngrok-free.dev).
+ * - API key: AUTOBUY_API_KEY -> KV `autobuy_api_key` -> mặc định `sk-asynctas` (như docs).
+ *   Header `x-api-key`.
+ * - Claim máy: POST /claim { provider, account, claimProxies? }.
+ * - Lấy account từ pool: GET /reg_vm | /reg_vs | /reg_umo (response text).
+ *
+ * Module không tự trừ xu; web.js/server.js kiểm tra số dư và chỉ trừ khi thành công.
+ */
+const db = require('./database');
+
+const DEFAULT_URL = 'https://buffer-powdering-around.ngrok-free.dev';
+const DEFAULT_API_KEY = 'sk-asynctas';
+const API_KEY_KV = 'autobuy_api_key';
+const REQUEST_TIMEOUT_MS = 60 * 1000;
+/** Giá mua cloud / dùng thử mặc định (coin), đọc từ economy deviceCosts.BUYCLOUD. */
+const CLOUD_BUY_COST = 10;
+
+const PROVIDER_META = Object.freeze({
+    vm: Object.freeze({ label: 'VMOS Cloud', economyKey: 'VM' }),
+    vs: Object.freeze({ label: 'VSPhone', economyKey: 'VSA' }),
+    umo: Object.freeze({ label: 'UmoCloud', economyKey: 'UMO' }),
+});
+
+/** Chuẩn hoá provider: vm/vs/umo, nhận thêm tên hiển thị cũ (VMOS, VSPhone, UMOCloud...). */
+function normalizeProvider(value) {
+    const raw = String(value == null ? '' : value).trim().toLowerCase();
+    if (raw === 'vm' || raw === 'vmos') return 'vm';
+    if (raw === 'vs' || raw === 'vsphone') return 'vs';
+    if (raw === 'umo' || raw === 'umocloud' || raw === 'umo cloud') return 'umo';
+    return '';
+}
+
+/** Giá 1 account theo provider từ bảng deviceCosts; fallback 60/150/150. */
+function providerCost(provider, deviceCosts = {}) {
+    const meta = PROVIDER_META[normalizeProvider(provider)];
+    if (!meta) return null;
+    const value = Number((deviceCosts || {})[meta.economyKey]);
+    if (Number.isFinite(value) && value > 0) return Math.floor(value);
+    return meta.economyKey === 'VM' ? 60 : 150;
+}
+
+/** Giá mua cloud dùng chung cho mọi provider. */
+function cloudBuyCost(deviceCosts = {}) {
+    const value = Number((deviceCosts || {}).BUYCLOUD);
+    return Number.isFinite(value) && value > 0 ? Math.floor(value) : CLOUD_BUY_COST;
+}
+
+function baseUrl() {
+    return String(process.env.AUTOBUY_URL || DEFAULT_URL).replace(/\/+$/, '');
+}
+
+async function apiKey() {
+    const env = String(process.env.AUTOBUY_API_KEY || '').trim();
+    if (env) return env;
+    try {
+        const stored = String((await db.getKv(API_KEY_KV)) || '').trim();
+        if (stored) return stored;
+    } catch (e) { /* KV lỗi: dùng mặc định */ }
+    return DEFAULT_API_KEY;
+}
+
+/** Gọi AutoBuy, trả { ok, status, text, data }. Không ném lỗi mạng. */
+async function request(path, options = {}) {
+    const key = await apiKey();
+    const headers = {
+        'x-api-key': key,
+        Accept: 'application/json',
+        // ngrok free chặn browser-probe bằng trang cảnh báo nếu thiếu header này.
+        'ngrok-skip-browser-warning': 'true',
+    };
+    const init = {
+        method: options.method || 'GET',
+        headers,
+        signal: AbortSignal.timeout(Number(options.timeoutMs) || REQUEST_TIMEOUT_MS),
+    };
+    if (options.body !== undefined) {
+        headers['Content-Type'] = 'application/json';
+        init.body = JSON.stringify(options.body);
+    }
+    const res = await fetch(baseUrl() + path, init);
+    const text = await res.text();
+    let data = null;
+    try { data = JSON.parse(text); } catch (e) { data = null; }
+    return { ok: res.ok, status: res.status, text, data };
+}
+
+const ERROR_HINTS = {
+    '3316': 'VMOS: quá nhiều người claim (IP bị giới hạn) - thử claimProxies khác.',
+    '1084': 'VSPhone: account không đủ điều kiện trial.',
+    '2019': 'VMOS: signature/captcha không hợp lệ.',
+    no_trial: 'VSPhone: không có trial offer (hết máy).',
+};
+
+/** Chuyển lỗi HTTP/JSON của AutoBuy thành message tiếng Việt. */
+function parseError(status, data, text) {
+    const code = Number(status) || 0;
+    const detail = data && (data.error || data.message)
+        ? String(data.error || data.message)
+        : String(text || '').replace(/\s+/g, ' ').trim().slice(0, 220);
+    let hint = '';
+    for (const [needle, message] of Object.entries(ERROR_HINTS)) {
+        if (detail.includes(needle)) { hint = ` ${message}`; break; }
+    }
+    if (code === 401) return 'AutoBuy: API key không hợp lệ.';
+    if (code === 503) return `AutoBuy: pool chưa có account đủ điều kiện${detail ? ` (${detail})` : ''}.${hint}`;
+    if (code === 500) return `AutoBuy: lỗi provider${detail ? ` (${detail})` : ''}.${hint}`;
+    if (code === 400) return `AutoBuy: yêu cầu không hợp lệ${detail ? ` (${detail})` : ''}.`;
+    if (code === 404) return `AutoBuy: không tìm thấy tài nguyên${detail ? ` (${detail})` : ''}.`;
+    return `AutoBuy lỗi${code ? ` HTTP ${code}` : ''}${detail ? `: ${detail}` : ''}.${hint}`;
+}
+
+/**
+ * Parse response text của /reg_*:
+ * - vm/vs: `email|password`
+ * - umo: `email|userId|token`
+ * - lỗi: JSON `{ ok:false, error }`.
+ */
+function parseAccountText(text, provider = '') {
+    const raw = String(text == null ? '' : text).trim();
+    if (!raw) return { ok: false, message: 'AutoBuy trả về dữ liệu rỗng.' };
+    if (raw.startsWith('{')) {
+        try {
+            const data = JSON.parse(raw);
+            if (data && data.ok === false) return { ok: false, message: parseError(503, data, raw) };
+            if (data && data.account) {
+                const parts = String(data.account).split('|');
+                return { ok: true, account: parts[0], password: parts[1] || '', copyText: String(data.account), raw };
+            }
+        } catch (e) { /* không phải JSON hợp lệ: coi như text */ }
+    }
+    const parts = raw.split('|').map(part => part.trim());
+    if (parts.length < 2 || !parts[0]) {
+        return { ok: false, message: `AutoBuy trả dữ liệu không hợp lệ: ${raw.slice(0, 120)}` };
+    }
+    const p = normalizeProvider(provider);
+    if (p === 'umo' && parts.length >= 3) {
+        return { ok: true, account: parts[0], userId: parts[1], token: parts[2], copyText: raw, raw };
+    }
+    return { ok: true, account: parts[0], password: parts[1], copyText: raw, raw };
+}
+
+/** Claim 1 máy cloud cho account qua POST /claim. */
+async function claim({ provider, account, claimProxies = '' } = {}) {
+    const p = normalizeProvider(provider);
+    if (!p) return { ok: false, message: 'Provider AutoBuy không hợp lệ.' };
+    const acc = String(account || '').trim();
+    if (!acc) return { ok: false, message: 'Thiếu tài khoản để claim.' };
+    const body = { provider: p, account: acc };
+    if (claimProxies) body.claimProxies = String(claimProxies);
+    try {
+        const res = await request('/claim', { method: 'POST', body });
+        if (!res.ok || (res.data && res.data.ok === false)) {
+            return { ok: false, status: res.status, message: parseError(res.status, res.data, res.text) };
+        }
+        const data = res.data || {};
+        const service = data.service || PROVIDER_META[p].label;
+        return {
+            ok: true,
+            provider: p,
+            data,
+            message: `${service} claim thành công${data.email ? ` (${data.email})` : ''}.`,
+            raw: res.text,
+        };
+    } catch (e) {
+        return { ok: false, message: `AutoBuy không kết nối được: ${e.message}` };
+    }
+}
+
+/** Lấy 1 account đủ điều kiện khỏi pool qua GET /reg_vm|/reg_vs|/reg_umo. */
+async function takeAccount(provider) {
+    const p = normalizeProvider(provider);
+    if (!p) return { ok: false, message: 'Provider AutoBuy không hợp lệ.' };
+    const path = p === 'vm' ? '/reg_vm' : p === 'vs' ? '/reg_vs' : '/reg_umo';
+    try {
+        const res = await request(path);
+        if (!res.ok) return { ok: false, status: res.status, message: parseError(res.status, res.data, res.text) };
+        const parsed = parseAccountText(res.text, p);
+        if (!parsed.ok) return parsed;
+        return { ...parsed, provider: p, data: res.data || null, message: `${PROVIDER_META[p].label} account sẵn sàng.` };
+    } catch (e) {
+        return { ok: false, message: `AutoBuy không kết nối được: ${e.message}` };
+    }
+}
+
+/** Trạng thái dịch vụ AutoBuy (active/queued/pool...). */
+async function health() {
+    try {
+        const res = await request('/health');
+        if (!res.ok) return { ok: false, status: res.status, message: parseError(res.status, res.data, res.text) };
+        return { ok: true, data: res.data || {}, raw: res.text };
+    } catch (e) {
+        return { ok: false, message: `AutoBuy không kết nối được: ${e.message}` };
+    }
+}
+
+module.exports = {
+    DEFAULT_URL,
+    DEFAULT_API_KEY,
+    API_KEY_KV,
+    CLOUD_BUY_COST,
+    PROVIDER_META,
+    normalizeProvider,
+    providerCost,
+    cloudBuyCost,
+    parseError,
+    parseAccountText,
+    claim,
+    takeAccount,
+    health,
+};

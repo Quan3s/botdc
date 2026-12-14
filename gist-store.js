@@ -5,7 +5,7 @@
  *   link 7 ngày (`gist_links`), mỗi gist 1 file JSON.
  * - Không có token   -> fallback file JSON cục bộ trong ./data (dev/demo).
  *
- * Mặc định: đơn/link giữ 7 ngày, chat giữ 30 ngày. Không log nội dung chat/order.
+ * Mặc định: đơn/link giữ 7 ngày, chat giữ 15 ngày. Không log nội dung chat/order.
  */
 const fs = require('fs');
 const path = require('path');
@@ -13,7 +13,7 @@ const db = require('./database');
 const github = require('./github');
 
 const KINDS = {
-    chat: { kv: 'gist_chat', file: 'asynctas-chat.json', days: 30, field: 'messages', local: 'gist-chat.json' },
+    chat: { kv: 'gist_chat', file: 'asynctas-chat.json', days: 15, field: 'messages', local: 'gist-chat.json' },
     orders: { kv: 'gist_orders', file: 'asynctas-orders.json', days: 7, field: 'orders', local: 'gist-orders.json' },
     links: { kv: 'gist_links', file: 'asynctas-links.json', days: 7, field: 'links', local: 'gist-links.json' },
     // Trạng thái VMOS + VSPhone do job nền ghi mỗi 5 phút; web/bot chỉ đọc làm fallback.
@@ -201,9 +201,16 @@ async function pruneOld(namespace, dateField = 'createdAt', days = 7) {
 }
 
 // ==================== CHAT ====================
+/**
+ * Đọc chat còn hạn (15 ngày). Ghi thì prune thật trong addMessage;
+ * đọc chỉ lọc để không phải ghi Gist mỗi lần xem.
+ */
 async function listMessages() {
     const data = await read('chat');
-    return data.messages.slice().sort((a, b) => timestamp(a) - timestamp(b));
+    const days = config('chat').days;
+    const cutoff = days ? Date.now() - days * 86400000 : 0;
+    const rows = (data.messages || []).filter(m => !cutoff || !timestamp(m) || timestamp(m) >= cutoff);
+    return rows.slice().sort((a, b) => timestamp(a) - timestamp(b));
 }
 
 async function listConversation(meId, partnerId) {

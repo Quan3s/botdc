@@ -611,15 +611,36 @@ function renderIcons(root = document) {
 
 function renderProviderLogos(root = document) {
   $$('[data-provider-logo]', root).forEach(el => {
+    if (el.querySelector('.provider-logo')) return;
     const src = DEVICE_LOGOS[el.dataset.providerLogo];
-    if (!src || el.querySelector('.provider-logo')) return;
-    const img = document.createElement('img');
-    img.className = 'provider-logo';
-    img.src = src;
-    img.alt = '';
-    img.loading = 'lazy';
-    el.insertBefore(img, el.firstChild);
+    if (src) {
+      const img = document.createElement('img');
+      img.className = 'provider-logo';
+      img.src = src;
+      img.alt = '';
+      img.loading = 'lazy';
+      el.insertBefore(img, el.firstChild);
+      return;
+    }
+    // Chưa có logo chính thức (vd UMO): dùng icon cloud có sẵn trong icons.js.
+    const span = document.createElement('span');
+    span.className = 'provider-logo provider-logo-icon';
+    span.innerHTML = icon('cloud', 16);
+    el.insertBefore(span, el.firstChild);
   });
+}
+
+/**
+ * Huy hiệu cạnh tên user (admin / topup tier / top1 coin / top1 link).
+ * Server là nguồn sự thật: client chỉ đọc metadata { type, tier, color, label, crown }.
+ */
+function userBadgeHtml(user) {
+  const badge = user && user.badge;
+  if (!badge || !badge.type) return '';
+  const color = badge.color || '#ffc107';
+  const iconName = badge.type === 'admin' ? 'admin' : badge.type === 'link_top1' ? 'leaderboard' : 'coin';
+  const crown = badge.type === 'admin' || badge.type === 'coin_top1' || badge.type === 'link_top1' || badge.crown;
+  return `<span class="user-badge user-badge-${esc(badge.type)}${crown ? ' crowned' : ''}" title="${esc(badge.label || '')}" style="--badge-color:${esc(color)}">${icon(iconName, 12)}${crown ? `<span class="user-badge-crown">${icon('star-filled', 8)}</span>` : ''}</span>`;
 }
 
 function labelButton(btn, key, vars) {
@@ -969,6 +990,8 @@ function applyUser() {
   setText('#hero-balance', num(u.balance));
   setText('#hero-name', u.username);
   setText('#user-name', u.username);
+  const topBadge = $('#user-badge-top');
+  if (topBadge) topBadge.innerHTML = userBadgeHtml(u);
   setText('#user-initial', (u.username[0] || 'U').toUpperCase());
 
   const heroAcoin = $('#hero-acoin');
@@ -1002,6 +1025,8 @@ function applyUser() {
   const adminAvatar = $('#admin-user-avatar');
   if (adminAvatar) adminAvatar.innerHTML = u.avatar ? `<img src="${esc(u.avatar)}" alt="" />` : short;
   setText('#profile-username', u.username);
+  const profileBadge = $('#profile-badge');
+  if (profileBadge) profileBadge.innerHTML = userBadgeHtml(u);
   setText('#profile-balance', t('profile.coinUnit', { amount: num(u.balance) }));
   setText('#profile-discord', u.linked ? t('profile.linked', { id: u.discordId }) : t('profile.notLinked'));
   const managerRoles = Array.isArray(u.adminRoles) ? u.adminRoles : [];
@@ -1104,6 +1129,12 @@ function updateSellerChrome() {
   const seller = isSeller();
   const avatarSeller = $('#avatar-seller');
   if (avatarSeller) labelButton(avatarSeller, seller ? 'nav.seller' : 'topbar.sellerRequest');
+  // Nút cạnh tiêu đề User Shop: chưa seller -> đăng ký, đã seller -> mở dashboard.
+  const shopSellerBtn = $('#user-shop-seller-btn');
+  if (shopSellerBtn) {
+    labelButton(shopSellerBtn, seller ? 'seller.dashboardBtn' : 'seller.registerBtn');
+    shopSellerBtn.onclick = () => switchView('seller');
+  }
 }
 
 /** Sidebar của seller thay hẳn sidebar home khi đang ở view seller. */
@@ -1111,7 +1142,7 @@ function setActiveSellerTab(name) {
   $$('#seller-nav .nav-item').forEach(n => n.classList.toggle('active', n.dataset.sellerTab === name));
 }
 
-const LEADERBOARD_VIEWS = ['leaderboard', 'topup-leaderboard', 'invite-leaderboard'];
+const LEADERBOARD_VIEWS = ['leaderboard', 'topup-leaderboard', 'invite-leaderboard', 'gmail-leaderboard'];
 const TASK_VIEWS = ['tasks', 'google'];
 
 /** Mở/đóng một ngăn kéo trên sidebar. */
@@ -1272,7 +1303,8 @@ const VIEW_TITLE_KEYS = {
   google: 'nav.google',
   giftcode: 'nav.giftcode', invite: 'nav.invite', topup: 'nav.topup',
   leaderboard: 'lb.coins', 'topup-leaderboard': 'nav.topupLeaderboard',
-  'invite-leaderboard': 'nav.inviteLeaderboard', transfer: 'nav.transfer',
+  'invite-leaderboard': 'nav.inviteLeaderboard', 'gmail-leaderboard': 'nav.gmailLeaderboard',
+  transfer: 'nav.transfer',
   orders: 'nav.orders', seller: 'nav.seller', profile: 'nav.profile',
   admin: 'nav.admin', messages: 'chat.title',
 };
@@ -3033,30 +3065,44 @@ $('#export-revenue-btn').addEventListener('click', () => {
 });
 
 // ==================== BUY DEVICE / TASKS / STATUS / GIFTS / LB / TRANSFER ====================
+/** Tab Buy Cloud đang chọn: provider + backend (VM có CTVM/AutoBuy). */
+function cloudSelection() {
+  const tab = $('#cloud-provider-tabs .cloud-provider-tab.active');
+  return {
+    provider: String((tab && tab.dataset.cloudProvider) || 'VM').toUpperCase(),
+    backend: String((tab && tab.dataset.cloudBackend) || 'ctvm').toLowerCase(),
+  };
+}
+
 function syncCloudMode() {
-  const provider = $('#cloud-provider').value;
-  $('#cloud-server-wrap').classList.toggle('hidden', provider !== 'UG');
-  labelButton($('#cloud-buy-btn'), 'device.buyCloud');
   const input = $('#cloud-input');
+  if (!input) return;
   input.setAttribute('data-i18n-placeholder', 'device.dataPlaceholder');
   input.placeholder = t('device.dataPlaceholder');
 }
 
-$('#cloud-provider').addEventListener('change', syncCloudMode);
+$$('#cloud-provider-tabs .cloud-provider-tab').forEach(tab => tab.addEventListener('click', () => {
+  $$('#cloud-provider-tabs .cloud-provider-tab').forEach(item => {
+    item.classList.toggle('active', item === tab);
+    item.setAttribute('aria-selected', String(item === tab));
+  });
+  syncCloudMode();
+}));
 syncCloudMode();
 
 $('#cloud-buy-btn').addEventListener('click', async e => {
   const btn = e.currentTarget;
   btn.disabled = true;
   const box = $('#cloud-result');
-  const provider = $('#cloud-provider').value;
+  const { provider, backend } = cloudSelection();
   try {
     const data = await api('/api/device/buycloud', {
       method: 'POST',
-      body: JSON.stringify({ provider, server: $('#cloud-server').value, inputData: $('#cloud-input').value }),
+      body: JSON.stringify({ provider, backend, inputData: $('#cloud-input').value }),
     });
     box.className = 'result-box';
-    setText(box, t('device.success', { provider: data.provider, message: data.message }));
+    setText(box, t('device.success', { provider: data.provider, message: `${data.message} (-${num(data.cost)} xu)` }));
+    await refreshUser();
   } catch (err) { box.className = 'result-box error'; setText(box, err.message); }
   finally { box.classList.remove('hidden'); btn.disabled = false; }
 });
@@ -3065,7 +3111,7 @@ $$('[data-reg]').forEach(btn => btn.addEventListener('click', async () => {
   const box = $('#reg-result');
   btn.disabled = true;
   try {
-    const data = await api('/api/device/reg', { method: 'POST', body: JSON.stringify({ service: btn.dataset.reg }) });
+    const data = await api('/api/device/reg', { method: 'POST', body: JSON.stringify({ service: btn.dataset.reg, backend: btn.dataset.backend || '' }) });
     box.className = 'result-box';
     box.innerHTML = `
       <div>${esc(data.service.toUpperCase())} · ${esc(t('topbar.coinShort'))} 10 ${esc(t('common.yes'))}</div>
@@ -3185,6 +3231,33 @@ $$('[data-meows]').forEach(btn => btn.addEventListener('click', async () => {
     $('#meows-copy').addEventListener('click', ev => copyText(data.copyText, ev.currentTarget));
     $('#meows-copy-pass')?.addEventListener('click', ev => copyText(`${data.account}|${data.password}`, ev.currentTarget));
     $('#meows-copy-script')?.addEventListener('click', ev => copyText(data.injectSnippet, ev.currentTarget));
+    await refreshUser();
+  } catch (err) { box.className = 'result-box error'; setText(box, err.message); box.classList.remove('hidden'); }
+  finally { btn.disabled = false; }
+}));
+
+// Mua account từ pool AutoBuy (VMOS / VSPhone / UmoCloud), giá lấy theo provider.
+$$('[data-autobuy]').forEach(btn => btn.addEventListener('click', async () => {
+  const provider = btn.dataset.autobuy;
+  const box = $('#meows-result');
+  const economyKey = provider === 'vm' ? 'VM' : provider === 'vs' ? 'VSA' : 'UMO';
+  const name = provider === 'vm' ? 'VMOS' : provider === 'vs' ? 'VSPhone' : 'UmoCloud';
+  const cost = Number((state.deviceCosts || {})[economyKey]) || (provider === 'vm' ? 60 : 150);
+  if (!window.confirm(t('device.confirmQuick', { name, cost: num(cost) }))) return;
+  btn.disabled = true;
+  try {
+    const data = await api('/api/device/autobuy', { method: 'POST', body: JSON.stringify({ provider }) });
+    box.className = 'result-box';
+    box.innerHTML = `
+      <div>${esc(data.provider || name)} · ${esc(t('device.newBalance', { amount: num(data.newBalance) }))}</div>
+      ${data.account ? `<div>${esc(data.account)}</div>` : ''}
+      ${data.password ? `<div>${esc(data.password)}</div>` : ''}
+      ${data.userId ? `<div>${esc(t('device.userIdLabel'))}: <code>${esc(data.userId)}</code></div>` : ''}
+      ${data.token ? `<div>${esc(t('device.tokenLabel'))}: <code>${esc(data.token)}</code></div>` : ''}
+      <div class="accounts-box">${esc(data.copyText || '')}</div>
+      <div class="copy-row"><button class="btn btn-soft btn-sm" id="autobuy-copy">${icon('copy', 14)}<span>${esc(t('shop.copyAll'))}</span></button></div>`;
+    box.classList.remove('hidden');
+    $('#autobuy-copy')?.addEventListener('click', ev => copyText(data.copyText, ev.currentTarget));
     await refreshUser();
   } catch (err) { box.className = 'result-box error'; setText(box, err.message); box.classList.remove('hidden'); }
   finally { btn.disabled = false; }
@@ -3755,21 +3828,12 @@ async function loadLeaderboard(view = state.view) {
     catch (err) { root.innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
     return;
   }
-
-  const root = $('#lb-list');
-  const note = $('#lb-note');
-  const banner = $('#lb-rewards');
-  // Top nạp / Giới thiệu đã có mục riêng: bảng tổng chỉ giữ Coin, ACOIN, Gmail, link.
-  const MAIN_LB_TABS = ['coins', 'acoin', 'gmail', 'week', 'all'];
-  if (!MAIN_LB_TABS.includes(state.lbTab)) state.lbTab = 'coins';
-  root.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
-  note.classList.add('hidden');
-  banner.classList.add('hidden');
-  $$('#view-leaderboard [data-lb]').forEach(x => x.classList.toggle('active', x.dataset.lb === state.lbTab));
-  try {
-    if (state.lbTab === 'coins') { const data = await api('/api/leaderboard/coins'); renderLb(root, data.leaderboard, t('lb.coins')); return; }
-    if (state.lbTab === 'acoin') { const data = await api('/api/leaderboard/acoin'); renderLb(root, data.leaderboard, t('lb.acoinUnit')); return; }
-    if (state.lbTab === 'gmail') {
+  if (view === 'gmail-leaderboard') {
+    const root = $('#lb-gmail-list');
+    const note = $('#lb-gmail-note');
+    root.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
+    note.classList.add('hidden');
+    try {
       const data = await api('/api/leaderboard/gmail');
       setText(note, t('lb.gmailNote', {
         reward: num(data.weeklyReward || 2000),
@@ -3779,8 +3843,23 @@ async function loadLeaderboard(view = state.view) {
       }));
       note.classList.remove('hidden');
       renderLb(root, data.leaderboard, t('lb.gmailUnit'));
-      return;
-    }
+    } catch (err) { root.innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+    return;
+  }
+
+  const root = $('#lb-list');
+  const note = $('#lb-note');
+  const banner = $('#lb-rewards');
+  // Top nạp / Giới thiệu đã có mục riêng: bảng tổng chỉ giữ Coin, ACOIN, Gmail, link.
+  const MAIN_LB_TABS = ['coins', 'acoin', 'week', 'all'];
+  if (!MAIN_LB_TABS.includes(state.lbTab)) state.lbTab = 'coins';
+  root.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
+  note.classList.add('hidden');
+  banner.classList.add('hidden');
+  $$('#view-leaderboard [data-lb]').forEach(x => x.classList.toggle('active', x.dataset.lb === state.lbTab));
+  try {
+    if (state.lbTab === 'coins') { const data = await api('/api/leaderboard/coins'); renderLb(root, data.leaderboard, t('lb.coins')); return; }
+    if (state.lbTab === 'acoin') { const data = await api('/api/leaderboard/acoin'); renderLb(root, data.leaderboard, t('lb.acoinUnit')); return; }
     if (state.lbTab === 'week') {
       const data = await api('/api/leaderboard/links/week');
       setText(note, t('tasks.weekPeriod', { period: data.period || '—' }));
@@ -3802,7 +3881,7 @@ function renderLb(root, rows, unit) {
   root.innerHTML = rows.map(r => `
     <div class="lb-row ${r.rank <= 3 ? `top${r.rank}` : ''}">
       <span class="lb-rank">${num(r.rank)}</span>
-      <span class="lb-name">${esc(r.display)}${r.isAdmin ? adminCrown() : ''}</span>
+      <span class="lb-name">${esc(r.display)}${r.isAdmin ? adminCrown() : ''}${userBadgeHtml(r)}</span>
       <span class="lb-value">${num(r.value)} ${esc(unit)}</span>
     </div>`).join('');
 }
@@ -4442,10 +4521,13 @@ async function loadAdminEconomy() {
     $('#admin-reward-ouo').value = c.linkRewards.ouo;
     $('#admin-reward-2ktraffic').value = c.linkRewards['2ktraffic'];
     $('#admin-cost-vm').value = c.deviceCosts.VM;
+    $('#admin-cost-vsa').value = c.deviceCosts.VSA;
+    $('#admin-cost-vs').value = c.deviceCosts.VS;
     $('#admin-cost-vsvip').value = c.deviceCosts.VSVIP;
     $('#admin-cost-vs11h').value = c.deviceCosts.VS11H;
     $('#admin-cost-umo').value = c.deviceCosts.UMO;
     $('#admin-cost-ug').value = c.deviceCosts.UG;
+    $('#admin-cost-buycloud').value = c.deviceCosts.BUYCLOUD;
     $('#admin-topup-fee-bank').value = c.topupFees.bank;
     $('#admin-topup-fee-card').value = c.topupFees.card;
     if ($('#admin-reward-google')) $('#admin-reward-google').value = c.googleReward;
@@ -4474,10 +4556,13 @@ function readEconomyForm() {
     },
     deviceCosts: {
       VM: Math.max(1, Number($('#admin-cost-vm').value) || 60),
+      VSA: Math.max(1, Number($('#admin-cost-vsa').value) || 150),
+      VS: Math.max(1, Number($('#admin-cost-vs').value) || 100),
       VSVIP: Math.max(1, Number($('#admin-cost-vsvip').value) || 150),
       VS11H: Math.max(1, Number($('#admin-cost-vs11h').value) || 400),
       UMO: Math.max(1, Number($('#admin-cost-umo').value) || 150),
       UG: Math.max(1, Number($('#admin-cost-ug').value) || 490),
+      BUYCLOUD: Math.max(1, Number($('#admin-cost-buycloud').value) || 10),
     },
     topupFees: {
       bank: readFee('#admin-topup-fee-bank', economyDefaults.topupFees.bank),
@@ -4611,6 +4696,28 @@ async function loadAdminTopupOrders() {
 
 $('#admin-topup-refresh')?.addEventListener('click', () => loadAdminTopupOrders());
 
+async function loadSellerSettings() {
+  const input = $('#admin-seller-limit');
+  if (!input) return;
+  const data = await api('/api/admin/sellers/settings');
+  input.value = Number(data.maxSellers || 0);
+}
+
+$('#admin-seller-limit-save')?.addEventListener('click', async () => {
+  const box = $('#admin-seller-limit-result');
+  try {
+    const maxSellers = Math.max(0, Number($('#admin-seller-limit').value) || 0);
+    const data = await api('/api/admin/sellers/settings', { method: 'POST', body: JSON.stringify({ maxSellers }) });
+    if (box) {
+      box.className = 'result-box';
+      setText(box, t('admin.sellerLimitSaved', { count: num(data.maxSellers) }));
+      box.classList.remove('hidden');
+    }
+  } catch (err) {
+    if (box) { box.className = 'result-box error'; setText(box, err.message); box.classList.remove('hidden'); }
+  }
+});
+
 async function loadAdminMarket() {
   const perms = managerPermissions();
   const full = isAdmin();
@@ -4638,7 +4745,10 @@ async function loadAdminMarket() {
       sellersRoot.innerHTML = sellers.length ? sellers.map(s => `
         <div class="mini-row">
           <span>${icon('seller', 14)} ${esc(s.display || s.username || s.userId || s.id)} <span class="pill">${esc(statusLabel(s.status))}</span></span>
+          <span>
           ${s.status === 'pending' ? `<button class="btn btn-soft btn-sm" data-approve-seller="${esc(s.id || s.userId || s.discordId)}">${icon('check', 13)}<span>${esc(t('admin.approve'))}</span></button>` : ''}
+          ${s.status === 'pending' ? `<button class="btn btn-danger btn-sm" data-reject-seller="${esc(s.id || s.userId || s.discordId)}">${icon('close', 13)}<span>${esc(t('admin.reject'))}</span></button>` : ''}
+          </span>
         </div>`).join('') : `<div class="empty">${esc(t('admin.noPending'))}</div>`;
       $$('[data-approve-seller]', sellersRoot).forEach(btn => btn.addEventListener('click', async () => {
         try {
@@ -4647,6 +4757,16 @@ async function loadAdminMarket() {
           loadAdminMarket();
         } catch (err) { toast(err.message, 'error'); }
       }));
+      $$('[data-reject-seller]', sellersRoot).forEach(btn => btn.addEventListener('click', async () => {
+        const reason = window.prompt(t('admin.sellerRejectReason'), '');
+        if (reason === null) return;
+        try {
+          await api(`/api/admin/sellers/${encodeURIComponent(btn.dataset.rejectSeller)}/reject`, { method: 'POST', body: JSON.stringify({ reason }) });
+          toast(t('admin.sellerRejected'));
+          loadAdminMarket();
+        } catch (err) { toast(err.message, 'error'); }
+      }));
+      loadSellerSettings().catch(() => {});
     } catch (err) { sellersRoot.innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
   }
 
@@ -5439,11 +5559,27 @@ $('#chat-toggle').addEventListener('click', e => { e.stopPropagation(); closeAva
 $('#chat-close').addEventListener('click', closeChatPanel);
 $('#chat-back').addEventListener('click', () => {
   state.chat.with = null;
+  applyChatBadge(null);
   $('#chat-conversation-view').classList.add('hidden');
   $('#chat-contacts-view').classList.remove('hidden');
   renderChatContacts();
 });
-$('#chat-contact-search').addEventListener('input', renderChatContacts);
+// Tìm trong danh bạ + tìm user bất kỳ (kể cả không phải seller) để bắt đầu chat.
+let chatSearchTimer = null;
+let chatSearchResults = [];
+$('#chat-contact-search').addEventListener('input', () => {
+  const q = String($('#chat-contact-search').value || '').trim();
+  clearTimeout(chatSearchTimer);
+  if (q.length < 2) { chatSearchResults = []; renderChatContacts(); return; }
+  renderChatContacts();
+  chatSearchTimer = setTimeout(async () => {
+    try {
+      const data = await api(`/api/messages/search?q=${encodeURIComponent(q)}`);
+      chatSearchResults = data.users || [];
+    } catch (e) { chatSearchResults = []; }
+    renderChatContacts();
+  }, 250);
+});
 $('#chat-form').addEventListener('submit', e => { e.preventDefault(); sendChatMessage(); });
 
 function toggleChatPanel() { if (state.chat.open) closeChatPanel(); else openChatPanel(); }
@@ -5501,13 +5637,19 @@ function renderChatContacts() {
   const root = $('#chat-contacts');
   if (!root) return;
   const q = ($('#chat-contact-search').value || '').toLowerCase();
-  const list = state.chat.contacts.filter(c => String(c.display || c.userId).toLowerCase().includes(q));
+  const contacts = state.chat.contacts.filter(c => String(c.display || c.userId).toLowerCase().includes(q));
+  // Kết quả tìm user chưa nằm trong danh bạ: hiện thêm để bắt đầu chat mới.
+  const known = new Set(state.chat.contacts.map(c => String(c.userId)));
+  const found = chatSearchResults
+    .filter(u => !known.has(String(u.userId)))
+    .map(u => ({ userId: String(u.userId), display: u.username || u.userId, lastMessage: t('chat.startNew'), unread: 0 }));
+  const list = [...contacts, ...found];
   if (!list.length) { root.innerHTML = `<div class="empty">${esc(t('chat.noContacts'))}</div>`; return; }
   root.innerHTML = list.map(c => `
     <button class="chat-contact${state.chat.with === c.userId ? ' active' : ''}" data-chat-user="${esc(c.userId)}" type="button">
       <span class="chat-avatar">${icon('user', 18)}</span>
       <span class="chat-contact-info">
-        <b>${esc(c.display || c.userId)}${c.isAdmin ? adminCrown() : ''}</b>
+        <b>${esc(c.display || c.userId)}${c.isAdmin ? adminCrown() : ''}${userBadgeHtml(c)}</b>
         <small>${esc(c.lastMessage || '')}</small>
       </span>
       ${Number(c.unread) > 0 ? `<span class="contact-unread">${num(c.unread)}</span>` : ''}
@@ -5518,14 +5660,35 @@ function renderChatContacts() {
   }));
 }
 
+/** Nền + hiệu ứng khung chat theo badge của người đang chat (CSS class, tôn trọng reduced-motion). */
+function applyChatBadge(badge) {
+  const targets = [$('#chat-conversation-view'), $('#chat-messages')].filter(Boolean);
+  for (const el of targets) {
+    el.classList.remove('chat-bg-admin', 'chat-bg-coin', 'chat-bg-link', 'chat-bg-topup');
+    el.style.removeProperty('--chat-badge-color');
+    if (!badge || !badge.type) continue;
+    if (badge.type === 'admin') el.classList.add('chat-bg-admin');
+    else if (badge.type === 'coin_top1') el.classList.add('chat-bg-coin');
+    else if (badge.type === 'link_top1') el.classList.add('chat-bg-link');
+    else if (badge.type === 'topup') {
+      el.classList.add('chat-bg-topup');
+      el.style.setProperty('--chat-badge-color', badge.color || '#b87333');
+    }
+  }
+}
+
 function openChatWith(userId, display) {
   if (!userId) { toast(t('chat.noContacts'), 'error'); return; }
   state.chat.with = userId;
   state.chat.display = display || userId;
   const contact = state.chat.contacts.find(c => String(c.userId) === String(userId));
   state.chat.withAdmin = !!(contact && contact.isAdmin);
+  const badge = (contact && contact.badge)
+    || ((chatSearchResults.find(u => String(u.userId) === String(userId)) || {}).badge)
+    || null;
   const label = $('#chat-with-label');
-  if (label) label.innerHTML = `${esc(state.chat.display)}${state.chat.withAdmin ? adminCrown() : ''}`;
+  if (label) label.innerHTML = `${esc(state.chat.display)}${state.chat.withAdmin ? adminCrown() : ''}${userBadgeHtml({ badge })}`;
+  applyChatBadge(badge);
   $('#chat-contacts-view').classList.add('hidden');
   $('#chat-conversation-view').classList.remove('hidden');
   openChatPanel();
