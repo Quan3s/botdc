@@ -25,9 +25,9 @@ const DEFAULTS = Object.freeze({
     }),
     // Phần trăm khấu trừ theo phương thức nạp: 10k -> 9000 xu (bank), 8000 xu (card).
     topupFees: Object.freeze({ bank: 10, card: 20 }),
-    // Rút tiền: withdrawRate = số coin cho mỗi 10.000đ (mặc định bằng bankRate 9000),
-    // withdrawFee = % phí tính trên giá trị quy đổi.
-    withdrawRate: 9000,
+    // Rút tiền: withdrawRate = số coin cho mỗi 10.000đ (mặc định 10000 = 1 coin/1đ,
+    // tức rút 50.000đ cần 50.000 coin + 10% phí = 55.000 coin), withdrawFee = % phí.
+    withdrawRate: 10000,
     withdrawFee: 10,
     googleReward: 2000,
     coinPerAcoin: 1000,
