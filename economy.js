@@ -25,6 +25,10 @@ const DEFAULTS = Object.freeze({
     }),
     // Phần trăm khấu trừ theo phương thức nạp: 10k -> 9000 xu (bank), 8000 xu (card).
     topupFees: Object.freeze({ bank: 10, card: 20 }),
+    // Rút tiền: withdrawRate = số coin cho mỗi 10.000đ (mặc định bằng bankRate 9000),
+    // withdrawFee = % phí tính trên giá trị quy đổi.
+    withdrawRate: 9000,
+    withdrawFee: 10,
     googleReward: 2000,
     coinPerAcoin: 1000,
 });
@@ -60,6 +64,8 @@ function normalize(raw = {}) {
     for (const [method, fallback] of Object.entries(DEFAULTS.topupFees)) {
         out.topupFees[method] = feePercent(raw.topupFees && raw.topupFees[method], fallback);
     }
+    if (raw.withdrawRate != null) out.withdrawRate = positiveInt(raw.withdrawRate, DEFAULTS.withdrawRate);
+    if (raw.withdrawFee != null) out.withdrawFee = feePercent(raw.withdrawFee, DEFAULTS.withdrawFee);
     if (raw.googleReward != null) out.googleReward = positiveInt(raw.googleReward, DEFAULTS.googleReward);
     if (raw.coinPerAcoin != null) out.coinPerAcoin = positiveInt(raw.coinPerAcoin, DEFAULTS.coinPerAcoin);
     return out;

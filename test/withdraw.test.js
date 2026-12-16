@@ -1,0 +1,143 @@
+const { test, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+// DB tạm để test không ghi vào data/local-db.json (database.js đọc env lúc require).
+const TMP_DB = path.join(os.tmpdir(), `withdraw-test-${process.pid}-${Date.now()}.json`);
+process.env.LOCAL_DB_FILE = TMP_DB;
+
+const withdraw = require('../withdraw');
+const db = require('../database');
+
+after(() => {
+    try { fs.rmSync(TMP_DB, { force: true }); } catch (e) { /* ignore */ }
+});
+
+const user = (id) => ({ id: `u-${id}`, username: `User${id}` });
+const key = (id) => `web-u-${id}`;
+
+async function resetWithdraw() {
+    await db.setKv(withdraw.REQUESTS_KEY, '[]');
+    await db.setKv(withdraw.DENOMINATIONS_KEY, JSON.stringify([50000]));
+    await db.setKv(withdraw.MAX_SLOTS_KEY, '10');
+}
+
+async function fund(id, coins) {
+    const current = await db.getCoins(key(id));
+    if (coins > current) await db.updateCoins(key(id), coins - current);
+    return db.getCoins(key(id));
+}
+
+// ==================== QUY ĐỔI / PHÍ ====================
+
+test('quy đổi: coin = ceil(vnd/10000*rate), phí 10% cộng thêm', () => {
+    const r = withdraw.computeWithdraw(50000, { rate: 9000, feePercent: 10 });
+    assert.equal(r.value, 45000);
+    assert.equal(r.fee, 4500);
+    assert.equal(r.coins, 49500);
+
+    const r2 = withdraw.computeWithdraw(100000, { rate: 9000, feePercent: 10 });
+    assert.equal(r2.value, 90000);
+    assert.equal(r2.fee, 9000);
+    assert.equal(r2.coins, 99000);
+
+    // Làm tròn lên khi lẻ.
+    const r3 = withdraw.computeWithdraw(50000, { rate: 9001, feePercent: 10 });
+    assert.equal(r3.value, Math.ceil(5 * 9001));
+    assert.equal(r3.fee, Math.ceil(r3.value * 0.1));
+});
+
+test('email: chuẩn hoá lowercase và kiểm tra hợp lệ', () => {
+    assert.equal(withdraw.normalizeEmail('  A@B.COM '), 'a@b.com');
+    assert.equal(withdraw.validEmail('a@b.com'), true);
+    assert.equal(withdraw.validEmail('khong-phai-email'), false);
+    assert.equal(withdraw.validEmail(''), false);
+});
+
+// ==================== TẠO YÊU CẦU ====================
+
+test('tạo yêu cầu: email sai bị chặn', async () => {
+    await resetWithdraw();
+    await fund('1', 100000);
+    await assert.rejects(() => withdraw.createRequest({ webUser: user(1), userKey: key(1), amountVnd: 50000, email: 'sai-email' }), /Email không hợp lệ/);
+});
+
+test('tạo yêu cầu: dưới mức tối thiểu bị chặn', async () => {
+    await resetWithdraw();
+    await fund('2', 100000);
+    await assert.rejects(() => withdraw.createRequest({ webUser: user(2), userKey: key(2), amountVnd: 40000, email: 'a@b.com' }), /tối thiểu 50.000đ/);
+});
+
+test('tạo yêu cầu: mệnh giá không bật bị chặn', async () => {
+    await resetWithdraw();
+    await fund('3', 200000);
+    await assert.rejects(() => withdraw.createRequest({ webUser: user(3), userKey: key(3), amountVnd: 60000, email: 'a@b.com' }), /Mệnh giá không hợp lệ/);
+});
+
+test('tạo yêu cầu: thiếu coin bị chặn', async () => {
+    await resetWithdraw();
+    await fund('4', 1000);
+    await assert.rejects(() => withdraw.createRequest({ webUser: user(4), userKey: key(4), amountVnd: 50000, email: 'a@b.com' }), /không đủ coin/);
+});
+
+test('tạo yêu cầu: quá slot bị chặn', async () => {
+    await resetWithdraw();
+    await withdraw.setMaxSlots(1);
+    await fund('5', 100000);
+    await fund('6', 100000);
+    await withdraw.createRequest({ webUser: user(5), userKey: key(5), amountVnd: 50000, email: 'a@b.com' });
+    await assert.rejects(
+        () => withdraw.createRequest({ webUser: user(6), userKey: key(6), amountVnd: 50000, email: 'b@b.com' }),
+        /đủ slot rút tiền/,
+    );
+    await withdraw.setMaxSlots(10);
+});
+
+test('tạo yêu cầu: giữ coin ngay và lưu pending', async () => {
+    await resetWithdraw();
+    await fund('7', 60000);
+    const before = await db.getCoins(key(7));
+    const result = await withdraw.createRequest({ webUser: user(7), userKey: key(7), amountVnd: 50000, email: 'a@b.com' });
+    assert.equal(result.request.status, 'pending');
+    assert.equal(result.request.coins, 49500);
+    assert.equal(await db.getCoins(key(7)), before - 49500);
+    assert.equal((await withdraw.listRequests()).length, 1);
+});
+
+// ==================== ADMIN: TỪ CHỐI / PAID ====================
+
+test('admin từ chối: hoàn coin và đổi trạng thái', async () => {
+    await resetWithdraw();
+    await fund('8', 60000);
+    const { request } = await withdraw.createRequest({ webUser: user(8), userKey: key(8), amountVnd: 50000, email: 'a@b.com' });
+    const held = await db.getCoins(key(8));
+    const result = await withdraw.rejectRequest(request.id, 'admin-1', 'sai email');
+    assert.equal(result.request.status, 'rejected');
+    assert.equal(result.request.by, 'admin-1');
+    assert.equal(await db.getCoins(key(8)), held + 49500);
+});
+
+test('admin xác nhận paid: không hoàn coin, không xử lý lại được', async () => {
+    await resetWithdraw();
+    await fund('9', 60000);
+    const { request } = await withdraw.createRequest({ webUser: user(9), userKey: key(9), amountVnd: 50000, email: 'a@b.com' });
+    const held = await db.getCoins(key(9));
+    const paid = await withdraw.markPaid(request.id, 'admin-2');
+    assert.equal(paid.status, 'paid');
+    assert.ok(paid.paidAt);
+    assert.equal(await db.getCoins(key(9)), held);
+    await assert.rejects(() => withdraw.markPaid(request.id, 'admin-2'), /đã được xử lý/);
+    await assert.rejects(() => withdraw.rejectRequest(request.id, 'admin-2'), /đã được xử lý/);
+});
+
+// ==================== MỆNH GIÁ ====================
+
+test('mệnh giá: lưu danh sách hợp lệ, lọc < 50.000đ và bỏ trùng', async () => {
+    await resetWithdraw();
+    const saved = await withdraw.setDenominations([100000, 50000, 50000, 10000]);
+    assert.deepEqual(saved, [50000, 100000]);
+    assert.deepEqual(await withdraw.getDenominations(), [50000, 100000]);
+    await assert.rejects(() => withdraw.setDenominations([10000, 20000]), /ít nhất 1 mệnh giá/);
+});

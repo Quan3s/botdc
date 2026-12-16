@@ -31,6 +31,7 @@ const adminRoles = require('./admin-roles');
 const userSearch = require('./user-search');
 const autobuy = require('./autobuy');
 const badges = require('./badges');
+const withdraw = require('./withdraw');
 const { getTodayString, nextVnMidnightIso, generateUniqueLinkToken, sha256, randomId, hashPassword, verifyPassword } = require('./utils');
 
 const router = express.Router();
@@ -1327,6 +1328,91 @@ router.post('/api/transfers', requireAuth, ah(async (req, res) => {
 router.get('/api/transfers', requireAuth, ah(async (req, res) => {
     const list = await db.getTransfersByUser(req.webUser.id, 50);
     res.json({ transfers: list });
+}));
+
+// ==================== RÚT TIỀN ====================
+// Coin bị giữ ngay khi tạo yêu cầu; admin từ chối thì hoàn, xác nhận đã trả thì chốt paid.
+router.get('/api/withdraw/config', requireAuth, ah(async (req, res) => {
+    const config = economy.snapshot();
+    const pending = withdraw.pendingUsers(await withdraw.listRequests());
+    res.json({
+        minVnd: withdraw.MIN_VND,
+        denominations: await withdraw.getDenominations(),
+        maxSlots: await withdraw.getMaxSlots(),
+        pendingSlots: pending.size,
+        rate: config.withdrawRate,
+        feePercent: config.withdrawFee,
+        balance: await db.getCoins(balanceKey(req.webUser)),
+    });
+}));
+
+router.post('/api/withdraw/request', requireAuth, ah(async (req, res) => {
+    try {
+        const result = await withdraw.createRequest({
+            webUser: req.webUser,
+            userKey: balanceKey(req.webUser),
+            amountVnd: req.body.amountVnd,
+            email: req.body.email,
+        });
+        hook('web:withdraw:request', {
+            id: result.request.id, userId: req.webUser.id,
+            coins: result.request.coins, amountVnd: result.request.amountVnd,
+        });
+        res.json({ ok: true, ...result });
+    } catch (e) {
+        res.status(400).json({ error: e.message });
+    }
+}));
+
+router.get('/api/withdraw/history', requireAuth, ah(async (req, res) => {
+    const requests = (await withdraw.listRequests())
+        .filter(row => String(row.userId) === String(req.webUser.id));
+    res.json({ requests });
+}));
+
+// ==================== ADMIN: RÚT TIỀN ====================
+router.get('/api/admin/withdraw', requireAdmin, ah(async (req, res) => {
+    const config = economy.snapshot();
+    res.json({
+        requests: await withdraw.listRequests(),
+        maxSlots: await withdraw.getMaxSlots(),
+        denominations: await withdraw.getDenominations(),
+        minVnd: withdraw.MIN_VND,
+        rate: config.withdrawRate,
+        feePercent: config.withdrawFee,
+    });
+}));
+
+router.post('/api/admin/withdraw/settings', requireAdmin, ah(async (req, res) => {
+    let maxSlots = await withdraw.getMaxSlots();
+    let denominations = await withdraw.getDenominations();
+    if (req.body.maxSlots !== undefined) maxSlots = await withdraw.setMaxSlots(req.body.maxSlots);
+    if (req.body.denominations !== undefined) {
+        try { denominations = await withdraw.setDenominations(req.body.denominations); }
+        catch (e) { return res.status(400).json({ error: e.message }); }
+    }
+    hook('web:admin:withdraw:settings', { by: req.webUser.id, maxSlots, denominations });
+    res.json({ ok: true, maxSlots, denominations });
+}));
+
+router.post('/api/admin/withdraw/:id/paid', requireAdmin, ah(async (req, res) => {
+    try {
+        const row = await withdraw.markPaid(req.params.id, req.webUser.id);
+        hook('web:admin:withdraw:paid', { id: row.id, userId: row.userId, coins: row.coins, by: req.webUser.id });
+        res.json({ ok: true, request: row });
+    } catch (e) {
+        res.status(400).json({ error: e.message });
+    }
+}));
+
+router.post('/api/admin/withdraw/:id/reject', requireAdmin, ah(async (req, res) => {
+    try {
+        const result = await withdraw.rejectRequest(req.params.id, req.webUser.id, req.body.note);
+        hook('web:admin:withdraw:rejected', { id: result.request.id, userId: result.request.userId, coins: result.request.coins, by: req.webUser.id });
+        res.json({ ok: true, ...result });
+    } catch (e) {
+        res.status(400).json({ error: e.message });
+    }
 }));
 
 // ==================== GIFT CODE ====================

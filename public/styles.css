@@ -3204,3 +3204,10 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
   #chat-messages.chat-bg-link { animation: none; }
   .chat-bg-link .chat-bubble { animation: none; }
 }
+
+/* ==================== RÚT TIỀN ==================== */
+.withdraw-notes { margin: 10px 0; padding-left: 18px; color: var(--muted); display: grid; gap: 6px; font-size: 13px; }
+.withdraw-notes li::marker { color: var(--accent); }
+.withdraw-denoms { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; }
+.withdraw-denom { border: 1px solid var(--border); background: transparent; color: var(--text); border-radius: 7px; padding: 8px 12px; cursor: pointer; font-family: inherit; font-weight: 600; }
+.withdraw-denom.active { border-color: var(--accent); color: var(--accent); background: rgba(57, 245, 138, 0.12); }

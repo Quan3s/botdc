@@ -1250,6 +1250,7 @@ function loadAdminPanel(name) {
     loadCtvmKey().catch(() => {});
   } else if (name === 'discord') { loadDiscordStatus().catch(() => {}); loadServerLog().catch(() => {}); }
   else if (name === 'giftcode') { giftKindFields(); loadGiftEvents().catch(() => {}); }
+  else if (name === 'withdraw') loadAdminWithdraw().catch(err => toast(err.message, 'error'));
   else if (name === 'terminal') $('#admin-terminal-cmd')?.focus();
   else if (name === 'google') loadAdminGmail().catch(err => toast(err.message, 'error'));
   else if (name === 'market') loadAdminMarket().catch(() => {});
@@ -1301,7 +1302,7 @@ const VIEW_TITLE_KEYS = {
   buydevice: 'nav.buydevice', cloudstatus: 'nav.cloudstatus', 'cloud-manager': 'nav.cloudManager', tasks: 'nav.tasks',
   'dev_api': 'nav.devApi',
   google: 'nav.google',
-  giftcode: 'nav.giftcode', invite: 'nav.invite', topup: 'nav.topup',
+  giftcode: 'nav.giftcode', invite: 'nav.invite', topup: 'nav.topup', withdraw: 'nav.withdraw',
   leaderboard: 'lb.coins', 'topup-leaderboard': 'nav.topupLeaderboard',
   'invite-leaderboard': 'nav.inviteLeaderboard', 'gmail-leaderboard': 'nav.gmailLeaderboard',
   transfer: 'nav.transfer',
@@ -1484,6 +1485,7 @@ function loadView(view) {
   else if (view === 'dev_api') renderDevApiDocs();
   else if (view === 'invite') loadInvite();
   else if (view === 'topup') loadTopup();
+  else if (view === 'withdraw') loadWithdraw();
   else if (LEADERBOARD_VIEWS.includes(view)) loadLeaderboard(view);
   else if (view === 'transfer') loadTransfers();
   // Admin được nạp trong syncSidebar -> showAdminPanel (tránh fetch trùng).
@@ -3605,6 +3607,157 @@ function bankStatusLabel(status) {
   return map[status] ? t(map[status]) : status;
 }
 
+// ==================== RÚT TIỀN ====================
+const withdrawState = { config: null, amountVnd: 0 };
+let adminWithdrawDenoms = [];
+
+function withdrawPreview() {
+  const config = withdrawState.config;
+  if (!config || !withdrawState.amountVnd) return null;
+  const value = Math.ceil(withdrawState.amountVnd / 10000 * (Number(config.rate) || 0));
+  const fee = Math.ceil(value * (Number(config.feePercent) || 0) / 100);
+  return { value, fee, coins: value + fee };
+}
+
+function renderWithdrawConfig() {
+  const config = withdrawState.config || {};
+  setText('#withdraw-balance', `${num(config.balance)} xu`);
+  const root = $('#withdraw-denoms');
+  if (root) {
+    root.innerHTML = (config.denominations || []).map(v => `
+      <button type="button" class="withdraw-denom${Number(v) === withdrawState.amountVnd ? ' active' : ''}" data-withdraw-denom="${num(v)}">${Number(v).toLocaleString('vi-VN')}đ</button>`).join('');
+    $$('[data-withdraw-denom]', root).forEach(btn => btn.addEventListener('click', () => {
+      withdrawState.amountVnd = Number(btn.dataset.withdrawDenom) || 0;
+      renderWithdrawConfig();
+    }));
+  }
+  const preview = withdrawPreview();
+  const box = $('#withdraw-preview');
+  if (box) {
+    box.innerHTML = preview ? `
+      <div class="mini-row"><span>${esc(t('withdraw.value'))}</span><b>${num(preview.value)} coin</b></div>
+      <div class="mini-row"><span>${esc(t('withdraw.fee', { percent: num(config.feePercent) }))}</span><b>${num(preview.fee)} coin</b></div>
+      <div class="mini-row"><span>${esc(t('withdraw.total'))}</span><b>${num(preview.coins)} coin</b></div>`
+      : `<div class="muted">${esc(t('withdraw.chooseAmount'))}</div>`;
+  }
+}
+
+async function loadWithdraw() {
+  try {
+    withdrawState.config = await api('/api/withdraw/config');
+    const list = withdrawState.config.denominations || [];
+    if (!list.includes(withdrawState.amountVnd)) withdrawState.amountVnd = list[0] || 0;
+    renderWithdrawConfig();
+    await loadWithdrawHistory();
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+async function loadWithdrawHistory() {
+  const root = $('#withdraw-history');
+  if (!root) return;
+  try {
+    const data = await api('/api/withdraw/history');
+    const rows = data.requests || [];
+    root.innerHTML = rows.length ? rows.map(r => `
+      <div class="mini-row">
+        <span><b>${Number(r.amountVnd || 0).toLocaleString('vi-VN')}đ</b> · ${esc(r.email || '')}<br /><small class="muted">${esc(String(r.createdAt || '').slice(0, 16).replace('T', ' '))}</small></span>
+        <span>${num(r.coins)} coin · <span class="pill">${esc(t(`withdraw.status.${r.status || 'pending'}`))}</span></span>
+      </div>`).join('') : `<div class="empty">${esc(t('withdraw.noHistory'))}</div>`;
+  } catch (err) { root.innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+}
+
+$('#withdraw-submit')?.addEventListener('click', async e => {
+  const btn = e.currentTarget;
+  const box = $('#withdraw-result');
+  btn.disabled = true;
+  try {
+    const data = await api('/api/withdraw/request', {
+      method: 'POST',
+      body: JSON.stringify({ amountVnd: withdrawState.amountVnd, email: $('#withdraw-email').value }),
+    });
+    box.className = 'result-box';
+    setText(box, t('withdraw.submitted', { coins: num(data.request.coins), balance: num(data.newBalance) }));
+    box.classList.remove('hidden');
+    await Promise.all([refreshUser(), loadWithdraw()]);
+  } catch (err) { box.className = 'result-box error'; setText(box, err.message); box.classList.remove('hidden'); }
+  finally { btn.disabled = false; }
+});
+$('#withdraw-refresh')?.addEventListener('click', () => loadWithdrawHistory());
+
+// Admin → Rút tiền
+async function loadAdminWithdraw() {
+  const data = await api('/api/admin/withdraw');
+  const slots = $('#admin-withdraw-slots');
+  if (slots) slots.value = Number(data.maxSlots || 0);
+  renderAdminWithdrawDenoms(data.denominations || []);
+  renderAdminWithdrawRequests(data.requests || []);
+}
+
+function renderAdminWithdrawDenoms(list) {
+  adminWithdrawDenoms = list.slice();
+  const root = $('#admin-withdraw-denoms');
+  if (!root) return;
+  root.innerHTML = list.length ? list.map(v => `
+    <div class="mini-row"><span>${Number(v).toLocaleString('vi-VN')}đ</span>
+      <button class="btn btn-ghost btn-sm" data-withdraw-denom-remove="${num(v)}">${esc(t('admin.delete'))}</button>
+    </div>`).join('') : `<div class="empty">${esc(t('admin.withdrawNoDenoms'))}</div>`;
+  $$('[data-withdraw-denom-remove]', root).forEach(btn => btn.addEventListener('click', () => {
+    saveWithdrawSettings({ denominations: adminWithdrawDenoms.filter(v => Number(v) !== Number(btn.dataset.withdrawDenomRemove)) });
+  }));
+}
+
+function renderAdminWithdrawRequests(rows) {
+  const root = $('#admin-withdraw-requests');
+  if (!root) return;
+  root.innerHTML = rows.length ? rows.map(r => `
+    <div class="mini-row">
+      <span><b>${esc(r.username || r.userId || '')}</b> · ${esc(r.email || '')}<br />
+        <small class="muted">${Number(r.amountVnd || 0).toLocaleString('vi-VN')}đ · ${num(r.coins)} coin · ${esc(String(r.createdAt || '').slice(0, 10))}</small></span>
+      <span><span class="pill">${esc(t(`withdraw.status.${r.status || 'pending'}`))}</span>
+      ${r.status === 'pending' ? `
+        <button class="btn btn-soft btn-sm" data-withdraw-paid="${esc(r.id)}">${esc(t('admin.withdrawPaid'))}</button>
+        <button class="btn btn-danger btn-sm" data-withdraw-reject="${esc(r.id)}">${esc(t('admin.withdrawReject'))}</button>` : ''}
+      </span>
+    </div>`).join('') : `<div class="empty">${esc(t('withdraw.noHistory'))}</div>`;
+  $$('[data-withdraw-paid]', root).forEach(btn => btn.addEventListener('click', async () => {
+    try {
+      await api(`/api/admin/withdraw/${encodeURIComponent(btn.dataset.withdrawPaid)}/paid`, { method: 'POST' });
+      toast(t('admin.withdrawPaidDone'));
+      loadAdminWithdraw();
+    } catch (err) { toast(err.message, 'error'); }
+  }));
+  $$('[data-withdraw-reject]', root).forEach(btn => btn.addEventListener('click', async () => {
+    try {
+      await api(`/api/admin/withdraw/${encodeURIComponent(btn.dataset.withdrawReject)}/reject`, { method: 'POST', body: '{}' });
+      toast(t('admin.withdrawRejectedDone'));
+      loadAdminWithdraw();
+    } catch (err) { toast(err.message, 'error'); }
+  }));
+}
+
+async function saveWithdrawSettings(patch) {
+  const box = $('#admin-withdraw-settings-result');
+  try {
+    await api('/api/admin/withdraw/settings', { method: 'POST', body: JSON.stringify(patch) });
+    await loadAdminWithdraw();
+    if (box) { box.className = 'result-box'; setText(box, t('admin.withdrawSettingsSaved')); box.classList.remove('hidden'); }
+  } catch (err) {
+    if (box) { box.className = 'result-box error'; setText(box, err.message); box.classList.remove('hidden'); }
+  }
+}
+
+$('#admin-withdraw-slots-save')?.addEventListener('click', () => {
+  saveWithdrawSettings({ maxSlots: Math.max(0, Number($('#admin-withdraw-slots').value) || 0) });
+});
+$('#admin-withdraw-denom-add')?.addEventListener('click', async () => {
+  const input = $('#admin-withdraw-denom-input');
+  const value = Math.floor(Number(input && input.value));
+  if (!(value >= 50000)) return toast(t('admin.withdrawDenomInvalid'), 'error');
+  await saveWithdrawSettings({ denominations: [...adminWithdrawDenoms, value] });
+  if (input) input.value = '';
+});
+$('#admin-withdraw-refresh')?.addEventListener('click', () => loadAdminWithdraw().catch(err => toast(err.message, 'error')));
+
 async function loadTopup() {
   try {
     topupConfig = await api('/api/topup/config');
@@ -4528,6 +4681,8 @@ async function loadAdminEconomy() {
     $('#admin-cost-umo').value = c.deviceCosts.UMO;
     $('#admin-cost-ug').value = c.deviceCosts.UG;
     $('#admin-cost-buycloud').value = c.deviceCosts.BUYCLOUD;
+    $('#admin-withdraw-rate').value = c.withdrawRate;
+    $('#admin-withdraw-fee').value = c.withdrawFee;
     $('#admin-topup-fee-bank').value = c.topupFees.bank;
     $('#admin-topup-fee-card').value = c.topupFees.card;
     if ($('#admin-reward-google')) $('#admin-reward-google').value = c.googleReward;
@@ -4564,6 +4719,8 @@ function readEconomyForm() {
       UG: Math.max(1, Number($('#admin-cost-ug').value) || 490),
       BUYCLOUD: Math.max(1, Number($('#admin-cost-buycloud').value) || 10),
     },
+    withdrawRate: Math.max(1, Number($('#admin-withdraw-rate').value) || 9000),
+    withdrawFee: Math.min(99, Math.max(0, Number($('#admin-withdraw-fee').value) || 0)),
     topupFees: {
       bank: readFee('#admin-topup-fee-bank', economyDefaults.topupFees.bank),
       card: readFee('#admin-topup-fee-card', economyDefaults.topupFees.card),

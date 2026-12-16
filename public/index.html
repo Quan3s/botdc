@@ -105,6 +105,7 @@
       <button class="nav-item" data-view="giftcode"><span class="ico" data-icon="gift"></span><span data-i18n="nav.giftcode">Giftcode</span></button>
       <button class="nav-item" data-view="invite"><span class="ico" data-icon="users"></span><span data-i18n="nav.invite">Invite</span></button>
       <button class="nav-item" data-view="topup"><span class="ico" data-icon="coin"></span><span data-i18n="nav.topup">Nạp coin</span></button>
+      <button class="nav-item" data-view="withdraw"><span class="ico" data-icon="transfer"></span><span data-i18n="nav.withdraw">Rút tiền</span></button>
       <div id="nav-group-leaderboard" class="nav-group">
         <button id="nav-leaderboard-toggle" class="nav-item nav-group-toggle" type="button" data-nav-group="leaderboard" aria-expanded="false" aria-controls="nav-sub-leaderboard">
           <span class="ico" data-icon="leaderboard"></span><span data-i18n="nav.leaderboard">Xếp hạng</span><span class="nav-caret" aria-hidden="true"></span>
@@ -144,6 +145,7 @@
       <button class="nav-item" data-admin-tab="terminal" data-admin-panel="terminal"><span class="ico" data-icon="bolt"></span><span data-i18n="admin.navTerminal">Terminal</span></button>
       <button class="nav-item" data-admin-tab="discord" data-admin-panel="discord"><span class="ico" data-icon="discord"></span><span data-i18n="admin.navDiscord">Discord</span></button>
       <button class="nav-item" data-admin-tab="giftcode" data-admin-panel="giftcode"><span class="ico" data-icon="gift"></span><span data-i18n="admin.navGiftcode">Giftcode</span></button>
+      <button class="nav-item" data-admin-tab="withdraw" data-admin-panel="withdraw"><span class="ico" data-icon="transfer"></span><span data-i18n="admin.navWithdraw">Rút tiền</span></button>
       <div class="seller-nav-footer">
         <div class="nav-sep"></div>
         <button class="nav-item" data-admin-tab="back" data-goto="dashboard"><span class="ico" data-icon="back"></span><span data-i18n="seller.navBack">Quay về ASYNCTAS</span></button>
@@ -1037,6 +1039,33 @@
         </div>
       </section>
 
+      <!-- WITHDRAW -->
+      <section id="view-withdraw" class="view">
+        <div class="section-head">
+          <div><h3 data-i18n="withdraw.title">Rút tiền</h3><p class="muted" data-i18n="withdraw.desc">Đổi coin lấy thẻ Garena, thẻ gửi qua email.</p></div>
+        </div>
+        <div class="grid two-col">
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="coin"></span><span data-i18n="withdraw.formTitle">Tạo yêu cầu rút</span></h3><span id="withdraw-balance" class="pill">—</span></div>
+            <ul class="withdraw-notes">
+              <li data-i18n="withdraw.noteEmail">Thẻ Garena sẽ được gửi qua email, vui lòng nhập đúng email.</li>
+              <li data-i18n="withdraw.noteDenoms">Hiện chỉ có mệnh giá 50.000đ (admin có thể thêm mệnh giá khác).</li>
+              <li data-i18n="withdraw.noteDays">Thẻ cần 7-20 ngày để thực hiện thanh toán, vui lòng đợi.</li>
+            </ul>
+            <div class="card-subhead"><b data-i18n="withdraw.chooseAmount">Chọn mệnh giá</b></div>
+            <div id="withdraw-denoms" class="withdraw-denoms"></div>
+            <label><span data-i18n="withdraw.email">Email nhận thẻ</span><input id="withdraw-email" type="email" placeholder="you@gmail.com" autocomplete="email" /></label>
+            <div id="withdraw-preview" class="reward-list"></div>
+            <button id="withdraw-submit" class="btn btn-primary btn-block"><span class="ico" data-icon="send"></span><span data-i18n="withdraw.submit">Gửi yêu cầu</span></button>
+            <div id="withdraw-result" class="result-box hidden"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="orders"></span><span data-i18n="withdraw.historyTitle">Lịch sử rút tiền</span></h3><button id="withdraw-refresh" class="btn btn-ghost btn-sm" data-i18n="admin.refresh">Làm mới</button></div>
+            <div id="withdraw-history" class="mini-list"></div>
+          </div>
+        </div>
+      </section>
+
       <!-- LEADERBOARD -->
       <section id="view-leaderboard" class="view">
         <div class="tabs">
@@ -1533,6 +1562,8 @@ ADMIN_API: present only if token owner is a bot admin; do not assume.</pre>
                 <label class="form-group"><span>UmoCloud</span><input id="admin-cost-umo" type="number" min="1" value="150" /></label>
                 <label class="form-group"><span>UGPhone</span><input id="admin-cost-ug" type="number" min="1" value="490" /></label>
                 <label class="form-group"><span>Mua Cloud (/buycloud)</span><input id="admin-cost-buycloud" type="number" min="1" value="10" /></label>
+                <label class="form-group"><span>Coin / 10.000đ khi rút</span><input id="admin-withdraw-rate" type="number" min="1" value="9000" /></label>
+                <label class="form-group"><span>Phí rút (%)</span><input id="admin-withdraw-fee" type="number" min="0" max="99" value="10" /></label>
               </div>
             </div>
             <div class="card">
@@ -1639,6 +1670,25 @@ ADMIN_API: present only if token owner is a bot admin; do not assume.</pre>
             <div class="card">
               <div class="card-head"><h3><span class="ico" data-icon="gift"></span><span>Event giftcode</span></h3><button id="gift-events-refresh" class="btn btn-ghost btn-sm"><span class="ico" data-icon="refresh"></span><span>Làm mới</span></button></div>
               <div id="gift-events" class="admin-items"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tab-panel" data-admin-panel="withdraw">
+          <div class="grid two-col">
+            <div class="card">
+              <div class="card-head"><h3><span class="ico" data-icon="transfer"></span><span data-i18n="admin.withdrawSettings">Cấu hình rút tiền</span></h3></div>
+              <label><span data-i18n="admin.withdrawSlots">Slot tối đa (số user đang xử lý, 0 = không giới hạn)</span><input id="admin-withdraw-slots" type="number" min="0" value="10" /></label>
+              <button id="admin-withdraw-slots-save" class="btn btn-soft btn-sm"><span class="ico" data-icon="check"></span><span data-i18n="admin.save">Lưu</span></button>
+              <label><span data-i18n="admin.withdrawDenomAdd">Thêm mệnh giá (VND)</span><input id="admin-withdraw-denom-input" type="number" min="50000" step="10000" placeholder="50000" /></label>
+              <button id="admin-withdraw-denom-add" class="btn btn-soft btn-sm"><span class="ico" data-icon="plus"></span><span data-i18n="admin.withdrawDenomBtn">Thêm mệnh giá</span></button>
+              <div class="card-subhead"><b data-i18n="admin.withdrawDenoms">Mệnh giá đang bật</b></div>
+              <div id="admin-withdraw-denoms" class="mini-list"></div>
+              <div id="admin-withdraw-settings-result" class="result-box hidden"></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3><span class="ico" data-icon="orders"></span><span data-i18n="admin.withdrawRequests">Yêu cầu rút tiền</span></h3><button id="admin-withdraw-refresh" class="btn btn-ghost btn-sm" data-i18n="admin.refresh">Làm mới</button></div>
+              <div id="admin-withdraw-requests" class="mini-list"></div>
             </div>
           </div>
         </div>
