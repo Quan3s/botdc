@@ -101,8 +101,8 @@ test('tạo yêu cầu: giữ coin ngay và lưu pending', async () => {
     const before = await db.getCoins(key(7));
     const result = await withdraw.createRequest({ webUser: user(7), userKey: key(7), amountVnd: 50000, email: 'a@b.com' });
     assert.equal(result.request.status, 'pending');
-    assert.equal(result.request.coins, 49500);
-    assert.equal(await db.getCoins(key(7)), before - 49500);
+    assert.equal(result.request.coins, 55000);
+    assert.equal(await db.getCoins(key(7)), before - 55000);
     assert.equal((await withdraw.listRequests()).length, 1);
 });
 
@@ -116,7 +116,7 @@ test('admin từ chối: hoàn coin và đổi trạng thái', async () => {
     const result = await withdraw.rejectRequest(request.id, 'admin-1', 'sai email');
     assert.equal(result.request.status, 'rejected');
     assert.equal(result.request.by, 'admin-1');
-    assert.equal(await db.getCoins(key(8)), held + 49500);
+    assert.equal(await db.getCoins(key(8)), held + 55000);
 });
 
 test('admin xác nhận paid: không hoàn coin, không xử lý lại được', async () => {
