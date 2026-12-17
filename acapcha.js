@@ -31,6 +31,15 @@ const FP_FIELDS = ['screen', 'timezone', 'language', 'cores', 'memory', 'platfor
 const BOARD_WIDTH = 300;
 const BOARD_HEIGHT = 120;
 const TARGET_COUNT = 3;
+
+// Mode 'pick': lưới 3x3 chọn hình, board cao hơn để ô đủ lớn.
+const PICK_WIDTH = 300;
+const PICK_HEIGHT = 240;
+const PICK_COLS = 3;
+const PICK_ROWS = 3;
+const PICK_CELLS = PICK_COLS * PICK_ROWS;
+const PICK_SHAPES = { circle: 'tròn', square: 'vuông', triangle: 'tam giác', star: 'sao' };
+const PICK_SHAPE_KEYS = Object.keys(PICK_SHAPES);
 /** Dung sai 11/300 đơn vị: vẫn trúng vòng tròn vẽ nhưng đòi độ chính xác cao hơn. */
 const HIT_RADIUS = 11;
 const MIN_TRACE_POINTS = 14;
@@ -264,6 +273,156 @@ function challengeImage(targets) {
     return 'data:image/png;base64,' + renderBoard(targets).toString('base64');
 }
 
+// ==================== MODE 'PICK': CHỌN HÌNH ====================
+
+/** HSL -> RGB (0-255) để tô hình màu ngẫu nhiên dễ phân biệt. */
+function hslToRgb(h, s, l) {
+    const hue = ((Number(h) % 360) + 360) % 360 / 360;
+    const sat = Math.max(0, Math.min(100, s)) / 100;
+    const light = Math.max(0, Math.min(100, l)) / 100;
+    if (sat === 0) {
+        const v = Math.round(light * 255);
+        return [v, v, v];
+    }
+    const q = light < 0.5 ? light * (1 + sat) : light + sat - light * sat;
+    const p = 2 * light - q;
+    const channel = offset => {
+        let tVal = hue + offset;
+        if (tVal < 0) tVal += 1;
+        if (tVal > 1) tVal -= 1;
+        if (tVal < 1 / 6) return p + (q - p) * 6 * tVal;
+        if (tVal < 1 / 2) return q;
+        if (tVal < 2 / 3) return p + (q - p) * (2 / 3 - tVal) * 6;
+        return p;
+    };
+    return [channel(1 / 3), channel(0), channel(-1 / 3)].map(v => Math.round(v * 255));
+}
+
+/** Point-in-polygon (ray casting) cho ngôi sao. */
+function insideStar(dx, dy, r) {
+    const points = [];
+    for (let i = 0; i < 10; i++) {
+        const angle = -Math.PI / 2 + (i * Math.PI) / 5;
+        const radius = i % 2 === 0 ? r : r * 0.45;
+        points.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
+    }
+    let inside = false;
+    for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+        const [xi, yi] = points[i];
+        const [xj, yj] = points[j];
+        if (((yi > dy) !== (yj > dy)) && dx < ((xj - xi) * (dy - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+}
+
+/** Hình có chứa điểm (dx,dy) so với tâm, bán kính r không. */
+function insideShape(shape, dx, dy, r) {
+    if (shape === 'circle') return dx * dx + dy * dy <= r * r;
+    if (shape === 'square') return Math.abs(dx) <= r * 0.82 && Math.abs(dy) <= r * 0.82;
+    if (shape === 'triangle') return dy >= -r && dy <= r * 0.85 && Math.abs(dx) <= (dy + r) * 0.55;
+    if (shape === 'star') return insideStar(dx, dy, r);
+    return false;
+}
+
+/** Vẽ lưới 3x3: mỗi ô 1 hình; đúng `pick.cells` ô vẽ hình mục tiêu. */
+function renderPickBoard(pick) {
+    const scale = 2;
+    const width = PICK_WIDTH * scale;
+    const height = PICK_HEIGHT * scale;
+    const c = makeCanvas(width, height, scale);
+    const S = scale;
+    const cellW = PICK_WIDTH / PICK_COLS;
+    const cellH = PICK_HEIGHT / PICK_ROWS;
+    const answers = new Set((pick.cells || []).map(Number));
+    const targetIndex = PICK_SHAPE_KEYS.indexOf(pick.shape);
+
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) c.px(x, y, 8, 13, 18, 255);
+    }
+
+    for (let index = 0; index < PICK_CELLS; index++) {
+        const col = index % PICK_COLS;
+        const row = Math.floor(index / PICK_COLS);
+        // Ô đúng vẽ hình mục tiêu; ô nhiễu chọn 1 trong 3 hình còn lại.
+        const shape = answers.has(index)
+            ? pick.shape
+            : PICK_SHAPE_KEYS[(targetIndex + crypto.randomInt(1, 4)) % PICK_SHAPE_KEYS.length];
+        const cx = (col + 0.5) * cellW + crypto.randomInt(-6, 7);
+        const cy = (row + 0.5) * cellH + crypto.randomInt(-5, 6);
+        const radius = 20 + crypto.randomInt(0, 7);
+        const [r, g, b] = hslToRgb(crypto.randomInt(0, 360), 72 + crypto.randomInt(0, 25), 55 + crypto.randomInt(0, 12));
+
+        // Viền nhẹ từng ô cho dễ chọn.
+        for (let x = Math.round(col * cellW * S); x < Math.round((col + 1) * cellW * S); x++) {
+            c.px(x, Math.round(row * cellH * S), 255, 255, 255, 26);
+            c.px(x, Math.round((row + 1) * cellH * S) - 1, 255, 255, 255, 26);
+        }
+        for (let y = Math.round(row * cellH * S); y < Math.round((row + 1) * cellH * S); y++) {
+            c.px(Math.round(col * cellW * S), y, 255, 255, 255, 26);
+            c.px(Math.round((col + 1) * cellW * S) - 1, y, 255, 255, 255, 26);
+        }
+
+        for (let y = Math.floor((cy - radius) * S); y <= Math.ceil((cy + radius) * S); y++) {
+            for (let x = Math.floor((cx - radius) * S); x <= Math.ceil((cx + radius) * S); x++) {
+                if (x < 0 || y < 0 || x >= width || y >= height) continue;
+                if (insideShape(shape, x / S - cx, y / S - cy, radius)) c.px(x, y, r, g, b, 235);
+            }
+        }
+    }
+    return encodePng(width, height, c.rgba);
+}
+
+/**
+ * Sinh puzzle: 1 hình mục tiêu, 2-4 ô đúng (ngẫu nhiên), prompt tiếng Việt.
+ * Đáp án chỉ nằm trong record phía server.
+ */
+function makePick() {
+    const shape = PICK_SHAPE_KEYS[crypto.randomInt(0, PICK_SHAPE_KEYS.length)];
+    const count = crypto.randomInt(2, 5); // 2..4
+    const order = Array.from({ length: PICK_CELLS }, (_, i) => i);
+    for (let i = order.length - 1; i > 0; i--) {
+        const j = crypto.randomInt(0, i + 1);
+        [order[i], order[j]] = [order[j], order[i]];
+    }
+    const cells = order.slice(0, count).sort((a, b) => a - b);
+    return {
+        shape,
+        cells,
+        count,
+        prompt: `Chọn tất cả hình ${PICK_SHAPES[shape]}`,
+    };
+}
+
+/**
+ * So khớp tập ô đã chọn với đáp án: đúng khi bằng nhau (không thiếu, không thừa).
+ * Trả null nếu đúng, ngược lại là message lỗi tiếng Việt.
+ */
+function pickReason(selection, pick) {
+    if (!Array.isArray(selection) || selection.length > PICK_CELLS) return 'Dữ liệu lựa chọn không hợp lệ';
+    const chosen = [];
+    for (const value of selection) {
+        const index = Number(value);
+        if (!Number.isInteger(index) || index < 0 || index >= PICK_CELLS) return 'Dữ liệu lựa chọn không hợp lệ';
+        if (chosen.includes(index)) return 'Dữ liệu lựa chọn không hợp lệ';
+        chosen.push(index);
+    }
+    if (chosen.length === 0) return 'Bạn chưa chọn ô nào';
+    if (!pick || !Array.isArray(pick.cells)) return 'Captcha không hợp lệ';
+    const answer = pick.cells.map(Number);
+    const missing = answer.filter(index => !chosen.includes(index));
+    const extra = chosen.filter(index => !answer.includes(index));
+    if (missing.length) return `Còn thiếu ${missing.length} ô đúng`;
+    if (extra.length) return `Có ${extra.length} ô không đúng`;
+    return null;
+}
+
+/** Hash tập lựa chọn đã chuẩn hoá để chống replay. */
+function selectionHash(selection) {
+    if (!Array.isArray(selection) || !selection.length) return '';
+    const list = [...new Set(selection.map(Number).filter(Number.isInteger))].sort((a, b) => a - b);
+    return list.length ? sha256(`pick:${list.join(',')}`) : '';
+}
+
 // ==================== KHOÁ THIẾT BỊ / CHỮ KÝ / REPLAY / PROOF / TRUST ====================
 
 function base64url(input) {
@@ -416,9 +575,8 @@ function trailHash(trace) {
     return normalized ? sha256(normalized) : '';
 }
 
-/** Đường vẽ này đã được dùng trong 24h qua chưa. */
-async function isTrailReplayed(trace) {
-    const hash = trailHash(trace);
+/** Hash này đã được dùng trong 24h qua chưa (dùng chung cho trail và pick). */
+async function isReplayHash(hash) {
     if (!hash) return false;
     const raw = await db.getKv(REPLAY_PREFIX + hash);
     if (!raw) return false;
@@ -427,10 +585,17 @@ async function isTrailReplayed(trace) {
     return Date.now() - at < REPLAY_TTL_MS;
 }
 
-async function rememberTrail(trace) {
-    const hash = trailHash(trace);
+async function rememberReplayHash(hash) {
     if (!hash) return;
     await db.setKv(REPLAY_PREFIX + hash, JSON.stringify({ at: Date.now() }));
+}
+
+async function isTrailReplayed(trace) {
+    return isReplayHash(trailHash(trace));
+}
+
+async function rememberTrail(trace) {
+    return rememberReplayHash(trailHash(trace));
 }
 
 /** Khoá HMAC: env CAPTCHA_HMAC_KEY (hex 64 ký tự hoặc chuỗi thường) hoặc KV sinh 1 lần. */
@@ -587,31 +752,39 @@ async function createChallenge(options = {}) {
     // Nonce gắn challenge với chữ ký thiết bị: client ký `${token}.${nonce}.${ts}`.
     const nonce = crypto.randomBytes(16).toString('hex');
     const now = Date.now();
-    // 'drag' = kéo mảnh vào lỗ (1 mục tiêu); 'trace' = nối 3 điểm như cũ.
-    const mode = opts.mode === 'drag' ? 'drag' : 'trace';
-    const targets = mode === 'drag' ? makeTargets().slice(0, 1) : makeTargets();
+    // 'pick' = chọn hình trên lưới 3x3 (mặc định mới); 'drag'/'trace' giữ cho client cũ.
+    const mode = opts.mode === 'drag' ? 'drag' : opts.mode === 'trace' ? 'trace' : 'pick';
+    const pick = mode === 'pick' ? makePick() : null;
+    const targets = mode === 'pick' ? [] : (mode === 'drag' ? makeTargets().slice(0, 1) : makeTargets());
     const record = {
         purpose,
         ipHash: sha256(ip),
         deviceHash: sha256(deviceId),
         targets,
         mode,
+        ...(pick ? { pick: { shape: pick.shape, cells: pick.cells, count: pick.count } } : {}),
         nonce,
         createdAt: now,
         expiresAt: now + TTL_MS,
         used: false,
     };
     await db.setKv(KV_PREFIX + sha256(token), JSON.stringify(record));
+    const width = mode === 'pick' ? PICK_WIDTH : BOARD_WIDTH;
+    const height = mode === 'pick' ? PICK_HEIGHT : BOARD_HEIGHT;
     return {
         token,
         nonce,
         // Giờ server để client bù lệch đồng hồ trước khi ký ts.
         serverNow: now,
         expiresAt: record.expiresAt,
-        image: challengeImage(targets),
-        width: BOARD_WIDTH,
-        height: BOARD_HEIGHT,
+        // Chỉ trả ảnh + prompt; hình/ô đúng của từng ô không rời server.
+        image: pick
+            ? 'data:image/png;base64,' + renderPickBoard(pick).toString('base64')
+            : challengeImage(targets),
+        width,
+        height,
         mode: record.mode,
+        ...(pick ? { prompt: pick.prompt } : {}),
     };
 }
 
@@ -842,13 +1015,23 @@ async function verifyChallenge(options = {}) {
         record.used = true;
         await db.setKv(key, JSON.stringify(record));
 
-        const invalidTrace = record.mode === 'drag'
-            ? dragReason(opts.trace, record.targets)
-            : traceReason(opts.trace, record.targets);
-        if (invalidTrace) return fail(invalidTrace);
-        // Chống replay: cùng một đường vẽ không được dùng lại trong 24h.
-        if (await isTrailReplayed(opts.trace)) return fail('Đường vẽ đã được dùng');
-        await rememberTrail(opts.trace);
+        let replayHash;
+        if (record.mode === 'pick') {
+            const invalidPick = pickReason(opts.selection, record.pick);
+            if (invalidPick) return fail(invalidPick);
+            replayHash = selectionHash(opts.selection);
+        } else {
+            const invalidTrace = record.mode === 'drag'
+                ? dragReason(opts.trace, record.targets)
+                : traceReason(opts.trace, record.targets);
+            if (invalidTrace) return fail(invalidTrace);
+            replayHash = trailHash(opts.trace);
+        }
+        // Chống replay: cùng đường vẽ / cùng lựa chọn không được dùng lại trong 24h.
+        if (await isReplayHash(replayHash)) {
+            return fail(record.mode === 'pick' ? 'Lựa chọn đã được dùng' : 'Đường vẽ đã được dùng');
+        }
+        await rememberReplayHash(replayHash);
         const proof = await issueToken({ deviceHash, kid: deviceKey ? deviceKey.kid : '', purpose });
         return { ok: true, proof };
     } catch (e) {
@@ -867,6 +1050,10 @@ module.exports = {
     FP_MATCH_MIN,
     BOARD_WIDTH,
     BOARD_HEIGHT,
+    PICK_WIDTH,
+    PICK_HEIGHT,
+    PICK_CELLS,
+    PICK_SHAPES,
     TARGET_COUNT,
     HIT_RADIUS,
     createChallenge,
@@ -879,7 +1066,10 @@ module.exports = {
     // Dùng cho test nội bộ, không trả ra API.
     _traceReason: traceReason,
     _dragReason: dragReason,
+    _pickReason: pickReason,
+    _selectionHash: selectionHash,
     _renderBoard: renderBoard,
+    _renderPickBoard: renderPickBoard,
     _fingerprintSimilarity: fingerprintSimilarity,
     _normalizeTrail: normalizeTrail,
     _trailHash: trailHash,

@@ -162,7 +162,7 @@ function getBrowserFingerprint() {
 }
 
 // ==================== ACAPCHA ====================
-const acapchaState = { purpose: 'login', challenge: null, trace: [], drawing: false, done: false, keyKid: '', clockSkew: 0 };
+const acapchaState = { purpose: 'login', challenge: null, trace: [], selection: [], cursor: 4, drawing: false, done: false, keyKid: '', clockSkew: 0 };
 /** Proof HMAC ngắn hạn sau khi captcha đúng: giữ trong bộ nhớ, gửi qua header X-Captcha-Proof. */
 let acapchaProof = '';
 let acapchaProofAt = 0;
@@ -313,7 +313,13 @@ function setAcapchaImage(image) {
   }
 }
 
-/** Vẽ nét kéo của người dùng, tự co theo kích thước thật của phần tử. */
+/** Kích thước board logic của challenge hiện tại (pick 300x240, trace/drag 300x120). */
+function acapchaBoardSize() {
+  const challenge = acapchaState.challenge || {};
+  return { width: Number(challenge.width) || 300, height: Number(challenge.height) || 120 };
+}
+
+/** Vẽ nét kéo / overlay chọn ô, tự co theo kích thước thật của phần tử. */
 function drawAcapcha() {
   const board = $('#acapcha-board');
   const canvas = $('#acapcha-canvas');
@@ -333,12 +339,40 @@ function drawAcapcha() {
   ctx.clearRect(0, 0, w, h);
 
   const mode = acapchaState.challenge && acapchaState.challenge.mode;
+  const size = acapchaBoardSize();
+  if (mode === 'pick') {
+    // Overlay các ô đã chọn + viền ô con trỏ bàn phím; ảnh lưới nằm ở background.
+    const accent = (getComputedStyle(document.documentElement).getPropertyValue('--accent') || '').trim() || '#39f58a';
+    const cellW = w / 3;
+    const cellH = h / 3;
+    for (const index of acapchaState.selection) {
+      const col = index % 3;
+      const row = Math.floor(index / 3);
+      ctx.fillStyle = accent;
+      ctx.globalAlpha = 0.24;
+      ctx.fillRect(col * cellW, row * cellH, cellW, cellH);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(col * cellW + 1, row * cellH + 1, cellW - 2, cellH - 2);
+    }
+    if (document.activeElement === board && Number.isInteger(acapchaState.cursor)) {
+      const col = acapchaState.cursor % 3;
+      const row = Math.floor(acapchaState.cursor / 3);
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(col * cellW + 3, row * cellH + 3, cellW - 6, cellH - 6);
+      ctx.setLineDash([]);
+    }
+    return;
+  }
   if (mode === 'drag') {
     // Vẽ "mảnh" đang kéo tại điểm cuối; lỗ nằm trong ảnh nền do server render.
     const last = acapchaState.trace[acapchaState.trace.length - 1];
     if (last) {
       const accent = (getComputedStyle(document.documentElement).getPropertyValue('--accent') || '').trim() || '#39f58a';
-      const p = { x: (Number(last.x) / 300) * w, y: (Number(last.y) / 120) * h };
+      const p = { x: (Number(last.x) / size.width) * w, y: (Number(last.y) / size.height) * h };
       const size = Math.max(14, Math.min(30, w / 10));
       ctx.fillStyle = accent;
       ctx.globalAlpha = 0.85;
@@ -353,7 +387,7 @@ function drawAcapcha() {
 
   if (acapchaState.trace.length > 1) {
     const accent = (getComputedStyle(document.documentElement).getPropertyValue('--accent') || '').trim() || '#39f58a';
-    const toPx = point => ({ x: (Number(point.x) / 300) * w, y: (Number(point.y) / 120) * h });
+    const toPx = point => ({ x: (Number(point.x) / size.width) * w, y: (Number(point.y) / size.height) * h });
     ctx.beginPath();
     acapchaState.trace.forEach((point, i) => {
       const p = toPx(point);
@@ -380,6 +414,8 @@ async function prepareAcapcha(purpose) {
   acapchaState.purpose = purpose === 'register' ? 'register' : 'login';
   acapchaState.challenge = null;
   acapchaState.trace = [];
+  acapchaState.selection = [];
+  acapchaState.cursor = 4;
   acapchaState.drawing = false;
   acapchaState.done = false;
   acapchaState.clockSkew = 0;
@@ -394,14 +430,26 @@ async function prepareAcapcha(purpose) {
         purpose: acapchaState.purpose,
         deviceId: getDeviceId(),
         username: acapchaUsername(acapchaState.purpose),
-        mode: 'drag',
+        mode: 'pick',
       }),
     });
     acapchaState.challenge = data;
     // Bù lệch đồng hồ client/server để chữ ký ts không bị từ chối oan.
     acapchaState.clockSkew = Number.isFinite(Number(data.serverNow)) ? Number(data.serverNow) - Date.now() : 0;
+    const board = $('#acapcha-board');
+    if (board) {
+      // Board đổi tỉ lệ theo challenge (pick 300x240) thay vì hardcode 300x120.
+      board.style.aspectRatio = `${Number(data.width) || 300} / ${Number(data.height) || 120}`;
+      board.style.cursor = data.mode === 'pick' ? 'pointer' : 'crosshair';
+    }
     setAcapchaImage(data.image || '');
-    if (data.mode === 'drag') setAcapchaStatus('Kéo mảnh vuông vào đúng tâm vòng tròn.');
+    if (data.mode === 'pick') {
+      const prompt = data.prompt || t('acapcha.pickHint');
+      setAcapchaStatus(prompt);
+      if (board) board.setAttribute('aria-label', `${prompt} - dùng phím mũi tên để di chuyển, Space hoặc Enter để chọn/bỏ chọn.`);
+    } else if (data.mode === 'drag') {
+      setAcapchaStatus('Kéo mảnh vuông vào đúng tâm vòng tròn.');
+    }
     renderAcapchaTargets();
   } catch (e) { setAcapchaStatus(e.message || t('acapcha.error'), true); }
 }
@@ -415,9 +463,10 @@ function acapchaPoint(event) {
   const clientX = event.clientX != null ? event.clientX : touch && touch.clientX;
   const clientY = event.clientY != null ? event.clientY : touch && touch.clientY;
   if (clientX == null || clientY == null) return null;
+  const size = acapchaBoardSize();
   return {
-    x: Math.max(0, Math.min(300, ((clientX - rect.left) / rect.width) * 300)),
-    y: Math.max(0, Math.min(120, ((clientY - rect.top) / rect.height) * 120)),
+    x: Math.max(0, Math.min(size.width, ((clientX - rect.left) / rect.width) * size.width)),
+    y: Math.max(0, Math.min(size.height, ((clientY - rect.top) / rect.height) * size.height)),
     t: performance.now(),
   };
 }
@@ -434,10 +483,12 @@ function appendAcapchaPoint(point) {
   drawAcapcha();
 }
 
-/** Client chỉ kiểm tra hình dạng tối thiểu; server mới là nơi khớp 3 điểm. */
+/** Client chỉ kiểm tra tối thiểu; server mới là nơi khớp đáp án. */
 function acapchaComplete() {
-  const trace = acapchaState.trace;
   const mode = acapchaState.challenge && acapchaState.challenge.mode;
+  // Mode pick: đã chọn ít nhất 1 ô là có thể gửi.
+  if (mode === 'pick') return acapchaState.selection.length >= 1;
+  const trace = acapchaState.trace;
   const drag = mode === 'drag';
   if (trace.length < (drag ? 10 : 14)) return false;
   let total = 0;
@@ -458,6 +509,7 @@ async function acapchaPayload() {
     deviceId: getDeviceId(),
     username: acapchaUsername(acapchaState.purpose),
     captchaTrace: acapchaState.trace,
+    ...(acapchaState.challenge.mode === 'pick' ? { captchaSelection: acapchaState.selection } : {}),
     ...(await acapchaSignedFields()),
   };
 }
@@ -482,6 +534,19 @@ function acapchaKeyboardMove(dx, dy) {
       t: time,
     });
   }
+  drawAcapcha();
+}
+
+/** Chọn/bỏ chọn 1 ô (mode pick); đã chọn >= 1 ô thì coi là hoàn tất. */
+function acapchaToggleCell(index) {
+  const i = Number(index);
+  if (!Number.isInteger(i) || i < 0 || i >= 9) return;
+  const at = acapchaState.selection.indexOf(i);
+  if (at >= 0) acapchaState.selection.splice(at, 1);
+  else acapchaState.selection.push(i);
+  acapchaState.done = acapchaState.selection.length > 0;
+  const prompt = acapchaState.challenge && acapchaState.challenge.prompt;
+  setAcapchaStatus(acapchaState.done ? t('acapcha.done') : (prompt || t('acapcha.retry')));
   drawAcapcha();
 }
 
@@ -512,12 +577,37 @@ function bindAcapchaBoard() {
     document.head.appendChild(style);
   }
   board.addEventListener('focus', () => {
-    if (acapchaState.challenge && !acapchaState.done) {
+    if (!acapchaState.challenge || acapchaState.done) return;
+    if (acapchaState.challenge.mode === 'pick') {
+      setAcapchaStatus(acapchaState.challenge.prompt || t('acapcha.pickHint'));
+    } else {
       setAcapchaStatus('Dùng phím mũi tên để di chuyển (Shift để đi chậm), Enter hoặc Space để thả.');
     }
   });
   board.addEventListener('keydown', e => {
-    if (!acapchaState.challenge || acapchaState.done) return;
+    if (!acapchaState.challenge) return;
+    if (acapchaState.challenge.mode === 'pick') {
+      // Lưới 3x3: mũi tên di chuyển (vòng), Space/Enter chọn/bỏ chọn ô.
+      const cols = 3;
+      const rows = 3;
+      let cursor = Number.isInteger(acapchaState.cursor) ? acapchaState.cursor : 4;
+      if (e.key === 'ArrowLeft') cursor = cursor % cols === 0 ? cursor + cols - 1 : cursor - 1;
+      else if (e.key === 'ArrowRight') cursor = cursor % cols === cols - 1 ? cursor - cols + 1 : cursor + 1;
+      else if (e.key === 'ArrowUp') cursor = cursor < cols ? cursor + (rows - 1) * cols : cursor - cols;
+      else if (e.key === 'ArrowDown') cursor = cursor >= (rows - 1) * cols ? cursor % cols : cursor + cols;
+      else if (e.key === ' ' || e.key === 'Enter' || e.key === 'Spacebar') {
+        e.preventDefault();
+        acapchaToggleCell(cursor);
+        return;
+      } else {
+        return;
+      }
+      e.preventDefault();
+      acapchaState.cursor = cursor;
+      drawAcapcha();
+      return;
+    }
+    if (acapchaState.done) return;
     const step = e.shiftKey ? 1 : 5;
     const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
     if (moves[e.key]) {
@@ -531,7 +621,20 @@ function bindAcapchaBoard() {
     }
   });
   board.addEventListener('pointerdown', e => {
-    if (!acapchaState.challenge || acapchaState.done) return;
+    if (!acapchaState.challenge) return;
+    if (acapchaState.challenge.mode === 'pick') {
+      // Click/tap: đổi trạng thái ô dưới con trỏ.
+      const point = acapchaPoint(e);
+      if (!point) return;
+      const size = acapchaBoardSize();
+      const col = Math.min(2, Math.max(0, Math.floor((point.x / size.width) * 3)));
+      const row = Math.min(2, Math.max(0, Math.floor((point.y / size.height) * 3)));
+      acapchaState.cursor = row * 3 + col;
+      acapchaToggleCell(acapchaState.cursor);
+      if (e.cancelable) e.preventDefault();
+      return;
+    }
+    if (acapchaState.done) return;
     acapchaState.drawing = true;
     acapchaState.trace = [];
     if (board.setPointerCapture) { try { board.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ } }
@@ -539,11 +642,13 @@ function bindAcapchaBoard() {
     if (e.cancelable) e.preventDefault();
   });
   board.addEventListener('pointermove', e => {
+    if (acapchaState.challenge && acapchaState.challenge.mode === 'pick') return;
     if (!acapchaState.drawing) return;
     appendAcapchaPoint(acapchaPoint(e));
     if (e.cancelable) e.preventDefault();
   });
   const finish = e => {
+    if (acapchaState.challenge && acapchaState.challenge.mode === 'pick') return;
     if (!acapchaState.drawing) return;
     acapchaState.drawing = false;
     if (acapchaComplete()) {

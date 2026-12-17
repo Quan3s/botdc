@@ -216,6 +216,8 @@ async function enforceAcapcha(req, res, purpose) {
         ip: req.ip || 'unknown',
         deviceId: String(body.deviceId || req.get('x-device-id') || '').trim(),
         trace: body.captchaTrace || [],
+        // Mode pick: danh sách index ô đã chọn (0-8).
+        selection: body.captchaSelection,
         // Chữ ký thiết bị (chỉ bắt buộc khi thiết bị đã đăng ký khoá công khai).
         signature: body.captchaSignature || '',
         ts: body.captchaTs,
@@ -1035,7 +1037,7 @@ router.post('/api/acapcha/challenge', ah(async (req, res) => {
     }
     const purpose = String(body.purpose || 'login') === 'register' ? 'register' : 'login';
     const challenge = await acapcha.createChallenge({ purpose, ip, deviceId, mode: req.body && req.body.mode });
-    res.json({ ok: true, ...challenge, challengeLevel: trustLevel, board: { width: acapcha.BOARD_WIDTH, height: acapcha.BOARD_HEIGHT } });
+    res.json({ ok: true, ...challenge, challengeLevel: trustLevel, board: { width: challenge.width, height: challenge.height } });
 }));
 
 router.get('/api/me', ah(async (req, res) => {
