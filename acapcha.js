@@ -34,8 +34,8 @@ const TARGET_COUNT = 3;
 /** Dung sai 11/300 đơn vị: vẫn trúng vòng tròn vẽ nhưng đòi độ chính xác cao hơn. */
 const HIT_RADIUS = 11;
 const MIN_TRACE_POINTS = 14;
-/** Mode kéo-mảnh-vào-lỗ: sai số cho phép khi thả. */
-const DRAG_TOLERANCE = 10;
+/** Mode kéo-mảnh-vào-lỗ: sai số cho phép khi thả (rộng hơn bán kính vòng tròn vẽ). */
+const DRAG_TOLERANCE = 18;
 const MIN_TRACE_LENGTH = 250;
 const MAX_STEP = 250;
 
@@ -748,7 +748,8 @@ function traceReason(trace, targets) {
  * Toạ độ lỗ chỉ nằm ở server; client chỉ gửi trail.
  */
 function dragReason(trace, targets) {
-    if (!Array.isArray(trace) || trace.length < MIN_TRACE_POINTS || trace.length > 300) return 'Dữ liệu đường kéo không hợp lệ';
+    // Kéo 1 phát ngắn vẫn hợp lệ: chỉ cần 10 điểm / 60 đơn vị.
+    if (!Array.isArray(trace) || trace.length < 10 || trace.length > 300) return 'Dữ liệu đường kéo không hợp lệ';
     const points = [];
     for (const item of trace) {
         if (!item || typeof item !== 'object') return 'Dữ liệu đường kéo không hợp lệ';
@@ -771,7 +772,7 @@ function dragReason(trace, targets) {
         if (step > MAX_STEP) return 'Đường kéo có đoạn nhảy quá lớn';
         total += step;
     }
-    if (total < 80) return 'Đường kéo quá ngắn';
+    if (total < 60) return 'Đường kéo quá ngắn';
 
     const target = Array.isArray(targets) ? targets[0] : null;
     if (!target) return 'Captcha không hợp lệ';

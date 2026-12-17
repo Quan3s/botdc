@@ -437,13 +437,14 @@ function appendAcapchaPoint(point) {
 /** Client chỉ kiểm tra hình dạng tối thiểu; server mới là nơi khớp 3 điểm. */
 function acapchaComplete() {
   const trace = acapchaState.trace;
-  if (trace.length < 14) return false;
+  const mode = acapchaState.challenge && acapchaState.challenge.mode;
+  const drag = mode === 'drag';
+  if (trace.length < (drag ? 10 : 14)) return false;
   let total = 0;
   for (let i = 1; i < trace.length; i++) {
     total += Math.hypot(trace[i].x - trace[i - 1].x, trace[i].y - trace[i - 1].y);
   }
-  const mode = acapchaState.challenge && acapchaState.challenge.mode;
-  return mode === 'drag' ? total >= 80 : total >= 250;
+  return drag ? total >= 60 : total >= 250;
 }
 
 async function acapchaPayload() {
