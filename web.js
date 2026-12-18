@@ -32,6 +32,7 @@ const userSearch = require('./user-search');
 const autobuy = require('./autobuy');
 const badges = require('./badges');
 const withdraw = require('./withdraw');
+const hostIp = require('./host-ip');
 const { getTodayString, nextVnMidnightIso, generateUniqueLinkToken, sha256, randomId, hashPassword, verifyPassword } = require('./utils');
 
 const router = express.Router();
@@ -1826,13 +1827,14 @@ function pickVmosBackend() {
 }
 
 router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
-    const provider = String(req.body.provider || '').toUpperCase();
-    const backend = String(req.body.backend || '').toLowerCase();
     const inputData = String(req.body.inputData || '').trim();
     const claimProxies = String(req.body.claimProxies || '').trim();
 
-    // UG đã bỏ khỏi buy_device; account UG vẫn mua qua Meows ở luồng khác.
-    if (!['VM', 'VS', 'UMO'].includes(provider)) return res.status(400).json({ error: 'Provider không hợp lệ.' });
+    // Provider/backend hợp lệ: VM (ctvm/autobuy/hanami), VS (autobuy/hanami), UMO (autobuy).
+    // UG không còn ở buy_device; account UG vẫn mua qua Meows ở luồng khác.
+    const choice = services.parseBuyCloudChoice(req.body.provider, req.body.backend);
+    if (!choice) return res.status(400).json({ error: 'Provider không hợp lệ.' });
+    const { provider } = choice;
     if (!inputData) return res.status(400).json({ error: 'Nhập dữ liệu (tài khoản|mật khẩu hoặc Local Storage).' });
 
     const key = balanceKey(req.webUser);
@@ -1844,17 +1846,22 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
     if (busyUsers.has(key)) return res.status(409).json({ error: 'Bạn đang có thao tác khác, thử lại sau.' });
     busyUsers.add(key);
     try {
+        // Backend trống: VM luân phiên CTVM/AutoBuy (client cũ), provider khác lấy backend đầu tiên.
+        const backend = choice.backend || (provider === 'VM' ? pickVmosBackend() : choice.allowed[0]);
         let result;
-        if (provider === 'VM') {
-            // 2 backend: CTVM hoặc AutoBuy; không chỉ định thì luân phiên.
-            const chosen = ['ctvm', 'autobuy'].includes(backend) ? backend : pickVmosBackend();
-            result = chosen === 'autobuy'
-                ? await autobuy.claim({ provider: 'vm', account: inputData, claimProxies })
-                : await services.claimVmosTrial(inputData);
-        } else {
+        if (backend === 'hanami') {
+            const cloudId = services.hanamiCloudId(provider);
+            if (!cloudId) return res.status(400).json({ error: 'Hanami không hỗ trợ provider này.' });
+            result = await services.buyHanami(cloudId, null, inputData);
+            // Lỗi provider: chỉ báo message chung, không lộ chi tiết Hanami.
+            if (!result.ok) return res.status(400).json({ error: services.STOCK_ERROR_MESSAGE });
+        } else if (backend === 'autobuy') {
             result = await autobuy.claim({ provider: provider.toLowerCase(), account: inputData, claimProxies });
+            if (!result.ok) return res.status(400).json({ error: result.message });
+        } else {
+            result = await services.claimVmosTrial(inputData);
+            if (!result.ok) return res.status(400).json({ error: result.message });
         }
-        if (!result.ok) return res.status(400).json({ error: result.message });
 
         const newBalance = await db.updateCoins(key, -cost);
         const name = provider === 'VM' ? 'VMOS' : provider === 'VS' ? 'VSPhone' : 'UmoCloud';
@@ -1864,7 +1871,7 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
             price: cost,
             accounts: result.message,
         });
-        res.json({ ok: true, message: result.message, provider: name, cost, newBalance });
+        res.json({ ok: true, message: result.message, provider: name, backend, cost, newBalance });
     } finally {
         busyUsers.delete(key);
     }
@@ -3183,6 +3190,8 @@ router.get('/api/admin/status-proxy', requireAdmin, ah(async (req, res) => {
         proxy: (await db.getKv('meows_status_proxy')) || '',
         envProxy: services.normalizeStatusProxy(process.env.MEOWS_STATUS_PROXY),
         example: 'http://IP_VPS:43055 (meows-api) · socks5h://user:pass@host:1080 · https://worker.example.com/status',
+        // Đọc từ cache lúc khởi động (env hoặc KV), không gọi lại dịch vụ IP.
+        publicIp: await hostIp.read(),
     });
 }));
 

@@ -22,6 +22,7 @@ const twofa = require('./twofa');
 const invites = require('./invites');
 const userSearch = require('./user-search');
 const autobuy = require('./autobuy');
+const hostIp = require('./host-ip');
 const { generateUniqueLinkToken, nextVnMidnightIso, randomId, hashPassword, sha256, LINK_TOKEN_TTL_MS } = require('./utils');
 
 // Marketplace có thể được thêm bởi module khác: require an toàn, gọi phòng thủ.
@@ -596,8 +597,16 @@ setInterval(() => {
 // In IP outbound mỗi lần khởi động (để đưa vào whitelist) + thử xem KingDev có bị Cloudflare chặn không
 (async () => {
     try {
-        const ip = await (await fetch('https://api.ipify.org?format=json')).json();
-        console.log(`[IP] IP outbound hiện tại: ${ip.ip}`);
+        // Env ưu tiên; không có thì gọi 1 lần rồi cache KV cho Admin → Dịch vụ đọc lại.
+        const envIp = hostIp.fromEnv();
+        if (envIp) {
+            await hostIp.remember(envIp.ip, envIp.source);
+            console.log(`[IP] IP public từ ${envIp.source}: ${envIp.ip}`);
+        } else {
+            const ip = await (await fetch('https://api.ipify.org?format=json')).json();
+            await hostIp.remember(ip.ip);
+            console.log(`[IP] IP outbound hiện tại: ${ip.ip}`);
+        }
     } catch (e) { console.log('[IP] Không lấy được IP:', e.message); }
     try {
         const r = await fetch(HANAMI_URL, {
@@ -1127,11 +1136,13 @@ client.once('clientReady', async () => {
         new SlashCommandBuilder().setName('code').setDescription('Nhập Gift Code để nhận xu')
             .addStringOption(o => o.setName('gift_code').setDescription('Mã quà tặng').setRequired(true)),
         new SlashCommandBuilder().setName('buycloud').setDescription('Mua máy Cloud (mọi provider 10 xu)')
-            .addStringOption(o => o.setName('provider').setDescription('Loại cloud').setRequired(true)
+            .addStringOption(o => o.setName('provider').setDescription('Loại cloud / backend').setRequired(true)
                 .addChoices(
                     { name: 'VMOS - CTVM', value: 'VM' },
                     { name: 'VMOS - AutoBuy', value: 'VM_AUTO' },
+                    { name: 'VMOS - Hanami', value: 'VM_HANAMI' },
                     { name: 'VSPhone - AutoBuy', value: 'VS' },
+                    { name: 'VSPhone - Hanami', value: 'VS_HANAMI' },
                     { name: 'UmoCloud - AutoBuy', value: 'UMO' }
                 )),
         new SlashCommandBuilder().setName('asynctas').setDescription(`Mua nhanh UGPhone (${priceNow.UG} xu)`.slice(0, 100))
@@ -1324,17 +1335,24 @@ async function handleBuycloudModal(interaction) {
     const inputData = interaction.fields.getTextInputValue('input_data').trim();
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {
-        // VM có 2 backend: VM (CTVM) và VM_AUTO (AutoBuy); VS/UMO dùng AutoBuy.
-        const isVmos = cloudIdRaw === 'VM' || cloudIdRaw === 'VM_AUTO';
-        const provider = isVmos ? 'VM' : cloudIdRaw;
-        const backend = cloudIdRaw === 'VM_AUTO' ? 'autobuy' : 'ctvm';
-        if (!['VM', 'VS', 'UMO'].includes(provider)) {
+        // Map lựa chọn menu -> provider + backend (Hanami chỉ cho VM/VS).
+        const choices = {
+            VM: { provider: 'VM', backend: 'ctvm' },
+            VM_AUTO: { provider: 'VM', backend: 'autobuy' },
+            VM_HANAMI: { provider: 'VM', backend: 'hanami' },
+            VS: { provider: 'VS', backend: 'autobuy' },
+            VS_HANAMI: { provider: 'VS', backend: 'hanami' },
+            UMO: { provider: 'UMO', backend: 'autobuy' },
+        };
+        const choice = choices[cloudIdRaw];
+        if (!choice) {
             return await interaction.editReply({ content: '❌ Provider này đã ngừng hỗ trợ. Dùng /buycloud để chọn lại.' });
         }
+        const { provider, backend } = choice;
         if (!inputData.includes('|')) {
             return await interaction.editReply({ content: '❌ Sai định dạng. Nhập theo dạng: `tài khoản|mật khẩu`' });
         }
-        if (provider === 'VM' && backend === 'ctvm' && !(await getCtvmApiKey())) {
+        if (backend === 'ctvm' && !(await getCtvmApiKey())) {
             return await interaction.editReply({ content: '❌ Bot chưa cấu hình API key CTVM (Admin → Cookie hoặc env CTVM_API_KEY).' });
         }
         // Mọi provider 10 xu (mặc định), kiểm tra số dư trước và chỉ trừ khi thành công.
@@ -1342,12 +1360,17 @@ async function handleBuycloudModal(interaction) {
         const balance = await db.getCoins(userId);
         if (balance < cost) return await interaction.editReply({ content: `❌ Không đủ xu (cần ${cost}). Số dư: ${balance} xu.` });
 
-        const result = provider === 'VM' && backend === 'ctvm'
-            ? await claimVmosTrial(inputData)
-            : await autobuy.claim({ provider: provider.toLowerCase(), account: inputData });
-        if (!result.ok) {
-            const source = provider === 'VM' && backend === 'ctvm' ? 'CTVM' : 'AutoBuy';
-            return await interaction.editReply({ content: `❌ Lỗi từ ${source}: ${result.message}`.slice(0, 1900) });
+        let result;
+        if (backend === 'hanami') {
+            result = await buyHanami(provider, null, inputData);
+            // Lỗi provider: chỉ báo message chung như các luồng mua.
+            if (!result.ok) return await interaction.editReply({ content: `❌ ${services.STOCK_ERROR_MESSAGE}` });
+        } else if (backend === 'autobuy') {
+            result = await autobuy.claim({ provider: provider.toLowerCase(), account: inputData });
+            if (!result.ok) return await interaction.editReply({ content: `❌ Lỗi từ AutoBuy: ${result.message}`.slice(0, 1900) });
+        } else {
+            result = await claimVmosTrial(inputData);
+            if (!result.ok) return await interaction.editReply({ content: `❌ Lỗi từ CTVM: ${result.message}`.slice(0, 1900) });
         }
         const newBalance = await db.updateCoins(userId, -cost);
         await interaction.editReply({ content: `✅ **Mua ${CLOUD_NAMES[provider] || provider} thành công!** Đã trừ ${cost} xu (còn ${newBalance} xu).\n${result.message}` });

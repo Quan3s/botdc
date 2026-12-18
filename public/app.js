@@ -5166,6 +5166,11 @@ async function loadStatusProxy() {
   const pill = $('#status-proxy-source');
   const active = data.envProxy || data.proxy;
   setText(pill, active ? active : t('admin.noProxy'));
+  const ip = data.publicIp || {};
+  setText('#admin-host-ip', t('admin.hostPublicIp', {
+    ip: ip.ip || '—',
+    source: ip.source ? ` (${ip.source})` : '',
+  }));
 }
 
 $('#admin-meows-save-btn').addEventListener('click', async e => {

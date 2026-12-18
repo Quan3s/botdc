@@ -26,6 +26,31 @@ const REG_COST = 10; // giữ alias cũ; giá thật đọc từ economy.js
 // Khi provider hết hàng/hết coin: không lộ message thô của Hanami/Meows ra user.
 const STOCK_ERROR_MESSAGE = 'Kho đang hết hàng, vui lòng đợi và thử lại.';
 
+/**
+ * Backend hợp lệ cho Buy Device theo provider.
+ * UG không còn trong buy_device (mua account UG qua Meows ở luồng khác).
+ */
+const BUY_CLOUD_BACKENDS = Object.freeze({
+    VM: Object.freeze(['ctvm', 'autobuy', 'hanami']),
+    VS: Object.freeze(['autobuy', 'hanami']),
+    UMO: Object.freeze(['autobuy']),
+});
+
+/** Chuẩn hoá provider/backend Buy Device; null nếu provider không hỗ trợ. */
+function parseBuyCloudChoice(provider, backend) {
+    const p = String(provider || '').toUpperCase();
+    const allowed = BUY_CLOUD_BACKENDS[p];
+    if (!allowed) return null;
+    const b = String(backend || '').toLowerCase();
+    return { provider: p, backend: allowed.includes(b) ? b : '', allowed };
+}
+
+/** Hanami chỉ dùng được cho VMOS/VSPhone (không UG/UmoCloud). */
+function hanamiCloudId(provider) {
+    const p = String(provider || '').toUpperCase();
+    return p === 'VM' || p === 'VS' ? p : null;
+}
+
 /** Chạy thao tác mua; lỗi provider được log lại nhưng user chỉ thấy thông báo chung. */
 async function withStockMessage(fn) {
     try {
@@ -2671,6 +2696,10 @@ module.exports = {
     CLOUD_NAMES,
     REG_COST,
     STOCK_ERROR_MESSAGE,
+    BUY_CLOUD_BACKENDS,
+    parseBuyCloudChoice,
+    hanamiCloudId,
+    hanamiLooksSuccess,
     withStockMessage,
     DEVICE_COSTS,
     MEOWS_COOKIE_KEY,
