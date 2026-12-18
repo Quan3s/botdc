@@ -698,6 +698,7 @@ async function api(path, options = {}) {
     err.data = data || {};
     err.status = res.status;
     if (data && data.captchaProofRequired) acapchaProof = '';
+    if (data && data.vpnBlocked) showVpnOverlay(true);
     throw err;
   }
   return data;
@@ -1147,6 +1148,10 @@ function applyUser() {
   setText('#link-token-expiry', expiryText);
   $$('.admin-only').forEach(el => el.classList.toggle('hidden', !u.isAdmin));
   $$('.manager-only').forEach(el => el.classList.toggle('hidden', !hasManagerRoles()));
+  // Ads: đã tắt là vĩnh viễn -> chỉ hiện trạng thái, không có nút bật lại.
+  const adsOff = !!u.adsOptOut;
+  setText('#ads-status', adsOff ? t('ads.statusOff') : t('ads.statusOn'));
+  $('#ads-optout-btn')?.classList.toggle('hidden', adsOff);
   updateSellerChrome();
   // Token vẫn hiển thị sau khi liên kết; linked-note chỉ là thông tin bổ sung.
   ['#link-box', '#copy-token-btn', '#regen-token-btn'].forEach(sel => $(sel)?.classList.remove('hidden'));
@@ -1354,6 +1359,7 @@ function loadAdminPanel(name) {
     loadHanamiWebCookie().catch(() => {});
     load2KKey().catch(() => {});
     loadCtvmKey().catch(() => {});
+    loadAdminVpnBlock().catch(() => {});
   } else if (name === 'discord') { loadDiscordStatus().catch(() => {}); loadServerLog().catch(() => {}); }
   else if (name === 'giftcode') { giftKindFields(); loadGiftEvents().catch(() => {}); }
   else if (name === 'withdraw') loadAdminWithdraw().catch(err => toast(err.message, 'error'));
@@ -1363,6 +1369,7 @@ function loadAdminPanel(name) {
   else if (name === 'appearance') {
     loadAdminBackground().catch(() => {});
     loadAdminSocial().catch(() => {});
+    loadAdminAds().catch(() => {});
   }
 }
 
@@ -1577,8 +1584,8 @@ $('#devapi-card')?.addEventListener('click', e => {
 
 function loadView(view) {
   if (!state.user) return;
-  if (view === 'dashboard') refreshDashboard();
-  else if (view === 'shop') loadShop();
+  if (view === 'dashboard') { refreshDashboard(); loadAds(); }
+  else if (view === 'shop') { loadShop(); loadAds(); }
   else if (view === 'user-shop') loadUserShop();
   else if (view === 'orders') loadOrders();
   else if (view === 'seller') loadSeller();
@@ -1661,7 +1668,8 @@ $('#daily-claim-btn').addEventListener('click', async () => {
   try {
     const data = await api('/api/daily/claim', { method: 'POST' });
     box.className = 'result-box';
-    setText(box, t('dashboard.dailyReward', { amount: num(data.reward), balance: num(data.newBalance) }));
+    setText(box, t('dashboard.dailyReward', { amount: num(data.reward), balance: num(data.newBalance) })
+      + (data.adsBonus ? ' (+10% ads)' : ''));
     box.classList.remove('hidden');
     await refreshDashboard();
   } catch (err) {
@@ -6231,6 +6239,144 @@ setInterval(() => {
   if (state.user && state.user.twofaEnabled && state.view === 'profile') refreshTwofaCode().catch(() => {});
 }, 2000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkAppVersion(); });
+
+// ==================== QUẢNG CÁO / ADBLOCK / VPN ====================
+/** Chèn HTML ad của admin và chạy lại thẻ script (tag HilltopAds thường có script). */
+function injectAdHtml(container, html) {
+  container.innerHTML = html;
+  $$('script', container).forEach(old => {
+    const script = document.createElement('script');
+    [...old.attributes].forEach(attr => script.setAttribute(attr.name, attr.value));
+    script.textContent = old.textContent;
+    old.replaceWith(script);
+  });
+}
+
+async function loadAds() {
+  if (!state.user) return;
+  try {
+    const data = await api('/api/ads');
+    $$('.ad-slot').forEach(slot => {
+      slot.innerHTML = '';
+      if (data.optedOut || !data.html) { slot.classList.add('hidden'); return; }
+      injectAdHtml(slot, data.html);
+      slot.classList.remove('hidden');
+    });
+  } catch (e) { /* ads lỗi không chặn web */ }
+}
+
+/** Hộp thoại xác nhận tắt ads: cảnh báo rõ và không thể bật lại. */
+function confirmAdsOptOut() {
+  const wrap = document.createElement('div');
+  wrap.innerHTML = `<p class="muted">${esc(t('ads.confirmBody'))}</p>`;
+  openModal({
+    title: t('ads.confirmTitle'),
+    body: wrap,
+    actions: [
+      { label: t('ads.cancel'), onClick: closeModal },
+      {
+        label: t('ads.confirmAction'), className: 'btn-danger', onClick: async btn => {
+          btn.disabled = true;
+          try {
+            await api('/api/ads/opt-out', { method: 'POST' });
+            closeModal();
+            toast(t('ads.optedOutToast'), 'ok');
+            await refreshUser();
+            await loadAds();
+          } catch (err) { btn.disabled = false; toast(err.message, 'error'); }
+        },
+      },
+    ],
+  });
+}
+$('#ads-optout-btn')?.addEventListener('click', confirmAdsOptOut);
+
+/** Bait giống quảng cáo: adblock ẩn/chặn thì kích thước = 0. */
+function adblockDetected() {
+  try {
+    const bait = document.createElement('div');
+    bait.className = 'adsbox ad-banner ad-placement pub_300x250';
+    bait.style.cssText = 'position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;';
+    bait.innerHTML = '&nbsp;';
+    document.body.appendChild(bait);
+    const style = getComputedStyle(bait);
+    const blocked = bait.offsetHeight === 0 || bait.clientHeight === 0
+      || style.display === 'none' || style.visibility === 'hidden';
+    bait.remove();
+    return blocked;
+  } catch (e) { return false; }
+}
+
+/** Overlay không có nút tắt; tự ẩn khi adblock đã tắt. */
+function checkAdblock() {
+  const overlay = $('#adblock-overlay');
+  if (!overlay) return;
+  // Đã tắt ads vĩnh viễn thì không cần chặn adblock.
+  if (state.user && state.user.adsOptOut) { overlay.classList.add('hidden'); return; }
+  overlay.classList.toggle('hidden', !adblockDetected());
+}
+$('#adblock-recheck')?.addEventListener('click', checkAdblock);
+
+function showVpnOverlay(show) {
+  $('#vpn-overlay')?.classList.toggle('hidden', !show);
+}
+
+/** Kiểm tra lại IP public sau khi user tắt VPN. */
+async function checkNetwork() {
+  try {
+    const res = await fetch('/api/network-check', { credentials: 'same-origin' });
+    const data = await res.json();
+    showVpnOverlay(!!data.blocked);
+    setText('#vpn-recheck-result', data.blocked ? t('network.stillBlocked') : t('network.clean'));
+  } catch (e) { /* lỗi mạng: giữ nguyên trạng thái hiện tại */ }
+}
+$('#vpn-recheck')?.addEventListener('click', checkNetwork);
+
+// Admin: nội dung ads
+async function loadAdminAds() {
+  const data = await api('/api/admin/ads');
+  const input = $('#admin-ads-html');
+  if (input) input.value = data.html === data.defaultHtml ? '' : data.html;
+}
+
+async function saveAdminAds(html) {
+  const box = $('#admin-ads-result');
+  try {
+    await api('/api/admin/ads', { method: 'POST', body: JSON.stringify({ html }) });
+    if (box) { box.className = 'result-box'; setText(box, t('admin.adsSaved')); box.classList.remove('hidden'); }
+    await loadAds();
+  } catch (err) {
+    if (box) { box.className = 'result-box error'; setText(box, err.message); box.classList.remove('hidden'); }
+  }
+}
+$('#admin-ads-save-btn')?.addEventListener('click', () => saveAdminAds($('#admin-ads-html').value));
+$('#admin-ads-default-btn')?.addEventListener('click', () => { $('#admin-ads-html').value = ''; saveAdminAds(''); });
+
+// Admin: bật/tắt chặn VPN
+let vpnBlockEnabled = true;
+
+async function loadAdminVpnBlock() {
+  const data = await api('/api/admin/vpn-block');
+  vpnBlockEnabled = !!data.enabled;
+  setText('#admin-vpn-status', vpnBlockEnabled ? t('admin.vpnEnabled') : t('admin.vpnDisabled'));
+}
+
+// Tự kiểm tra adblock định kỳ và kiểm tra mạng lúc mở web.
+checkAdblock();
+setInterval(checkAdblock, 5000);
+checkNetwork();
+
+$('#admin-vpn-toggle')?.addEventListener('click', async () => {
+  const box = $('#admin-vpn-result');
+  try {
+    const data = await api('/api/admin/vpn-block', { method: 'POST', body: JSON.stringify({ enabled: !vpnBlockEnabled }) });
+    vpnBlockEnabled = !!data.enabled;
+    setText('#admin-vpn-status', vpnBlockEnabled ? t('admin.vpnEnabled') : t('admin.vpnDisabled'));
+    if (box) { box.className = 'result-box'; setText(box, t('admin.vpnSaved')); box.classList.remove('hidden'); }
+  } catch (err) {
+    if (box) { box.className = 'result-box error'; setText(box, err.message); box.classList.remove('hidden'); }
+  }
+});
 
 // ==================== INIT ====================
 (async function init() {

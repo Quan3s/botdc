@@ -1,0 +1,83 @@
+/**
+ * Quảng cáo web (HilltopAds) + thưởng +10% coin.
+ *
+ * - User mặc định xem ads. Tắt là VĨNH VIỄN: KV `ads_opt_out:<web user id>` = 'true';
+ *   module/API không có đường bật lại.
+ * - Thưởng +10% cho thưởng vượt link và claim daily khi CHƯA tắt ads.
+ *   Làm tròn LÊN: bonus = ceil(reward * 10 / 100) (reward > 0).
+ * - Nội dung ad do admin dán vào KV `ads_html`; mặc định là placeholder.
+ */
+const db = require('./database');
+
+const ADS_HTML_KV = 'ads_html';
+const OPT_OUT_PREFIX = 'ads_opt_out:';
+const BONUS_RATE = 10; // phần trăm
+const DEFAULT_ADS_HTML = '<div class="ad-placeholder">Ad slot - HilltopAds</div>';
+const MAX_ADS_HTML = 20000;
+
+/** Bonus ads cho 1 khoản thưởng; làm tròn lên, 0 nếu đã tắt ads. */
+function adsBonus(amount, optedOut = false) {
+    const base = Math.max(0, Math.floor(Number(amount) || 0));
+    if (optedOut || base <= 0) return { base, bonus: 0, total: base };
+    const bonus = Math.ceil((base * BONUS_RATE) / 100);
+    return { base, bonus, total: base + bonus };
+}
+
+async function isOptedOut(userId) {
+    const id = String(userId || '').trim();
+    if (!id) return false;
+    try { return String(await db.getKv(OPT_OUT_PREFIX + id)) === 'true'; }
+    catch (e) { return false; }
+}
+
+/** Tắt ads vĩnh viễn; gọi lại nhiều lần vẫn true (không có bật lại). */
+async function optOut(userId) {
+    const id = String(userId || '').trim();
+    if (!id) throw new Error('Thiếu user id.');
+    await db.setKv(OPT_OUT_PREFIX + id, 'true');
+    return true;
+}
+
+/** Bonus cho 1 khoản thưởng của web user. */
+async function bonusForUser(userId, amount) {
+    const optedOut = await isOptedOut(userId);
+    return { ...adsBonus(amount, optedOut), optedOut };
+}
+
+/** Bonus cho Discord ID: tra web user đã liên kết để dùng chung trạng thái opt-out. */
+async function bonusForDiscord(discordId, amount) {
+    let webUser = null;
+    try { webUser = await db.getWebUserByDiscordId(String(discordId)); } catch (e) { webUser = null; }
+    const optedOut = webUser ? await isOptedOut(webUser.id) : false;
+    return { ...adsBonus(amount, optedOut), optedOut, webUserId: webUser ? String(webUser.id) : null };
+}
+
+async function getAdsHtml() {
+    try {
+        const stored = String((await db.getKv(ADS_HTML_KV)) || '').trim();
+        return stored || DEFAULT_ADS_HTML;
+    } catch (e) {
+        return DEFAULT_ADS_HTML;
+    }
+}
+
+async function setAdsHtml(html) {
+    const text = String(html == null ? '' : html).trim();
+    await db.setKv(ADS_HTML_KV, text.slice(0, MAX_ADS_HTML));
+    return getAdsHtml();
+}
+
+module.exports = {
+    ADS_HTML_KV,
+    OPT_OUT_PREFIX,
+    BONUS_RATE,
+    DEFAULT_ADS_HTML,
+    MAX_ADS_HTML,
+    adsBonus,
+    isOptedOut,
+    optOut,
+    bonusForUser,
+    bonusForDiscord,
+    getAdsHtml,
+    setAdsHtml,
+};

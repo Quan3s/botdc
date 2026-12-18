@@ -23,6 +23,7 @@ const invites = require('./invites');
 const userSearch = require('./user-search');
 const autobuy = require('./autobuy');
 const hostIp = require('./host-ip');
+const ads = require('./ads');
 const { generateUniqueLinkToken, nextVnMidnightIso, randomId, hashPassword, sha256, LINK_TOKEN_TTL_MS } = require('./utils');
 
 // Marketplace có thể được thêm bởi module khác: require an toàn, gọi phòng thủ.
@@ -472,8 +473,8 @@ app.get('/redeem', async (req, res) => {
     setStatus('Đang cộng xu…');
     try {
       var d = await post('/redeem/claim');
-      document.getElementById('redeem-reward').textContent = '+' + d.reward + ' xu';
-      setStatus('Nhận thành công! Số dư: ' + d.newBalance + ' xu · Tuần này: ' + d.weeklyCount + '.', 'ok');
+      document.getElementById('redeem-reward').textContent = '+' + d.reward + ' xu' + (d.adsBonus ? ' (+10% ads)' : '');
+      setStatus('Nhận thành công! Số dư: ' + d.newBalance + ' xu · Tuần này: ' + d.weeklyCount + (d.adsBonus ? ' · +10% ads' : '') + '.', 'ok');
       claimBtn.classList.add('hidden');
     } catch (e) { setStatus(e.message, 'error'); }
     finally { claimBtn.disabled = false; }
@@ -520,14 +521,16 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
 
         const { user_id, provider } = sessionData;
         const { reward, providerName, bonus } = await redeemProviderInfo(sessionData);
+        // +10% ads (làm tròn lên) khi user chưa tắt ads.
+        const adsInfo = await ads.bonusForDiscord(user_id, reward);
         try {
             await db.updateLinkHistoryBySid(sid, {
-                status: 'claimed', reward, claimed_at: new Date().toISOString(),
+                status: 'claimed', reward: adsInfo.total, claimed_at: new Date().toISOString(),
             });
         } catch (e) {
             console.error('[link-history] không cập nhật trạng thái đã nhận:', e.message);
         }
-        const newBalance = await db.updateCoins(user_id, reward);
+        const newBalance = await db.updateCoins(user_id, adsInfo.total);
         let weeklyCount = 0;
         let period = null;
         try {
@@ -541,10 +544,20 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
 
         hook('bot:link:redeemed', {
             sid, userKey: user_id, provider, providerName,
-            reward, bonus, newBalance, weeklyCount, period,
+            reward: adsInfo.total, adsBonus: adsInfo.bonus, bonus, newBalance, weeklyCount, period,
         });
-        console.log(`[WEB] User ${user_id} vượt link ${provider}. +${reward} xu (bonus ${bonus}). Số dư: ${newBalance} | tuần này: ${weeklyCount}`);
-        return res.json({ ok: true, reward, bonus, newBalance, weeklyCount, providerName, webUrl: meta.webUrl || redeemWebBase(req) });
+        console.log(`[WEB] User ${user_id} vượt link ${provider}. +${adsInfo.total} xu (bonus ${bonus}, ads ${adsInfo.bonus}). Số dư: ${newBalance} | tuần này: ${weeklyCount}`);
+        return res.json({
+            ok: true,
+            reward: adsInfo.total,
+            baseReward: reward,
+            adsBonus: adsInfo.bonus,
+            bonus,
+            newBalance,
+            weeklyCount,
+            providerName,
+            webUrl: meta.webUrl || redeemWebBase(req),
+        });
     } catch (error) {
         console.error('[redeem] lỗi nhận xu:', error);
         return res.status(500).json({ ok: false, error: 'Lỗi Server khi nhận xu.' });
@@ -2800,11 +2813,13 @@ async function handleInteractionInner(interaction) {
             if (claimed > 0) {
                 return await interaction.editReply({ content: '⏰ Hôm nay bạn đã nhận quà rồi. Quay lại vào ngày mai (sau 0h giờ VN) nhé!' });
             }
-            const reward = crypto.randomInt(10, 101); // 10-100 xu
+            const baseReward = crypto.randomInt(10, 101); // 10-100 xu
+            // +10% khi chưa tắt ads (cùng trạng thái với web user đã liên kết).
+            const adsInfo = await ads.bonusForDiscord(userId, baseReward);
             await db.increaseDailyLimit(userId, 'daily', today); // đánh dấu đã nhận trước để chống nhận 2 lần
-            const newBalance = await db.updateCoins(userId, reward);
-            hook('bot:daily:claim', { userId, reward, newBalance, date: today });
-            await interaction.editReply({ content: `🎁 Quà hàng ngày: bạn nhận được **${reward} xu**!\n💰 Số dư: **${newBalance} xu**` });
+            const newBalance = await db.updateCoins(userId, adsInfo.total);
+            hook('bot:daily:claim', { userId, reward: adsInfo.total, adsBonus: adsInfo.bonus, newBalance, date: today });
+            await interaction.editReply({ content: `🎁 Quà hàng ngày: bạn nhận được **${adsInfo.total} xu**${adsInfo.bonus ? ` (+${adsInfo.bonus} xu · +10% ads)` : ''}!\n💰 Số dư: **${newBalance} xu**` });
         } catch (error) {
             console.error('[daily] lỗi:', error);
             await interaction.editReply({ content: '❌ Lỗi khi nhận quà hàng ngày.' });

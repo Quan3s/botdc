@@ -257,6 +257,7 @@
           </div>
           <div id="daily-result" class="result-box hidden"></div>
         </div>
+        <div class="ad-slot hidden" id="ad-slot-dashboard" aria-label="Quảng cáo"></div>
         <div class="card">
           <div class="card-head"><h3 data-i18n="dashboard.recentTitle">Đồ đã mua gần đây</h3><button class="btn btn-ghost" data-goto="shop" data-i18n="dashboard.viewShop">Xem shop</button></div>
           <div id="recent-purchases" class="recent-list"></div>
@@ -268,6 +269,7 @@
         <div class="section-head">
           <div><h3 data-i18n="shop.title">Sản phẩm</h3><p class="muted" data-i18n="shop.desc">Mua bằng coin, tài khoản trả về ngay sau khi thanh toán.</p></div>
         </div>
+        <div class="ad-slot hidden" id="ad-slot-shop" aria-label="Quảng cáo"></div>
         <div id="shop-grid" class="grid shop-grid"></div>
         <div class="card">
           <div class="card-head"><h3 data-i18n="shop.purchased">Đồ đã mua</h3></div>
@@ -1137,6 +1139,12 @@
             <div class="kv"><span data-i18n="profile.role">Vai trò</span><b id="profile-role">Thành viên</b></div>
           </div>
           <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="globe"></span><span data-i18n="ads.title">Quảng cáo</span></h3></div>
+            <p class="muted" data-i18n="ads.desc">Web hiển thị quảng cáo để duy trì thưởng +10% coin cho vượt link và claim daily.</p>
+            <p id="ads-status" class="muted"></p>
+            <button id="ads-optout-btn" class="btn btn-danger" type="button"><span class="ico" data-icon="close"></span><span data-i18n="ads.optOutBtn">Tắt quảng cáo vĩnh viễn</span></button>
+          </div>
+          <div class="card">
             <div class="card-head"><h3><span class="ico" data-icon="link"></span><span data-i18n="profile.linkTitle">Liên kết Discord</span></h3></div>
             <p class="muted" data-i18n="profile.linkDesc">Token luôn hiển thị kể cả sau khi liên kết. Dùng /connect &lt;token&gt; để đồng bộ; token có hạn, Reset sẽ cấp token mới và token cũ vô hiệu ngay.</p>
             <div id="link-box" class="link-box">
@@ -1493,6 +1501,14 @@ ADMIN_API: present only if token owner is a bot admin; do not assume.</pre>
               </div>
               <div id="admin-status-proxy-result" class="result-box hidden"></div>
             </div>
+            <div class="card">
+              <div class="card-head"><h3><span class="ico" data-icon="warning"></span><span data-i18n="admin.vpnTitle">Chặn VPN / Tor / WARP</span></h3><span id="admin-vpn-status" class="pill">—</span></div>
+              <p class="muted" data-i18n="admin.vpnDesc">Khi bật, API từ IP VPN/Tor/WARP (gồm Cloudflare WARP 1.1.1.1) bị chặn 403. IP trong ADMIN_IP_WHITELIST và IP nội bộ được miễn. Tra cứu lỗi thì cho qua (fail-open), cache 24h.</p>
+              <div class="device-actions">
+                <button id="admin-vpn-toggle" class="btn btn-soft"><span class="ico" data-icon="refresh"></span><span data-i18n="admin.vpnToggle">Bật / tắt</span></button>
+              </div>
+              <div id="admin-vpn-result" class="result-box hidden"></div>
+            </div>
           </div>
         </div>
 
@@ -1617,6 +1633,17 @@ ADMIN_API: present only if token owner is a bot admin; do not assume.</pre>
             </div>
             <div id="admin-background-result" class="result-box hidden"></div>
             <div id="admin-background-preview" class="background-preview"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="globe"></span><span data-i18n="admin.adsTitle">Quảng cáo (HilltopAds)</span></h3><span class="pill" data-i18n="admin.backgroundBadge">Áp dụng cho mọi user</span></div>
+            <p class="muted" data-i18n="admin.adsDesc">Dán tag quảng cáo HilltopAds (HTML/script) vào đây. Để trống để dùng placeholder mặc định. User đã tắt ads vĩnh viễn sẽ không thấy.</p>
+            <label><span data-i18n="admin.adsCode">Mã quảng cáo (HTML)</span><textarea id="admin-ads-html" rows="6" data-i18n-placeholder="admin.adsPlaceholder" placeholder="<ins class=&quot;adsbygoogle&quot; ...></ins>"></textarea></label>
+            <div class="device-actions">
+              <button id="admin-ads-save-btn" class="btn btn-primary"><span class="ico" data-icon="check"></span><span data-i18n="admin.save">Lưu</span></button>
+              <button id="admin-ads-default-btn" class="btn btn-soft"><span class="ico" data-icon="refresh"></span><span data-i18n="admin.useDefault">Dùng mặc định</span></button>
+            </div>
+            <div id="admin-ads-result" class="result-box hidden"></div>
           </div>
 
           <div class="card">
@@ -1754,6 +1781,25 @@ ADMIN_API: present only if token owner is a bot admin; do not assume.</pre>
 <div id="toasts" class="toasts"></div>
 <div id="modal-root" class="modal-root hidden"></div>
 <span id="app-version" class="hidden" data-version="0" aria-hidden="true"></span>
+
+<!-- Overlay chặn VPN / Tor / WARP: không có nút tắt, chỉ kiểm tra lại. -->
+<div id="vpn-overlay" class="block-overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="vpn-overlay-title">
+  <div class="block-box">
+    <h3 id="vpn-overlay-title" data-i18n="network.blockedTitle">Không thể truy cập</h3>
+    <p class="muted" data-i18n="network.blockedDesc">Phát hiện VPN / Tor / WARP. Hãy tắt VPN rồi bấm Kiểm tra lại.</p>
+    <button id="vpn-recheck" class="btn btn-primary" type="button"><span class="ico" data-icon="refresh"></span><span data-i18n="network.recheck">Kiểm tra lại</span></button>
+    <div id="vpn-recheck-result" class="muted"></div>
+  </div>
+</div>
+
+<!-- Overlay chặn adblock: không có nút tắt/ẩn, chỉ kiểm tra lại. -->
+<div id="adblock-overlay" class="block-overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="adblock-overlay-title">
+  <div class="block-box">
+    <h3 id="adblock-overlay-title" data-i18n="ads.blockedTitle">Hãy tắt trình chặn quảng cáo</h3>
+    <p class="muted" data-i18n="ads.blockedDesc">Web cần hiển thị quảng cáo để duy trì thưởng +10% coin. Hãy tắt adblock cho trang này rồi bấm Kiểm tra lại.</p>
+    <button id="adblock-recheck" class="btn btn-primary" type="button"><span class="ico" data-icon="refresh"></span><span data-i18n="ads.recheck">Kiểm tra lại</span></button>
+  </div>
+</div>
 
 <script src="/icons.js?v=20261217a"></script>
 <script src="/i18n.js?v=20261217a"></script>
