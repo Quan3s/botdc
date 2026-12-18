@@ -1501,14 +1501,6 @@ ADMIN_API: present only if token owner is a bot admin; do not assume.</pre>
               </div>
               <div id="admin-status-proxy-result" class="result-box hidden"></div>
             </div>
-            <div class="card">
-              <div class="card-head"><h3><span class="ico" data-icon="warning"></span><span data-i18n="admin.vpnTitle">Chặn VPN / Tor / WARP</span></h3><span id="admin-vpn-status" class="pill">—</span></div>
-              <p class="muted" data-i18n="admin.vpnDesc">Khi bật, API từ IP VPN/Tor/WARP (gồm Cloudflare WARP 1.1.1.1) bị chặn 403. IP trong ADMIN_IP_WHITELIST và IP nội bộ được miễn. Tra cứu lỗi thì cho qua (fail-open), cache 24h.</p>
-              <div class="device-actions">
-                <button id="admin-vpn-toggle" class="btn btn-soft"><span class="ico" data-icon="refresh"></span><span data-i18n="admin.vpnToggle">Bật / tắt</span></button>
-              </div>
-              <div id="admin-vpn-result" class="result-box hidden"></div>
-            </div>
           </div>
         </div>
 
@@ -1781,16 +1773,6 @@ ADMIN_API: present only if token owner is a bot admin; do not assume.</pre>
 <div id="toasts" class="toasts"></div>
 <div id="modal-root" class="modal-root hidden"></div>
 <span id="app-version" class="hidden" data-version="0" aria-hidden="true"></span>
-
-<!-- Overlay chặn VPN / Tor / WARP: không có nút tắt, chỉ kiểm tra lại. -->
-<div id="vpn-overlay" class="block-overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="vpn-overlay-title">
-  <div class="block-box">
-    <h3 id="vpn-overlay-title" data-i18n="network.blockedTitle">Không thể truy cập</h3>
-    <p class="muted" data-i18n="network.blockedDesc">Phát hiện VPN / Tor / WARP. Hãy tắt VPN rồi bấm Kiểm tra lại.</p>
-    <button id="vpn-recheck" class="btn btn-primary" type="button"><span class="ico" data-icon="refresh"></span><span data-i18n="network.recheck">Kiểm tra lại</span></button>
-    <div id="vpn-recheck-result" class="muted"></div>
-  </div>
-</div>
 
 <!-- Overlay chặn adblock: không có nút tắt/ẩn, chỉ kiểm tra lại. -->
 <div id="adblock-overlay" class="block-overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="adblock-overlay-title">

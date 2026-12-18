@@ -34,7 +34,6 @@ const badges = require('./badges');
 const withdraw = require('./withdraw');
 const hostIp = require('./host-ip');
 const ads = require('./ads');
-const vpnBlock = require('./vpn-block');
 const { getTodayString, nextVnMidnightIso, generateUniqueLinkToken, sha256, randomId, hashPassword, verifyPassword } = require('./utils');
 
 const router = express.Router();
@@ -483,39 +482,6 @@ router.use(express.json({
   verify: (req, res, buf) => { req.rawBody = buf.toString('utf8'); },
 }));
 router.use(express.urlencoded({ extended: true }));
-
-// ==================== CHẶN VPN / TOR / WARP ====================
-// Chỉ áp dụng cho API; static vẫn tải được để frontend hiện thông báo.
-// Miễn trừ: webhook nạp coin (đã có chữ ký riêng) và network-check công khai.
-const VPN_BLOCK_EXEMPT = [
-    /^\/api\/topup\/webhook$/,
-    /^\/api\/topup\/callback$/,
-    /^\/api\/network-check$/,
-];
-router.use(ah(async (req, res, next) => {
-    const routePath = String(req.path || '');
-    if (!routePath.startsWith('/api/')) return next();
-    if (VPN_BLOCK_EXEMPT.some(re => re.test(routePath))) return next();
-    if (!(await vpnBlock.isEnabled())) return next();
-    if (isWhitelistedAdminIp(req)) return next();
-    const result = await vpnBlock.check(req.ip || '');
-    if (!result.blocked) return next();
-    // Không lộ chi tiết tra cứu; reason chỉ là nhóm chung.
-    return res.status(403).json({
-        error: 'Truy cập bị chặn do dùng VPN/Tor/WARP. Hãy tắt VPN rồi thử lại.',
-        vpnBlocked: true,
-        reason: result.reason || 'vpn',
-    });
-}));
-
-/** Frontend gọi để kiểm tra lại sau khi tắt VPN/adblock. */
-router.get('/api/network-check', ah(async (req, res) => {
-    if (!(await vpnBlock.isEnabled())) return res.json({ blocked: false, reason: '' });
-    if (isWhitelistedAdminIp(req)) return res.json({ blocked: false, reason: 'whitelist' });
-    if (vpnBlock.isPrivateIp(req.ip)) return res.json({ blocked: false, reason: 'private' });
-    const result = await vpnBlock.check(req.ip || '');
-    res.json({ blocked: !!result.blocked, reason: result.blocked ? 'vpn/tor/warp' : '' });
-}));
 
 // ==================== DEVELOPER API TOKEN ====================
 // Token gọi API bằng danh tính của user. Chỉ lưu hash; IP trắng theo token,
@@ -3296,17 +3262,6 @@ router.delete('/api/admin/status-proxy', requireAdmin, ah(async (req, res) => {
     res.json({ ok: true, proxy: '' });
 }));
 
-// Bật/tắt chặn VPN/Tor/WARP (mặc định bật). IP miễn dùng ADMIN_IP_WHITELIST.
-router.get('/api/admin/vpn-block', requireAdmin, ah(async (req, res) => {
-    res.json({ enabled: await vpnBlock.isEnabled() });
-}));
-
-router.post('/api/admin/vpn-block', requireAdmin, ah(async (req, res) => {
-    const enabled = await vpnBlock.setEnabled(req.body.enabled !== false);
-    hook('web:admin:vpn-block', { by: req.webUser.id, enabled });
-    res.json({ ok: true, enabled });
-}));
-
 // ==================== ADMIN: PLUGIN ====================
 router.get('/api/admin/plugins', requireAdmin, ah(async (req, res) => {
     const rows = await db.getPlugins();
@@ -3984,8 +3939,7 @@ async function invokeApi(method, routePath, options = {}) {
 
 module.exports = {
     router, isDiscordAdmin, balanceKey, COOKIE_NAME, requireAuth, requireAdmin, hasAdminRole, publicUser, invokeApi, setBotControl,
-    // Test-only: kiểm tra dọn bucket bộ nhớ + danh sách route miễn chặn VPN.
+    // Test-only: kiểm tra dọn bucket bộ nhớ.
     _rateBuckets: rateBuckets,
     _pruneRateBuckets: pruneRateBuckets,
-    _VPN_BLOCK_EXEMPT: VPN_BLOCK_EXEMPT,
 };

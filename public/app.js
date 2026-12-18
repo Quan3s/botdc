@@ -698,7 +698,6 @@ async function api(path, options = {}) {
     err.data = data || {};
     err.status = res.status;
     if (data && data.captchaProofRequired) acapchaProof = '';
-    if (data && data.vpnBlocked) showVpnOverlay(true);
     throw err;
   }
   return data;
@@ -1359,7 +1358,6 @@ function loadAdminPanel(name) {
     loadHanamiWebCookie().catch(() => {});
     load2KKey().catch(() => {});
     loadCtvmKey().catch(() => {});
-    loadAdminVpnBlock().catch(() => {});
   } else if (name === 'discord') { loadDiscordStatus().catch(() => {}); loadServerLog().catch(() => {}); }
   else if (name === 'giftcode') { giftKindFields(); loadGiftEvents().catch(() => {}); }
   else if (name === 'withdraw') loadAdminWithdraw().catch(err => toast(err.message, 'error'));
@@ -6240,7 +6238,7 @@ setInterval(() => {
 }, 2000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkAppVersion(); });
 
-// ==================== QUẢNG CÁO / ADBLOCK / VPN ====================
+// ==================== QUẢNG CÁO / ADBLOCK ====================
 /** Chèn HTML ad của admin và chạy lại thẻ script (tag HilltopAds thường có script). */
 function injectAdHtml(container, html) {
   container.innerHTML = html;
@@ -6317,21 +6315,6 @@ function checkAdblock() {
 }
 $('#adblock-recheck')?.addEventListener('click', checkAdblock);
 
-function showVpnOverlay(show) {
-  $('#vpn-overlay')?.classList.toggle('hidden', !show);
-}
-
-/** Kiểm tra lại IP public sau khi user tắt VPN. */
-async function checkNetwork() {
-  try {
-    const res = await fetch('/api/network-check', { credentials: 'same-origin' });
-    const data = await res.json();
-    showVpnOverlay(!!data.blocked);
-    setText('#vpn-recheck-result', data.blocked ? t('network.stillBlocked') : t('network.clean'));
-  } catch (e) { /* lỗi mạng: giữ nguyên trạng thái hiện tại */ }
-}
-$('#vpn-recheck')?.addEventListener('click', checkNetwork);
-
 // Admin: nội dung ads
 async function loadAdminAds() {
   const data = await api('/api/admin/ads');
@@ -6352,31 +6335,9 @@ async function saveAdminAds(html) {
 $('#admin-ads-save-btn')?.addEventListener('click', () => saveAdminAds($('#admin-ads-html').value));
 $('#admin-ads-default-btn')?.addEventListener('click', () => { $('#admin-ads-html').value = ''; saveAdminAds(''); });
 
-// Admin: bật/tắt chặn VPN
-let vpnBlockEnabled = true;
-
-async function loadAdminVpnBlock() {
-  const data = await api('/api/admin/vpn-block');
-  vpnBlockEnabled = !!data.enabled;
-  setText('#admin-vpn-status', vpnBlockEnabled ? t('admin.vpnEnabled') : t('admin.vpnDisabled'));
-}
-
-// Tự kiểm tra adblock định kỳ và kiểm tra mạng lúc mở web.
+// Tự kiểm tra adblock định kỳ.
 checkAdblock();
 setInterval(checkAdblock, 5000);
-checkNetwork();
-
-$('#admin-vpn-toggle')?.addEventListener('click', async () => {
-  const box = $('#admin-vpn-result');
-  try {
-    const data = await api('/api/admin/vpn-block', { method: 'POST', body: JSON.stringify({ enabled: !vpnBlockEnabled }) });
-    vpnBlockEnabled = !!data.enabled;
-    setText('#admin-vpn-status', vpnBlockEnabled ? t('admin.vpnEnabled') : t('admin.vpnDisabled'));
-    if (box) { box.className = 'result-box'; setText(box, t('admin.vpnSaved')); box.classList.remove('hidden'); }
-  } catch (err) {
-    if (box) { box.className = 'result-box error'; setText(box, err.message); box.classList.remove('hidden'); }
-  }
-});
 
 // ==================== INIT ====================
 (async function init() {
