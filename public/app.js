@@ -6250,15 +6250,35 @@ function injectAdHtml(container, html) {
   });
 }
 
+/** Render 1 slot: ưu tiên iframe `ads_url`, fallback chèn HTML như cũ. */
+function renderAdSlot(slot, config) {
+  slot.innerHTML = '';
+  if (config.url) {
+    const frame = document.createElement('iframe');
+    frame.src = config.url;
+    frame.title = 'Quảng cáo';
+    frame.loading = 'lazy';
+    frame.referrerPolicy = 'no-referrer-when-downgrade';
+    // Cho ad chạy script/popup/form; sandbox vẫn giới hạn quyền ngoài mong đợi.
+    frame.setAttribute('sandbox', 'allow-scripts allow-popups allow-forms allow-same-origin');
+    frame.style.cssText = 'width:100%;height:280px;border:0;display:block';
+    slot.appendChild(frame);
+  } else if (config.html) {
+    injectAdHtml(slot, config.html);
+  } else {
+    slot.classList.add('hidden');
+    return;
+  }
+  slot.classList.remove('hidden');
+}
+
 async function loadAds() {
   if (!state.user) return;
   try {
     const data = await api('/api/ads');
     $$('.ad-slot').forEach(slot => {
-      slot.innerHTML = '';
-      if (data.optedOut || !data.html) { slot.classList.add('hidden'); return; }
-      injectAdHtml(slot, data.html);
-      slot.classList.remove('hidden');
+      if (data.optedOut) { slot.innerHTML = ''; slot.classList.add('hidden'); return; }
+      renderAdSlot(slot, data);
     });
   } catch (e) { /* ads lỗi không chặn web */ }
 }
@@ -6318,22 +6338,31 @@ $('#adblock-recheck')?.addEventListener('click', checkAdblock);
 // Admin: nội dung ads
 async function loadAdminAds() {
   const data = await api('/api/admin/ads');
+  const urlInput = $('#admin-ads-url');
+  if (urlInput) urlInput.value = data.url || '';
   const input = $('#admin-ads-html');
   if (input) input.value = data.html === data.defaultHtml ? '' : data.html;
 }
 
-async function saveAdminAds(html) {
+async function saveAdminAds(payload) {
   const box = $('#admin-ads-result');
   try {
-    await api('/api/admin/ads', { method: 'POST', body: JSON.stringify({ html }) });
+    await api('/api/admin/ads', { method: 'POST', body: JSON.stringify(payload) });
     if (box) { box.className = 'result-box'; setText(box, t('admin.adsSaved')); box.classList.remove('hidden'); }
     await loadAds();
   } catch (err) {
     if (box) { box.className = 'result-box error'; setText(box, err.message); box.classList.remove('hidden'); }
   }
 }
-$('#admin-ads-save-btn')?.addEventListener('click', () => saveAdminAds($('#admin-ads-html').value));
-$('#admin-ads-default-btn')?.addEventListener('click', () => { $('#admin-ads-html').value = ''; saveAdminAds(''); });
+$('#admin-ads-save-btn')?.addEventListener('click', () => saveAdminAds({
+  url: $('#admin-ads-url')?.value || '',
+  html: $('#admin-ads-html')?.value || '',
+}));
+$('#admin-ads-default-btn')?.addEventListener('click', () => {
+  if ($('#admin-ads-url')) $('#admin-ads-url').value = '';
+  if ($('#admin-ads-html')) $('#admin-ads-html').value = '';
+  saveAdminAds({ url: '', html: '' });
+});
 
 // Tự kiểm tra adblock định kỳ.
 checkAdblock();

@@ -2193,10 +2193,12 @@ router.post('/api/device/vsphone/getss', requireAuth, ah(async (req, res) => {
 
 // ==================== ĐIỂM DANH HÀNG NGÀY / QUÀ FREE ====================
 // ==================== QUẢNG CÁO ====================
-/** Nội dung ad + trạng thái opt-out của user hiện tại (nếu đã đăng nhập). */
+/** Cấu hình ad (url + html) + trạng thái opt-out của user hiện tại (nếu đã đăng nhập). */
 router.get('/api/ads', ah(async (req, res) => {
+    const config = await ads.getAdsConfig();
     res.json({
-        html: await ads.getAdsHtml(),
+        url: config.url,
+        html: config.html,
         optedOut: req.webUser ? await ads.isOptedOut(req.webUser.id) : false,
         bonusPercent: ads.BONUS_RATE,
     });
@@ -2210,13 +2212,24 @@ router.post('/api/ads/opt-out', requireAuth, ah(async (req, res) => {
 }));
 
 router.get('/api/admin/ads', requireAdmin, ah(async (req, res) => {
-    res.json({ html: await ads.getAdsHtml(), defaultHtml: ads.DEFAULT_ADS_HTML });
+    res.json({
+        url: await ads.getAdsUrl(),
+        html: await ads.getAdsHtml(),
+        defaultHtml: ads.DEFAULT_ADS_HTML,
+    });
 }));
 
 router.post('/api/admin/ads', requireAdmin, ah(async (req, res) => {
-    const html = await ads.setAdsHtml(req.body.html);
-    hook('web:admin:ads', { by: req.webUser.id, length: html.length });
-    res.json({ ok: true, html });
+    // Cập nhật field nào được gửi; url được ưu tiên hiển thị ở client.
+    let url = await ads.getAdsUrl();
+    if (req.body.url !== undefined) {
+        try { url = await ads.setAdsUrl(req.body.url); }
+        catch (e) { return res.status(400).json({ error: e.message }); }
+    }
+    let html = await ads.getAdsHtml();
+    if (req.body.html !== undefined) html = await ads.setAdsHtml(req.body.html);
+    hook('web:admin:ads', { by: req.webUser.id, url: !!url, length: html.length });
+    res.json({ ok: true, url, html });
 }));
 
 router.post('/api/daily/claim', requireAuth, ah(async (req, res) => {

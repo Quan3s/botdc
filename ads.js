@@ -14,6 +14,8 @@
 const db = require('./database');
 
 const ADS_HTML_KV = 'ads_html';
+/** Provider thường trả LINK; admin nhập link ở đây và web render bằng iframe. */
+const ADS_URL_KV = 'ads_url';
 const OPT_OUT_PREFIX = 'ads_opt_out:';
 const BONUS_RATE = 10; // phần trăm
 const DEFAULT_ADS_HTML = '<div class="ad-placeholder">Ad slot - HilltopAds</div>';
@@ -71,8 +73,48 @@ async function setAdsHtml(html) {
     return getAdsHtml();
 }
 
+/**
+ * Chuẩn hoá link quảng cáo: chỉ nhận http(s).
+ * Trả '' nếu rỗng, null nếu không hợp lệ (để caller báo lỗi).
+ */
+function normalizeAdsUrl(value) {
+    const raw = String(value == null ? '' : value).trim();
+    if (!raw) return '';
+    try {
+        const parsed = new URL(raw);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.toString();
+    } catch (e) { /* không phải URL */ }
+    return null;
+}
+
+async function getAdsUrl() {
+    try { return normalizeAdsUrl(await db.getKv(ADS_URL_KV)) || ''; }
+    catch (e) { return ''; }
+}
+
+async function setAdsUrl(value) {
+    const normalized = normalizeAdsUrl(value);
+    if (normalized === null) throw new Error('Link quảng cáo phải là URL http(s) hợp lệ.');
+    await db.setKv(ADS_URL_KV, normalized);
+    return normalized;
+}
+
+/**
+ * Cấu hình công khai: luôn có cả url và html.
+ * Quy ước: client ưu tiên url (iframe); html chỉ dùng khi url rỗng.
+ */
+async function getAdsConfig() {
+    const [url, html] = await Promise.all([getAdsUrl(), getAdsHtml()]);
+    return { url, html };
+}
+
 module.exports = {
     ADS_HTML_KV,
+    ADS_URL_KV,
+    normalizeAdsUrl,
+    getAdsUrl,
+    setAdsUrl,
+    getAdsConfig,
     OPT_OUT_PREFIX,
     BONUS_RATE,
     DEFAULT_ADS_HTML,

@@ -1630,8 +1630,9 @@ ADMIN_API: present only if token owner is a bot admin; do not assume.</pre>
 
           <div class="card">
             <div class="card-head"><h3><span class="ico" data-icon="globe"></span><span data-i18n="admin.adsTitle">Quảng cáo (HilltopAds)</span></h3><span class="pill" data-i18n="admin.backgroundBadge">Áp dụng cho mọi user</span></div>
-            <p class="muted" data-i18n="admin.adsDesc">Dán tag quảng cáo HilltopAds (HTML/script) vào đây. Để trống để dùng placeholder mặc định. User đã tắt ads vĩnh viễn sẽ không thấy.</p>
-            <label><span data-i18n="admin.adsCode">Mã quảng cáo (HTML)</span><textarea id="admin-ads-html" rows="6" data-i18n-placeholder="admin.adsPlaceholder" placeholder="<ins class=&quot;adsbygoogle&quot; ...></ins>"></textarea></label>
+            <p class="muted" data-i18n="admin.adsDesc">Nhập link quảng cáo do provider trả về (web render bằng iframe). Ô HTML là tuỳ chọn nâng cao, chỉ dùng khi chưa có link. User đã tắt ads vĩnh viễn sẽ không thấy.</p>
+            <label><span data-i18n="admin.adsUrl">Link quảng cáo (ưu tiên)</span><input id="admin-ads-url" type="url" placeholder="https://..." autocomplete="off" /></label>
+            <label><span data-i18n="admin.adsCode">Mã quảng cáo HTML (tuỳ chọn nâng cao)</span><textarea id="admin-ads-html" rows="4" data-i18n-placeholder="admin.adsPlaceholder" placeholder="<ins class=&quot;adsbygoogle&quot; ...></ins>"></textarea></label>
             <div class="device-actions">
               <button id="admin-ads-save-btn" class="btn btn-primary"><span class="ico" data-icon="check"></span><span data-i18n="admin.save">Lưu</span></button>
               <button id="admin-ads-default-btn" class="btn btn-soft"><span class="ico" data-icon="refresh"></span><span data-i18n="admin.useDefault">Dùng mặc định</span></button>

@@ -71,3 +71,34 @@ test('nội dung ads: mặc định placeholder, lưu/đọc qua KV', async () =
     await ads.setAdsHtml('');
     assert.match(await ads.getAdsHtml(), /Ad slot - HilltopAds/);
 });
+
+test('ads_url: lưu/đọc và chỉ nhận URL http(s)', async () => {
+    await db.setKv(ads.ADS_URL_KV, '');
+    assert.equal(await ads.getAdsUrl(), '');
+    assert.equal(await ads.setAdsUrl('https://ads.example.com/zone/1'), 'https://ads.example.com/zone/1');
+    assert.equal(await ads.getAdsUrl(), 'https://ads.example.com/zone/1');
+    await assert.rejects(() => ads.setAdsUrl('javascript:alert(1)'), /URL http\(s\)/);
+    await assert.rejects(() => ads.setAdsUrl('khong-phai-link'), /URL http\(s\)/);
+    // Rỗng = xoá cấu hình.
+    assert.equal(await ads.setAdsUrl(''), '');
+});
+
+test('getAdsConfig: trả cả url/html, client ưu tiên url', async () => {
+    await ads.setAdsHtml('<b>snippet</b>');
+    await ads.setAdsUrl('https://ads.example.com/x');
+    let config = await ads.getAdsConfig();
+    assert.equal(config.url, 'https://ads.example.com/x');
+    assert.equal(config.html, '<b>snippet</b>');
+
+    // Chỉ html.
+    await ads.setAdsUrl('');
+    config = await ads.getAdsConfig();
+    assert.equal(config.url, '');
+    assert.equal(config.html, '<b>snippet</b>');
+
+    // Rỗng: url rỗng, html là placeholder mặc định.
+    await ads.setAdsHtml('');
+    config = await ads.getAdsConfig();
+    assert.equal(config.url, '');
+    assert.match(config.html, /Ad slot - HilltopAds/);
+});
