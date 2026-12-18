@@ -62,6 +62,26 @@ async function apiKey() {
     return DEFAULT_API_KEY;
 }
 
+/** Tìm URL đầu tiên trong response (link máy có thể nằm ở field tuỳ ý). */
+function findUrl(node, depth = 0) {
+    if (depth > 4 || node == null) return '';
+    if (typeof node === 'string') return /^https?:\/\//i.test(node.trim()) ? node.trim() : '';
+    if (Array.isArray(node)) {
+        for (const item of node) {
+            const found = findUrl(item, depth + 1);
+            if (found) return found;
+        }
+        return '';
+    }
+    if (typeof node === 'object') {
+        for (const value of Object.values(node)) {
+            const found = findUrl(value, depth + 1);
+            if (found) return found;
+        }
+    }
+    return '';
+}
+
 /** Gọi AutoBuy, trả { ok, status, text, data }. Không ném lỗi mạng. */
 async function request(path, options = {}) {
     const key = await apiKey();
@@ -157,11 +177,20 @@ async function claim({ provider, account, claimProxies = '' } = {}) {
         }
         const data = res.data || {};
         const service = data.service || PROVIDER_META[p].label;
+        const receive = data.receive && typeof data.receive === 'object' ? data.receive : null;
+        // API mới có thể trả link máy ở nhiều field khác nhau -> bắt mọi URL trong response.
+        const link = findUrl(data);
+        const pending = !!(receive && Number(receive.code) > 0 && !data.instanceCode && !link);
         return {
             ok: true,
             provider: p,
             data,
-            message: `${service} claim thành công${data.email ? ` (${data.email})` : ''}.`,
+            link,
+            instanceCode: data.instanceCode || '',
+            pending,
+            message: pending
+                ? `${service}: đã có account ${data.email || ''} nhưng chưa nhận được máy (${receive.msg || `code ${receive.code}`}).`
+                : `${service} claim thành công${data.email ? ` (${data.email})` : ''}${link ? ` - link: ${link}` : ''}.`,
             raw: res.text,
         };
     } catch (e) {
