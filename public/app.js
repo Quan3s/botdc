@@ -6253,6 +6253,8 @@ function injectAdHtml(container, html) {
 /** Render 1 slot: ưu tiên iframe `ads_url`, fallback chèn HTML như cũ. */
 function renderAdSlot(slot, config) {
   slot.innerHTML = '';
+  let rendered = false;
+  // Banner/iframe từ link (nếu có).
   if (config.url) {
     const frame = document.createElement('iframe');
     frame.src = config.url;
@@ -6263,9 +6265,14 @@ function renderAdSlot(slot, config) {
     frame.setAttribute('sandbox', 'allow-scripts allow-popups allow-forms allow-same-origin');
     frame.style.cssText = 'width:100%;height:280px;border:0;display:block';
     slot.appendChild(frame);
-  } else if (config.html) {
+    rendered = true;
+  }
+  // Script HTML (popunder...) luôn được chạy, kể cả khi có banner link.
+  if (config.html) {
     injectAdHtml(slot, config.html);
-  } else {
+    rendered = true;
+  }
+  if (!rendered) {
     slot.classList.add('hidden');
     return;
   }
