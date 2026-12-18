@@ -71,6 +71,15 @@ function entryFor(map, id) {
     };
 }
 
+// Khoá trong process cho read-modify-write của KV admin_roles.
+// GIỚI HẠN: multi-instance cần khoá DB.
+let roleLock = Promise.resolve();
+function withRoleLock(fn) {
+    const run = roleLock.then(fn, fn);
+    roleLock = run.catch(() => {});
+    return run;
+}
+
 function listFromMap(map) {
     return Object.keys(map)
         .map(id => entryFor(map, id))
@@ -96,28 +105,32 @@ async function setRoles(id, roles, name = '') {
     const key = String(id || '').trim();
     if (!key) throw new Error('Thiếu ID Discord hoặc web user id.');
     const normalized = normalizeRoles(roles);
-    const map = await readRoleMap();
-    if (!normalized.length) {
-        delete map[key];
+    return await withRoleLock(async () => {
+        const map = await readRoleMap();
+        if (!normalized.length) {
+            delete map[key];
+            await writeRoleMap(map);
+            return null;
+        }
+        map[key] = {
+            roles: normalized,
+            name: String(name || (map[key] && map[key].name) || '').slice(0, 80),
+            updatedAt: new Date().toISOString(),
+        };
         await writeRoleMap(map);
-        return null;
-    }
-    map[key] = {
-        roles: normalized,
-        name: String(name || (map[key] && map[key].name) || '').slice(0, 80),
-        updatedAt: new Date().toISOString(),
-    };
-    await writeRoleMap(map);
-    return entryFor(map, key);
+        return entryFor(map, key);
+    });
 }
 
 async function removeRoles(id) {
     const key = String(id || '').trim();
-    const map = await readRoleMap();
-    const existed = !!map[key];
-    delete map[key];
-    if (existed) await writeRoleMap(map);
-    return existed;
+    return await withRoleLock(async () => {
+        const map = await readRoleMap();
+        const existed = !!map[key];
+        delete map[key];
+        if (existed) await writeRoleMap(map);
+        return existed;
+    });
 }
 
 /**

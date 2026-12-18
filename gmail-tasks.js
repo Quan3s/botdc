@@ -23,7 +23,8 @@ function reward() {
         return REWARD;
     }
 }
-const PASSWORD = 'Domixi3667khoga@';
+// Giữ giá trị chủ dự án yêu cầu, nhưng đọc env trước để đổi không cần deploy code.
+const PASSWORD = String(process.env.GMAIL_TASK_PASSWORD || 'Domixi3667khoga@').trim();
 const PREFIX = 'gmail_task:';
 /** Marker thưởng đã cộng cho từng task, để retry không cộng 2 lần. */
 const REWARD_MARKER_PREFIX = 'gmail_reward:';
@@ -554,7 +555,6 @@ async function summary(userId) {
     const count = status => rows.filter(t => t.status === status).length;
     return {
         reward: reward(),
-        password: PASSWORD,
         submissions: rows.map(publicTask),
         pending: count('pending'),
         approved: count('approved'),

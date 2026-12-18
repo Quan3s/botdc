@@ -26,6 +26,8 @@ let rewardsCache = null;
 const MIN_WEEKLY_LINKS = 5;
 const PERIOD_KEY = 'link_period_start';
 const LAST_PAYOUT_KEY = 'link_last_payout';
+/** Claim kỳ đang trả, tránh 2 process cùng trả thưởng. */
+const PAYOUT_CLAIM_KEY = 'link_payout_claim';
 
 /** Chấp nhận mảng số hoặc chuỗi "300, 150, 75". */
 function normalizeRewards(input) {
@@ -147,13 +149,39 @@ async function notifyWebhook(lines) {
     }
 }
 
-async function runWeeklyPayout({ force = false } = {}) {
+/**
+ * Khoá 1 process: cờ được bật trước mọi await nên 2 lần gọi đồng thời
+ * chỉ 1 lần chạy (JS đơn luồng). Multi-instance cần khoá DB.
+ */
+let weeklyPayoutRunning = false;
+
+async function runWeeklyPayout(options = {}) {
+    if (weeklyPayoutRunning) return { skipped: 'payout-running' };
+    weeklyPayoutRunning = true;
+    try {
+        return await runWeeklyPayoutOnce(options);
+    } finally {
+        weeklyPayoutRunning = false;
+    }
+}
+
+async function runWeeklyPayoutOnce({ force = false } = {}) {
     const today = getTodayString();
 
     if (!force && !isSundayVn()) return { skipped: 'not-sunday' };
 
     const lastPayout = await db.getKv(LAST_PAYOUT_KEY);
     if (!force && lastPayout === today) return { skipped: 'already-paid' };
+
+    // Claim kỳ TRƯỚC khi cộng thưởng: crash giữa chừng không trả lần 2.
+    // Trạng thái lỗi/admin có thể force chạy lại.
+    const claimRaw = await db.getKv(PAYOUT_CLAIM_KEY);
+    let claim = null;
+    try { claim = claimRaw ? JSON.parse(claimRaw) : null; } catch (e) { claim = null; }
+    if (!force && claim && claim.date === today && claim.status === 'paying') {
+        return { skipped: 'payout-in-progress' };
+    }
+    await db.setKv(PAYOUT_CLAIM_KEY, JSON.stringify({ date: today, status: 'paying', at: new Date().toISOString() }));
 
     const period = await getLinkPeriod();
     const top = (await mergedLeaderboard(period, 10, MIN_WEEKLY_LINKS))
@@ -180,6 +208,7 @@ async function runWeeklyPayout({ force = false } = {}) {
     await db.createPayout({ id: crypto.randomUUID(), period, total, details });
     await db.setKv(PERIOD_KEY, today);
     await db.setKv(LAST_PAYOUT_KEY, today);
+    await db.setKv(PAYOUT_CLAIM_KEY, JSON.stringify({ date: today, status: 'paid', at: new Date().toISOString() }));
 
     const lines = details.length
         ? details.map(d => `#${d.rank} — ${d.user_id} — **${d.count}** link — +${d.reward} coin`)

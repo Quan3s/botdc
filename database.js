@@ -269,6 +269,21 @@ module.exports = {
         });
     },
 
+    /**
+     * Trừ coin có điều kiện: chỉ trừ khi số dư >= amount.
+     * Khoá riêng `debit:*` (không lồng vào khoá `coin:*` của updateCoins) nên
+     * 2 lần mua đồng thời không cùng qua bước kiểm tra.
+     */
+    async tryDebitCoins(userId, amount) {
+        const cost = Math.max(0, Math.floor(Number(amount) || 0));
+        if (cost <= 0) return { ok: true, balance: await module.exports.getCoins(userId) };
+        return await withBalanceLock(`debit:coin:${userId}`, async () => {
+            const current = await module.exports.getCoins(userId);
+            if (current < cost) return { ok: false, balance: current };
+            return { ok: true, balance: await module.exports.updateCoins(userId, -cost) };
+        });
+    },
+
     async getTopCoins(limit = 10) {
         const n = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
         if (USE_LOCAL) {
@@ -296,10 +311,9 @@ module.exports = {
             removeRows('sessions', { id: String(sid) });
             return row;
         }
-        const res = await supabaseFetch(`sessions?id=eq.${enc(sid)}`);
-        if (res.length === 0) return null;
-        await supabaseFetch(`sessions?id=eq.${enc(sid)}`, 'DELETE');
-        return res[0];
+        // DELETE có trả row: 2 request claim đồng thời chỉ 1 nhận được session.
+        const res = await supabaseFetch(`sessions?id=eq.${enc(sid)}`, 'DELETE');
+        return res && res.length ? res[0] : null;
     },
 
     async createSession(sid, userId, provider) {
@@ -320,6 +334,19 @@ module.exports = {
         const res = await supabaseFetch(`gift_codes?code=eq.${enc(code)}&is_used=eq.false`, 'PATCH', { is_used: true });
         if (!res || res.length === 0) return null;
         return Number(res[0].amount);
+    },
+
+    /** Trả lại giftcode khi cộng xu thất bại (redeem đã đánh dấu used). */
+    async unredeemGiftCode(code) {
+        if (USE_LOCAL) {
+            const row = findOne('gift_codes', { code: String(code) });
+            if (!row) return false;
+            row.is_used = false;
+            persist();
+            return true;
+        }
+        const res = await supabaseFetch(`gift_codes?code=eq.${enc(code)}`, 'PATCH', { is_used: false });
+        return !!(res && res.length);
     },
 
     async createGiftCode(code, amount) {
@@ -354,6 +381,21 @@ module.exports = {
         } else {
             await supabaseFetch(`daily_limits?user_id=eq.${enc(userId)}&provider=eq.${enc(provider)}&date_str=eq.${enc(dateStr)}`, 'PATCH', { count: current + 1 });
         }
+    },
+
+    /** Giảm 1 lượt daily đã đánh dấu - rollback khi cộng thưởng lỗi. */
+    async decreaseDailyLimit(userId, provider, dateStr) {
+        if (USE_LOCAL) {
+            const row = findOne('daily_limits', { user_id: String(userId), provider, date_str: dateStr });
+            if (!row) return 0;
+            row.count = Math.max(0, (Number(row.count) || 0) - 1);
+            persist();
+            return row.count;
+        }
+        const current = await module.exports.checkDailyLimit(userId, provider, dateStr);
+        if (current <= 0) return 0;
+        await supabaseFetch(`daily_limits?user_id=eq.${enc(userId)}&provider=eq.${enc(provider)}&date_str=eq.${enc(dateStr)}`, 'PATCH', { count: current - 1 });
+        return current - 1;
     },
 
     // ==================== ADMIN DISCORD ====================
@@ -1029,6 +1071,14 @@ module.exports = {
         return rows && rows[0];
     },
 
+    /** PATCH order có điều kiện (vd payout_state/status cũ); null nếu request khác đã claim. */
+    async patchOrderIf(id, expected = {}, patch = {}) {
+        const rows = await patchRowsGeneric('orders', { id: String(id), ...expected }, {
+            ...patch, updated_at: new Date().toISOString(),
+        });
+        return rows && rows[0] ? rows[0] : null;
+    },
+
     async createReview(record) {
         const row = {
             id: record.id,
@@ -1113,6 +1163,17 @@ module.exports = {
             if (!res.length) await supabaseFetch('acoin_balances', 'POST', { user_id: String(userId), balance: next });
             else await supabaseFetch(`acoin_balances?user_id=eq.${enc(userId)}`, 'PATCH', { balance: next });
             return next;
+        });
+    },
+
+    /** Trừ ACOIN có điều kiện (đủ số dư mới trừ), cùng cơ chế khoá với coin. */
+    async tryDebitAcoin(userId, amount) {
+        const cost = Math.max(0, Math.floor(Number(amount) || 0));
+        if (cost <= 0) return { ok: true, balance: await module.exports.getAcoin(userId) };
+        return await withBalanceLock(`debit:acoin:${userId}`, async () => {
+            const current = await module.exports.getAcoin(userId);
+            if (current < cost) return { ok: false, balance: current };
+            return { ok: true, balance: await module.exports.updateAcoin(userId, -cost) };
         });
     },
 

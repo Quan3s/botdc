@@ -49,42 +49,61 @@ async function addStock(item, accountsText) {
     return { stock: merged.length, stock_content: merged.join('\n'), gist_id: LOCAL_GIST, gist_filename: null };
 }
 
+// Hàng đợi theo product: 2 buyer không đọc cùng một tồn kho.
+const stockLocks = new Map();
+function withStockLock(key, fn) {
+    const name = String(key || 'shop');
+    const previous = stockLocks.get(name) || Promise.resolve();
+    const run = previous.catch(() => {}).then(fn);
+    const tail = run.catch(() => {});
+    stockLocks.set(name, tail);
+    return run.finally(() => {
+        if (stockLocks.get(name) === tail) stockLocks.delete(name);
+    });
+}
+
 /**
  * Lấy ra `quantity` tài khoản và xoá khỏi kho.
  * Trả về { accounts, remaining, stockFields } — stockFields dùng để cập nhật DB.
+ * Serialize theo product và kiểm tra tồn trong critical section; item được cập nhật
+ * ngay để lần lấy sau thấy tồn mới (gist đã ghi thật, local sửa row trước khi persist).
+ * GIỚI HẠN: chỉ trong 1 process; nhiều instance cần khoá DB.
  */
 async function takeStock(item, quantity) {
     const qty = Math.max(1, parseInt(quantity, 10) || 1);
-    if (useGist() && item.gist_id && item.gist_id !== LOCAL_GIST) {
-        const current = linesFromText(await github.readGistFile(item.gist_id, item.gist_filename));
+    return await withStockLock(item.gist_id || item.id, async () => {
+        if (useGist() && item.gist_id && item.gist_id !== LOCAL_GIST) {
+            const current = linesFromText(await github.readGistFile(item.gist_id, item.gist_filename));
+            if (current.length < qty) throw new Error(`Kho chỉ còn ${current.length} tài khoản.`);
+            const accounts = current.slice(0, qty);
+            const remaining = current.slice(qty);
+            // GitHub trả 422 missing_field nếu ghi nội dung rỗng. Lưu marker "# HẾT HÀNG"
+            // (parseLines bỏ qua dòng # nên vẫn đọc ra 0 tài khoản).
+            const nextContent = remaining.length ? remaining.join('\n') : '# HẾT HÀNG\n';
+            await github.writeGistFile(item.gist_id, item.gist_filename, nextContent);
+            // User Shop đọc tồn từ line_count, Shop hệ thống đọc từ stock -> cập nhật cả hai.
+            item.stock = remaining.length;
+            item.line_count = remaining.length;
+            return {
+                accounts,
+                remaining: remaining.length,
+                stockFields: { stock: remaining.length, line_count: remaining.length },
+            };
+        }
+
+        const current = linesFromText(item.stock_content || '');
         if (current.length < qty) throw new Error(`Kho chỉ còn ${current.length} tài khoản.`);
         const accounts = current.slice(0, qty);
         const remaining = current.slice(qty);
-        // GitHub trả 422 missing_field nếu ghi nội dung rỗng. Lưu marker "# HẾT HÀNG"
-        // (parseLines bỏ qua dòng # nên vẫn đọc ra 0 tài khoản).
-        const nextContent = remaining.length ? remaining.join('\n') : '# HẾT HÀNG\n';
-        await github.writeGistFile(item.gist_id, item.gist_filename, nextContent);
-        // User Shop đọc tồn từ line_count, Shop hệ thống đọc từ stock -> cập nhật cả hai.
-        return {
-            accounts,
-            remaining: remaining.length,
-            stockFields: { stock: remaining.length, line_count: remaining.length },
-        };
-    }
-
-    const current = linesFromText(item.stock_content || '');
-    if (current.length < qty) throw new Error(`Kho chỉ còn ${current.length} tài khoản.`);
-    const accounts = current.slice(0, qty);
-    const remaining = current.slice(qty);
-    return {
-        accounts,
-        remaining: remaining.length,
-        stockFields: {
+        const stockFields = {
             stock: remaining.length,
             line_count: remaining.length,
             stock_content: remaining.length ? remaining.join('\n') : '# HẾT HÀNG\n',
-        },
-    };
+        };
+        // Cập nhật row ngay trong lock để request sau đọc đúng tồn mới.
+        Object.assign(item, stockFields);
+        return { accounts, remaining: remaining.length, stockFields };
+    });
 }
 
 /** Hoàn kho khi giao dịch thất bại giữa chừng (best-effort). */

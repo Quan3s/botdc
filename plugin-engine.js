@@ -419,10 +419,15 @@ async function loadPlugin(row) {
             transfer: async (from, to, amount) => {
                 const n = Math.max(0, Number(amount) || 0);
                 if (!n) return 0;
-                const balance = await db.getCoins(from);
-                if (balance < n) throw new Error('Số dư không đủ để chuyển.');
-                await db.updateCoins(from, -n);
-                return db.updateCoins(to, n);
+                // Trừ có điều kiện + hoàn lại nếu cộng phía nhận lỗi.
+                const debit = await db.tryDebitCoins(from, n);
+                if (!debit.ok) throw new Error('Số dư không đủ để chuyển.');
+                try {
+                    return await db.updateCoins(to, n);
+                } catch (e) {
+                    await db.updateCoins(from, n).catch(() => {});
+                    throw e;
+                }
             },
             top: (limit) => db.getTopCoins(limit),
         },

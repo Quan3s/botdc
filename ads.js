@@ -6,6 +6,10 @@
  * - Thưởng +10% cho thưởng vượt link và claim daily khi CHƯA tắt ads.
  *   Làm tròn LÊN: bonus = ceil(reward * 10 / 100) (reward > 0).
  * - Nội dung ad do admin dán vào KV `ads_html`; mặc định là placeholder.
+ *
+ * LƯU Ý: bonus +10% chỉ dựa vào cờ opt-out ở server, còn việc "ads có thật sự hiển thị"
+ * do client quyết định (overlay anti-adblock). Đây là đòn bẩy UI/nudge, không phải
+ * bằng chứng chống adblock tuyệt đối - người cố tình sửa client vẫn qua được.
  */
 const db = require('./database');
 

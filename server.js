@@ -51,10 +51,11 @@ const STAR_DAILY_MAX = 3;
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Render/Cloudflare gửi IP thật của client trong X-Forwarded-For. Nếu không bật
-// trust proxy, req.ip là IP của proxy nên rate limit login/Acapcha và whitelist
-// IP sẽ thành giới hạn dùng chung cho toàn site.
-app.set('trust proxy', true);
+// Chỉ tin đúng số hop proxy của hạ tầng (mặc định 1: Railway/Render/Cloudflare).
+// trust proxy=true sẽ tin cả X-Forwarded-For do client tự gửi -> spoof được
+// ADMIN_IP_WHITELIST, rate limit và giới hạn trial. Đổi số hop bằng TRUST_PROXY_HOPS.
+const TRUST_PROXY_HOPS = Math.max(0, parseInt(process.env.TRUST_PROXY_HOPS, 10) || 1);
+app.set('trust proxy', TRUST_PROXY_HOPS);
 
 // Anti-DDoS nhẹ: giới hạn request/IP/phút (mặc định 600, đổi bằng FLOOD_MAX).
 const floodBuckets = new Map();
@@ -523,6 +524,14 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
         const { reward, providerName, bonus } = await redeemProviderInfo(sessionData);
         // +10% ads (làm tròn lên) khi user chưa tắt ads.
         const adsInfo = await ads.bonusForDiscord(user_id, reward);
+        let newBalance;
+        try {
+            newBalance = await db.updateCoins(user_id, adsInfo.total);
+        } catch (e) {
+            // Cộng xu lỗi: tạo lại session để user thử lại thay vì mất thưởng.
+            await db.createSession(sid, user_id, provider).catch(() => {});
+            throw e;
+        }
         try {
             await db.updateLinkHistoryBySid(sid, {
                 status: 'claimed', reward: adsInfo.total, claimed_at: new Date().toISOString(),
@@ -530,7 +539,6 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
         } catch (e) {
             console.error('[link-history] không cập nhật trạng thái đã nhận:', e.message);
         }
-        const newBalance = await db.updateCoins(user_id, adsInfo.total);
         let weeklyCount = 0;
         let period = null;
         try {
@@ -1217,6 +1225,8 @@ client.once('clientReady', async () => {
                 .addChoices(
                     { name: 'Xem', value: 'xem' },
                     { name: 'Thêm / đặt', value: 'dat' },
+                    { name: 'Thêm mới', value: 'them' },
+                    { name: 'Gửi thông báo', value: 'gui' },
                     { name: 'Sửa', value: 'sua' },
                     { name: 'Xoá', value: 'xoa' },
                     { name: 'Duyệt', value: 'duyet' },
@@ -1916,19 +1926,24 @@ async function handleInteractionInner(interaction) {
                 return interaction.editReply({ content: `✅ Tài khoản web **${webUser.username}** đã liên kết với Discord này rồi.` });
             }
 
-            // Gộp coin + ACOIN: ví web (web_<id>) + Discord -> Discord
+            // Gộp coin + ACOIN: ví web (web_<id>) -> Discord. Trừ ví web TRƯỚC,
+            // nếu cộng Discord lỗi thì hoàn lại (không mất coin).
             const webKey = `web_${webUser.id}`;
             const webBalance = await db.getCoins(webKey);
             let newBalance = await db.getCoins(userId);
             if (webBalance > 0) {
-                newBalance = await db.updateCoins(userId, webBalance);
-                await db.updateCoins(webKey, -webBalance);
+                const debit = await db.tryDebitCoins(webKey, webBalance);
+                if (!debit.ok) throw new Error('Số dư ví web vừa thay đổi, thử lại.');
+                try { newBalance = await db.updateCoins(userId, webBalance); }
+                catch (e) { await db.updateCoins(webKey, webBalance).catch(() => {}); throw e; }
             }
             const webAcoin = await db.getAcoin(webKey);
             let newAcoin = await db.getAcoin(userId);
             if (webAcoin > 0) {
-                newAcoin = await db.updateAcoin(userId, webAcoin);
-                await db.updateAcoin(webKey, -webAcoin);
+                const debit = await db.tryDebitAcoin(webKey, webAcoin);
+                if (!debit.ok) throw new Error('Số dư ACOIN ví web vừa thay đổi, thử lại.');
+                try { newAcoin = await db.updateAcoin(userId, webAcoin); }
+                catch (e) { await db.updateAcoin(webKey, webAcoin).catch(() => {}); throw e; }
             }
             await db.updateWebUser(webUser.id, { discord_id: userId });
             await saveDiscordProfile(interaction.user);
@@ -2476,6 +2491,8 @@ async function handleInteractionInner(interaction) {
         try {
             const item = await db.getShopItem(itemId);
             if (!item || item.active === false) return interaction.editReply({ content: '❌ Sản phẩm không tồn tại.' });
+            // Hàng của seller phải mua qua User Shop để có order + trả tiền cho seller.
+            if (item.shop_id) return interaction.editReply({ content: '❌ Sản phẩm của seller chỉ mua ở User Shop trên web.' });
 
             // Hàng API Meows: tồn kho trực tiếp + mua bằng cookie, chờ history trả mail|pass.
             if (meowsShop.isApiItem(item)) {
@@ -2745,7 +2762,14 @@ async function handleInteractionInner(interaction) {
             if (!redeemed) return await interaction.editReply({ content: `❌ Gift Code không hợp lệ hoặc đã được sử dụng.` });
 
             const amount = redeemed.amount;
-            const newBalance = await db.updateCoins(userId, amount);
+            let newBalance;
+            try {
+                newBalance = await db.updateCoins(userId, amount);
+            } catch (e) {
+                // Cộng xu lỗi: trả code lại để user thử lại, không mất mã.
+                await giftcodes.restore(redeemed).catch(() => {});
+                throw e;
+            }
             hook('bot:giftcode', { userId, code: redeemed.code, amount, kind: redeemed.kind, newBalance });
             await interaction.editReply({ content: `✅ Nhập code thành công! Bạn nhận được **${amount} xu**.\n💰 Số dư mới: **${newBalance} xu**` });
         } catch (error) {
@@ -2817,7 +2841,14 @@ async function handleInteractionInner(interaction) {
             // +10% khi chưa tắt ads (cùng trạng thái với web user đã liên kết).
             const adsInfo = await ads.bonusForDiscord(userId, baseReward);
             await db.increaseDailyLimit(userId, 'daily', today); // đánh dấu đã nhận trước để chống nhận 2 lần
-            const newBalance = await db.updateCoins(userId, adsInfo.total);
+            let newBalance;
+            try {
+                newBalance = await db.updateCoins(userId, adsInfo.total);
+            } catch (e) {
+                // Cộng thưởng lỗi: trả lại lượt daily để user nhận lại được.
+                await db.decreaseDailyLimit(userId, 'daily', today).catch(() => {});
+                throw e;
+            }
             hook('bot:daily:claim', { userId, reward: adsInfo.total, adsBonus: adsInfo.bonus, newBalance, date: today });
             await interaction.editReply({ content: `🎁 Quà hàng ngày: bạn nhận được **${adsInfo.total} xu**${adsInfo.bonus ? ` (+${adsInfo.bonus} xu · +10% ads)` : ''}!\n💰 Số dư: **${newBalance} xu**` });
         } catch (error) {

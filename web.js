@@ -132,9 +132,10 @@ function envAdminIds() {
 /** IP admin (tuỳ chọn) hoàn toàn không bị rate limit: ADMIN_IP_WHITELIST=1.2.3.4,5.6.7.8 */
 function isWhitelistedAdminIp(req) {
     const list = (process.env.ADMIN_IP_WHITELIST || '').split(',').map(s => s.trim()).filter(Boolean);
+    // Chỉ dùng req.ip (Express đã tự lấy hop proxy đúng theo trust proxy).
+    // KHÔNG đọc X-Forwarded-For trực tiếp: client gửi được giá trị giả.
     const ip = String(req.ip || '');
-    const forwarded = String(req.get('x-forwarded-for') || '').split(',')[0].trim();
-    return list.includes(ip) || (!!forwarded && list.includes(forwarded));
+    return list.includes(ip);
 }
 
 async function isDiscordAdmin(discordId) {
@@ -953,6 +954,13 @@ router.post('/api/auth/login', ah(async (req, res) => {
 
 // Đổi tên cho tài khoản cũ chỉ toàn số (chưa cần session, dùng mật khẩu để xác thực)
 router.post('/api/auth/claim-username', ah(async (req, res) => {
+    // Cùng rate limit chống brute-force mật khẩu như đăng nhập.
+    // (Chưa gắn Acapcha: modal đổi tên không có widget captcha riêng và challenge
+    // của lần đăng nhập trước đã bị tiêu thụ.)
+    const ip = req.ip || 'unknown';
+    if (!rateLimit(`claim:${ip}`, 10, 15 * 60 * 1000, isWhitelistedAdminIp(req))) {
+        return res.status(429).json({ error: 'Quá nhiều lần thử, vui lòng đợi.' });
+    }
     const currentUsername = String(req.body.currentUsername || '').trim();
     const newUsername = String(req.body.newUsername || '').trim();
     const password = String(req.body.password || '');
@@ -1339,13 +1347,13 @@ router.post('/api/transfers', requireAuth, ah(async (req, res) => {
     catch (e) { return res.status(400).json({ error: e.message }); }
 
     const fromKey = balanceKey(req.webUser);
-    const balance = await db.getCoins(fromKey);
-    if (balance < amount) return res.status(400).json({ error: `Bạn không đủ coin. Số dư: ${balance}.` });
-
     const fee = Math.ceil(amount * PAY_FEE_RATE);
     const received = amount - fee;
 
-    const newBalance = await db.updateCoins(fromKey, -amount);
+    // Trừ có điều kiện: 2 lần chuyển đồng thời không cùng qua bước kiểm tra số dư.
+    const debit = await db.tryDebitCoins(fromKey, amount);
+    if (!debit.ok) return res.status(400).json({ error: `Bạn không đủ coin (cần ${amount}). Số dư: ${debit.balance}.` });
+    const newBalance = debit.balance;
     try {
         await db.updateCoins(target.key, received);
     } catch (e) {
@@ -1499,7 +1507,14 @@ router.post('/api/giftcode', requireAuth, ah(async (req, res) => {
     if (!redeemed) return res.status(400).json({ error: 'Gift code không hợp lệ hoặc đã được dùng.' });
 
     const amount = redeemed.amount;
-    const newBalance = await db.updateCoins(key, amount);
+    let newBalance;
+    try {
+        newBalance = await db.updateCoins(key, amount);
+    } catch (e) {
+        // Cộng xu lỗi: trả code lại để user thử lại, không mất mã.
+        await giftcodes.restore(redeemed).catch(() => {});
+        throw e;
+    }
     hook('web:giftcode', { code: redeemed.code, amount, userKey: key, kind: redeemed.kind });
     res.json({ ok: true, amount, newBalance, kind: redeemed.kind });
 }));
@@ -1558,13 +1573,13 @@ router.post('/api/shop/buy', requireAuth, ah(async (req, res) => {
         const total = Number(item.price) * quantity;
         const key = balanceKey(req.webUser);
         const useAcoin = item.currency === 'acoin';
-        const readBalance = useAcoin ? db.getAcoin : db.getCoins;
         const writeBalance = useAcoin ? db.updateAcoin : db.updateCoins;
         const unit = useAcoin ? 'ACOIN' : 'coin';
-        const balance = await readBalance(key);
-        if (balance < total) return res.status(400).json({ error: `Bạn không đủ ${unit} (cần ${total}). Số dư: ${balance}.` });
+        // Trừ có điều kiện thay cho check-then-act.
+        const debit = useAcoin ? await db.tryDebitAcoin(key, total) : await db.tryDebitCoins(key, total);
+        if (!debit.ok) return res.status(400).json({ error: `Bạn không đủ ${unit} (cần ${total}). Số dư: ${debit.balance}.` });
 
-        const newBalance = await writeBalance(key, -total);
+        const newBalance = debit.balance;
         try {
             // Chỉ chờ ngắn; nếu API chưa trả thì client poll /api/shop/order/:orderId.
             const result = await meowsShop.startPurchase({
@@ -1603,13 +1618,13 @@ router.post('/api/shop/buy', requireAuth, ah(async (req, res) => {
     const total = Number(item.price) * quantity;
     const key = balanceKey(req.webUser);
     const useAcoin = item.currency === 'acoin';
-    const readBalance = useAcoin ? db.getAcoin : db.getCoins;
     const writeBalance = useAcoin ? db.updateAcoin : db.updateCoins;
     const unit = useAcoin ? 'ACOIN' : 'coin';
-    const balance = await readBalance(key);
-    if (balance < total) return res.status(400).json({ error: `Bạn không đủ ${unit} (cần ${total}). Số dư: ${balance}.` });
+    // Trừ có điều kiện thay cho check-then-act.
+    const debit = useAcoin ? await db.tryDebitAcoin(key, total) : await db.tryDebitCoins(key, total);
+    if (!debit.ok) return res.status(400).json({ error: `Bạn không đủ ${unit} (cần ${total}). Số dư: ${debit.balance}.` });
 
-    const newBalance = await writeBalance(key, -total);
+    const newBalance = debit.balance;
     let taken;
     try {
         taken = await shop.takeStock(item, quantity);
@@ -2251,7 +2266,14 @@ router.post('/api/daily/claim', requireAuth, ah(async (req, res) => {
         // +10% khi user chưa tắt ads (làm tròn lên).
         const adsInfo = await ads.bonusForUser(req.webUser.id, baseReward);
         await db.increaseDailyLimit(key, 'daily', today); // đánh dấu trước để chống nhận 2 lần
-        const newBalance = await db.updateCoins(key, adsInfo.total);
+        let newBalance;
+        try {
+            newBalance = await db.updateCoins(key, adsInfo.total);
+        } catch (e) {
+            // Cộng thưởng lỗi: trả lại lượt daily để user nhận lại được.
+            await db.decreaseDailyLimit(key, 'daily', today).catch(() => {});
+            throw e;
+        }
         hook('web:daily:claim', { userKey: key, reward: adsInfo.total, adsBonus: adsInfo.bonus, newBalance, date: today });
         res.json({ ok: true, reward: adsInfo.total, baseReward, adsBonus: adsInfo.bonus, newBalance, date: today });
     } finally {
@@ -3827,7 +3849,16 @@ router.post('/api/admin/topup/orders/:id/credit', topupAdmin, ah(async (req, res
     const coins = parseInt(req.body.coins, 10);
     if (!Number.isFinite(coins) || coins < 1) return res.status(400).json({ error: 'Số xu phải lớn hơn 0.' });
     if (target.status === 'success') return res.status(400).json({ error: 'Đơn này đã cộng xu rồi.' });
-    const newBalance = await db.updateCoins(target.user_key, coins);
+    // Claim có điều kiện trước khi cộng: 2 admin bấm cùng lúc chỉ 1 lần cộng.
+    const claimed = await db.claimCardOrder(target.id, { coins });
+    if (!claimed) return res.status(400).json({ error: 'Đơn này đã được xử lý.' });
+    let newBalance;
+    try {
+        newBalance = await db.updateCoins(target.user_key, coins);
+    } catch (e) {
+        await db.updateCardOrder(target.id, { status: 'pending' }).catch(() => {});
+        throw e;
+    }
     await db.updateCardOrder(target.id, { status: 'success', coins, message: 'Admin duyệt cộng xu.', credited_by: 'admin' });
     const commission = await safeCommission({ sourceId: `admin-card:${target.id}`, inviteeKey: target.user_key, coins });
     hook('web:admin:topup:credit', { orderId: target.id, coins, newBalance, ...commission });

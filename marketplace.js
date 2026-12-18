@@ -414,31 +414,41 @@ router.post('/api/exchange', requireAuth, ah(async (req, res) => {
     const rate = await getExchangeRate();
     const key = balanceKey(req.webUser);
 
-    if (from === 'coin') {
-        const coin = Math.floor(amount);
-        const acoin = Math.floor(coin / rate);
-        if (coin < 1 || acoin < 1) return res.status(400).json({ error: `Cần ít nhất ${rate} coin để đổi 1 ACOIN.` });
-        const balance = await db.getCoins(key);
-        if (balance < coin) return res.status(400).json({ error: `Bạn không đủ coin. Số dư: ${balance}.` });
-        const [newCoin, newAcoin] = await Promise.all([
-            db.updateCoins(key, -coin),
-            db.updateAcoin(key, acoin),
-        ]);
-        hook('web:exchange', { id: req.webUser.id, from, coin, acoin, rate });
-        return res.json({ ok: true, coin, acoin, newCoin, newAcoin });
-    }
+    // Khoá theo user: check + trừ + cộng chạy tuần tự, không đổi 2 lần cùng lúc.
+    return await db._withBalanceLock(`exchange:${key}`, async () => {
+        if (from === 'coin') {
+            const coin = Math.floor(amount);
+            const acoin = Math.floor(coin / rate);
+            if (coin < 1 || acoin < 1) return res.status(400).json({ error: `Cần ít nhất ${rate} coin để đổi 1 ACOIN.` });
+            const debit = await db.tryDebitCoins(key, coin);
+            if (!debit.ok) return res.status(400).json({ error: `Bạn không đủ coin. Số dư: ${debit.balance}.` });
+            let newAcoin;
+            try {
+                newAcoin = await db.updateAcoin(key, acoin);
+            } catch (e) {
+                // Rollback phía đã trừ nếu cộng ACOIN lỗi.
+                await db.updateCoins(key, coin).catch(() => {});
+                throw e;
+            }
+            hook('web:exchange', { id: req.webUser.id, from, coin, acoin, rate });
+            return res.json({ ok: true, coin, acoin, newCoin: debit.balance, newAcoin });
+        }
 
-    const acoin = Math.floor(amount);
-    const coin = acoin * rate;
-    if (acoin < 1) return res.status(400).json({ error: 'Số ACOIN phải lớn hơn 0.' });
-    const balance = await db.getAcoin(key);
-    if (balance < acoin) return res.status(400).json({ error: `Bạn không đủ ACOIN. Số dư: ${balance}.` });
-    const [newAcoin, newCoin] = await Promise.all([
-        db.updateAcoin(key, -acoin),
-        db.updateCoins(key, coin),
-    ]);
-    hook('web:exchange', { id: req.webUser.id, from, coin, acoin, rate });
-    res.json({ ok: true, coin, acoin, newCoin, newAcoin });
+        const acoin = Math.floor(amount);
+        const coin = acoin * rate;
+        if (acoin < 1) return res.status(400).json({ error: 'Số ACOIN phải lớn hơn 0.' });
+        const debit = await db.tryDebitAcoin(key, acoin);
+        if (!debit.ok) return res.status(400).json({ error: `Bạn không đủ ACOIN. Số dư: ${debit.balance}.` });
+        let newCoin;
+        try {
+            newCoin = await db.updateCoins(key, coin);
+        } catch (e) {
+            await db.updateAcoin(key, acoin).catch(() => {});
+            throw e;
+        }
+        hook('web:exchange', { id: req.webUser.id, from, coin, acoin, rate });
+        return res.json({ ok: true, coin, acoin, newCoin, newAcoin: debit.balance });
+    });
 }));
 
 router.get('/api/admin/exchange-rate', requireAdmin, ah(async (req, res) => {
@@ -996,8 +1006,11 @@ router.post('/api/user-shop/:id/buy', requireAuth, ah(async (req, res) => {
         return res.status(400).json({ error: `Bạn không đủ ${currency === 'acoin' ? 'ACOIN' : 'coin'} (cần ${total}). Số dư: ${current}.` });
     }
 
-    if (currency === 'acoin') await db.updateAcoin(key, -total);
-    else await db.updateCoins(key, -total);
+    // Trừ có điều kiện: 2 request đồng thời không cùng qua bước kiểm tra số dư.
+    const debit = currency === 'acoin' ? await db.tryDebitAcoin(key, total) : await db.tryDebitCoins(key, total);
+    if (!debit.ok) {
+        return res.status(400).json({ error: `Bạn không đủ ${currency === 'acoin' ? 'ACOIN' : 'coin'} (cần ${total}). Số dư: ${debit.balance}.` });
+    }
 
     const refund = async () => {
         if (currency === 'acoin') await db.updateAcoin(key, total).catch(() => {});
@@ -1069,11 +1082,20 @@ async function updateOrderAndHistory(order, patch) {
 
 async function releasePayout(order) {
     if (!order || order.payout_state !== 'pending' || Number(order.seller_amount) <= 0) return order;
+    // Claim có điều kiện trước khi cộng: 2 lần release đồng thời chỉ 1 lần thắng.
+    const claimed = await db.patchOrderIf(order.id, { payout_state: 'pending' }, { payout_state: 'releasing' });
+    if (!claimed) return order;
     const user = await safe(() => db.getWebUserById(order.seller_id), null);
     const key = user ? balanceKey(user) : `web_${order.seller_id}`;
-    if (order.currency === 'acoin') await db.updateAcoin(key, Number(order.seller_amount));
-    else await db.updateCoins(key, Number(order.seller_amount));
-    return await updateOrderAndHistory(order, { payout_state: 'released' });
+    try {
+        if (order.currency === 'acoin') await db.updateAcoin(key, Number(order.seller_amount));
+        else await db.updateCoins(key, Number(order.seller_amount));
+    } catch (e) {
+        // Cộng lỗi: trả về pending để lần sau thử lại.
+        await db.updateOrder(order.id, { payout_state: 'pending' }).catch(() => {});
+        throw e;
+    }
+    return await updateOrderAndHistory({ ...order, payout_state: 'releasing' }, { payout_state: 'released' });
 }
 
 router.post('/api/orders/:id/complete', requireAuth, ah(async (req, res) => {
@@ -1116,10 +1138,22 @@ router.post('/api/orders/:id/return', requireAuth, ah(async (req, res) => {
     if (order.status !== 'pending' || order.viewed) {
         return res.status(400).json({ error: 'Chỉ hoàn đơn còn chờ và chưa xem.' });
     }
+    // Mark có điều kiện TRƯỚC khi hoàn tiền: request thứ 2 không hoàn lần nữa.
+    const claimed = await db.patchOrderIf(order.id, { status: 'pending' }, {
+        status: 'returning', payout_state: 'returning', seller_amount: 0,
+    });
+    if (!claimed) return res.status(400).json({ error: 'Đơn này đã được xử lý.' });
+
     const refund = Math.floor(Number(order.total) * REFUND_RATE);
     const key = balanceKey(req.webUser);
-    if (order.currency === 'acoin') await db.updateAcoin(key, refund);
-    else await db.updateCoins(key, refund);
+    try {
+        if (order.currency === 'acoin') await db.updateAcoin(key, refund);
+        else await db.updateCoins(key, refund);
+    } catch (e) {
+        // Hoàn tiền lỗi: trả đơn về pending để thử lại (chưa cộng gì).
+        await db.updateOrder(order.id, { status: 'pending', payout_state: order.payout_state, seller_amount: order.seller_amount }).catch(() => {});
+        throw e;
+    }
 
     const product = await safe(() => db.getShopItem(order.product_id), null);
     if (product) {
@@ -1129,7 +1163,7 @@ router.post('/api/orders/:id/return', requireAuth, ah(async (req, res) => {
             if (info) await db.updateShopItem(product.id, info);
         } catch (e) { /* hoàn kho best-effort */ }
     }
-    await updateOrderAndHistory(order, { status: 'returned', payout_state: 'returned', seller_amount: 0 });
+    await updateOrderAndHistory({ ...order, status: 'returning' }, { status: 'returned', payout_state: 'returned', seller_amount: 0 });
     hook('web:order:return', { id: order.id, refund });
     res.json({ ok: true, refund, refundRate: REFUND_RATE });
 }));

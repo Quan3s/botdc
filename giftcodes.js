@@ -35,7 +35,8 @@ async function readEvents() {
 }
 
 async function writeEvents(list) {
-    await db.setKv(EVENTS_KV, JSON.stringify((list || []).slice(0, 200)));
+    // Giữ 200 event MỚI NHẤT (slice đầu sẽ mất event vừa thêm khi > 200).
+    await db.setKv(EVENTS_KV, JSON.stringify((list || []).slice(-200)));
 }
 
 function eventStatus(entry, now = Date.now()) {
@@ -125,7 +126,27 @@ async function redeem(userId, code) {
         entry.uses[key] = Date.now();
         list[index] = entry;
         await writeEvents(list);
-        return { amount: Number(entry.amount) || 0, kind: 'event', code: entry.code };
+        return { amount: Number(entry.amount) || 0, kind: 'event', code: entry.code, userId: key };
+    });
+}
+
+/** Trả lại code khi cộng xu thất bại sau redeem() (best-effort). */
+async function restore(redeemed) {
+    if (!redeemed) return false;
+    if (redeemed.kind === 'single') return await db.unredeemGiftCode(redeemed.code);
+    return withLock(async () => {
+        const list = await readEvents();
+        const index = list.findIndex((entry) => String(entry.code).toUpperCase() === String(redeemed.code).toUpperCase());
+        if (index === -1) return false;
+        const entry = list[index];
+        // Chỉ xoá lượt của chính user này, không đụng lượt của người khác.
+        if (entry.uses && redeemed.userId && Object.prototype.hasOwnProperty.call(entry.uses, redeemed.userId)) {
+            delete entry.uses[redeemed.userId];
+            list[index] = entry;
+            await writeEvents(list);
+            return true;
+        }
+        return false;
     });
 }
 
@@ -136,6 +157,7 @@ module.exports = {
     createEvent,
     removeEvent,
     redeem,
+    restore,
     eventStatus,
     publicEvent,
 };
