@@ -17,6 +17,8 @@ const DEFAULT_URL = 'https://buffer-powdering-around.ngrok-free.dev';
 const DEFAULT_API_KEY = 'sk-asynctas';
 const API_KEY_KV = 'autobuy_api_key';
 const REQUEST_TIMEOUT_MS = 60 * 1000;
+// Claim có thể mở browser, giải captcha, retry -> chờ lâu hơn request thường.
+const CLAIM_TIMEOUT_MS = Number(process.env.AUTOBUY_CLAIM_TIMEOUT_MS) || 10 * 60 * 1000;
 /** Giá mua cloud / dùng thử mặc định (coin), đọc từ economy deviceCosts.BUYCLOUD. */
 const CLOUD_BUY_COST = 10;
 
@@ -178,7 +180,7 @@ async function claim({ provider, account, claimProxies = '' } = {}) {
     const body = { provider: p, account: acc };
     if (claimProxies) body.claimProxies = String(claimProxies);
     try {
-        const res = await request('/claim', { method: 'POST', body });
+        const res = await request('/claim', { method: 'POST', body, timeoutMs: CLAIM_TIMEOUT_MS });
         if (!res.ok || (res.data && res.data.ok === false)) {
             return { ok: false, status: res.status, message: parseError(res.status, res.data, res.text) };
         }
