@@ -3126,7 +3126,8 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
 
 /* ==================== USER PICKER (gợi ý khi nhập ID) ==================== */
 .user-picker-host { position: relative; }
-.user-picker-dropdown { position: absolute; z-index: 60; left: 0; right: 0; top: calc(100% + 4px); max-height: 280px; overflow: auto; background: var(--panel-2); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: var(--shadow); }
+/* Nằm trong flow (đẩy nội dung xuống) thay vì đè lên chữ bên dưới. */
+.user-picker-dropdown { position: static; margin-top: 6px; max-height: 240px; overflow: auto; background: var(--panel-2); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: var(--shadow); }
 .user-picker-item { display: flex; align-items: center; gap: 9px; padding: 8px 10px; cursor: pointer; }
 .user-picker-item.active, .user-picker-item:hover { background: rgba(57, 245, 138, 0.1); }
 .user-picker-avatar { width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: rgba(57, 245, 138, 0.16); color: var(--accent); font-weight: 700; flex: 0 0 auto; }
@@ -3226,3 +3227,23 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
 
 /* Danh sách user admin: khung nhỏ, cuộn được. */
 .admin-users-scroll { max-height: 420px; overflow-y: auto; }
+
+/* ==================== ROLE TOGGLE (giống tab provider) ==================== */
+.role-toggle { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 7px; cursor: pointer; font-size: 12.5px; color: var(--muted); user-select: none; }
+.role-toggle input { position: absolute; opacity: 0; pointer-events: none; }
+.role-toggle.active { border-color: var(--accent); background: rgba(57, 245, 138, 0.12); color: var(--accent); }
+
+/* ==================== LIST GỌN NHẸ DÙNG CHUNG ==================== */
+.compact-list, #admin-users, #admin-roles-list, #admin-withdraw-requests, #admin-withdraw-paid,
+#admin-withdraw-rejected, #admin-sellers, #gift-events, #donate-list, #bypass-providers,
+#admin-items, #admin-account-bans, #admin-gmail-list, #admin-topup-orders, #withdraw-history,
+#transfer-history, #admin-topup-orders-manager {
+  max-height: 360px; overflow-y: auto;
+}
+#admin-users .mini-row, #admin-roles-list .mini-row, #admin-withdraw-requests .mini-row,
+#admin-withdraw-paid .mini-row, #admin-withdraw-rejected .mini-row, #admin-sellers .mini-row,
+#gift-events .mini-row, #donate-list .mini-row, #admin-account-bans .mini-row,
+#admin-gmail-list .mini-row, #admin-topup-orders .mini-row, #withdraw-history .mini-row,
+#transfer-history .mini-row {
+  padding: 7px 9px;
+}

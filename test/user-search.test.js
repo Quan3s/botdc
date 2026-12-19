@@ -140,3 +140,16 @@ test('filterUserRows: lọc theo username/web id/discord id, bỏ dấu, giữ k
     assert.deepEqual(search.filterUserRows(users, '_van.').map(u => u.id), ['web-1']);
     assert.equal(search.filterUserRows(users, '').length, 2);
 });
+
+test('filter reset: gõ có kết quả -> xoá hết query -> trả lại đầy đủ', () => {
+    const users = [
+        { id: 'web-1', username: 'alice', discord_id: '111' },
+        { id: 'web-2', username: 'bob', discord_id: '222' },
+        { id: 'web-3', username: 'carol', discord_id: '333' },
+    ];
+    assert.equal(search.filterUserRows(users, 'alice').length, 1);
+    assert.equal(search.filterUserRows(users, 'zzz').length, 0);
+    // Xoá hết (chuỗi rỗng/khoảng trắng) phải trả lại toàn bộ, không giữ kết quả cũ.
+    assert.equal(search.filterUserRows(users, '').length, 3);
+    assert.equal(search.filterUserRows(users, '   ').length, 3);
+});

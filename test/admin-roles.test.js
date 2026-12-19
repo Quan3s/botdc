@@ -170,3 +170,12 @@ test('route: người có role không tự gán role cho mình qua API admin', a
     const res = await call('POST', '/api/admin/roles', { cookie: user.cookie, body: { id: user.id, roles: ['giftcode_manager', 'topup_manager'] } });
     assert.equal(res.status, 403);
 });
+
+test('toggleRole: bật/tắt role, bỏ role lạ, không phụ thuộc thứ tự', () => {
+    assert.deepEqual(roles.toggleRole([], 'seller_manager'), ['seller_manager']);
+    assert.deepEqual(roles.toggleRole(['seller_manager'], 'seller_manager'), []);
+    assert.deepEqual(roles.toggleRole(['seller_manager'], 'topup_manager', true), ['seller_manager', 'topup_manager']);
+    assert.deepEqual(roles.toggleRole(['seller_manager', 'topup_manager'], 'seller_manager', false), ['topup_manager']);
+    assert.deepEqual(roles.toggleRole(['seller_manager'], 'role-la'), ['seller_manager']);
+    assert.deepEqual(roles.toggleRole(['topup_manager', 'seller_manager'], 'seller_manager'), ['topup_manager']);
+});

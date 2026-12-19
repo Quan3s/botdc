@@ -32,6 +32,19 @@ function normalizeRoles(input) {
     return VALID_ROLES.filter(role => wanted.has(role));
 }
 
+/**
+ * Bật/tắt 1 role trong danh sách (dùng cho thẻ toggle UI và test).
+ * `on` bỏ trống = đảo trạng thái; role lạ bị bỏ qua.
+ */
+function toggleRole(roles, role, on) {
+    const current = new Set(normalizeRoles(roles));
+    const name = String(role || '').trim();
+    if (!VALID_ROLES.includes(name)) return VALID_ROLES.filter(r => current.has(r));
+    const enable = on === undefined ? !current.has(name) : !!on;
+    if (enable) current.add(name); else current.delete(name);
+    return VALID_ROLES.filter(r => current.has(r));
+}
+
 /** Hợp quyền của nhiều role (dùng để lọc UI Manager Dashboard). */
 function permissionsFor(roles) {
     const out = new Set();
@@ -150,6 +163,7 @@ module.exports = {
     ROLE_REGISTRY,
     VALID_ROLES,
     normalizeRoles,
+    toggleRole,
     permissionsFor,
     identityId,
     parseRoleMap,

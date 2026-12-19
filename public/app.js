@@ -4674,6 +4674,8 @@ function renderAdminItemTable(root, items) {
 }
 
 let adminUsersCache = [];
+/** Tăng mỗi request: kết quả cũ về muộn không ghi đè kết quả mới. */
+let adminUsersRequest = 0;
 
 function renderAdminUsers() {
   const root = $('#admin-users');
@@ -4691,7 +4693,10 @@ function renderAdminUsers() {
 
 async function loadAdminUsers(query = '') {
   const q = String(query || '').trim();
+  const seq = ++adminUsersRequest;
   const data = await api(`/api/admin/users${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+  // Xoá hết query (q rỗng) cũng đi qua đây -> luôn render lại từ danh sách đầy đủ.
+  if (seq !== adminUsersRequest) return; // bỏ kết quả của lần gõ trước
   adminUsersCache = data.users || [];
   renderAdminUsers();
 }
@@ -4843,8 +4848,15 @@ async function loadAdminRoles() {
   const valid = data.valid || Object.keys(adminRolesRegistry);
   const checks = $('#admin-roles-checks');
   if (checks) {
+    // Thẻ toggle giống tab provider Buy Device; checkbox ẩn bên trong để đọc/submit.
     checks.innerHTML = valid.map(role => `
-      <label><input type="checkbox" id="admin-role-${esc(role)}" value="${esc(role)}" /> ${esc(roleLabel(role))}</label>`).join('');
+      <label class="role-toggle" data-role-toggle="${esc(role)}">
+        <input type="checkbox" id="admin-role-${esc(role)}" value="${esc(role)}" />
+        <span>${esc(roleLabel(role))}</span>
+      </label>`).join('');
+    $$('#admin-roles-checks input[type="checkbox"]').forEach(box => {
+      box.addEventListener('change', () => box.closest('.role-toggle')?.classList.toggle('active', box.checked));
+    });
   }
   const me = data.me || {};
   const mine = (me.roles || []).map(roleLabel).join(', ');
@@ -4876,6 +4888,7 @@ function fillAdminRoleForm(id) {
   if (input) input.value = entry.id;
   $$('#admin-roles-checks input[type="checkbox"]').forEach(box => {
     box.checked = (entry.roles || []).includes(box.value);
+    box.closest('.role-toggle')?.classList.toggle('active', box.checked);
   });
 }
 
