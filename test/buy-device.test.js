@@ -15,14 +15,14 @@ after(() => {
     try { fs.rmSync(TMP_DB, { force: true }); } catch (e) { /* ignore */ }
 });
 
-test('Buy Device chỉ còn Hanami cho VM/VS; UMO/BB/UG không còn', () => {
+test('Buy Device chỉ còn Hanami cho VM/VS/UG; UMO/BB không còn', () => {
     assert.deepEqual([...services.BUY_CLOUD_BACKENDS.VM], ['hanami']);
     assert.deepEqual([...services.BUY_CLOUD_BACKENDS.VS], ['hanami']);
+    assert.deepEqual([...services.BUY_CLOUD_BACKENDS.UG], ['hanami']);
     assert.equal(services.BUY_CLOUD_BACKENDS.UMO, undefined);
     assert.equal(services.BUY_CLOUD_BACKENDS.BB, undefined);
-    assert.equal(services.BUY_CLOUD_BACKENDS.UG, undefined);
 
-    assert.equal(services.parseBuyCloudChoice('UG', 'hanami'), null);
+    assert.equal(services.parseBuyCloudChoice('UG', 'hanami').provider, 'UG');
     assert.equal(services.parseBuyCloudChoice('UMO', 'autobuy'), null);
     assert.equal(services.parseBuyCloudChoice('BB', 'autobuy'), null);
     assert.equal(services.parseBuyCloudChoice('', ''), null);
@@ -41,9 +41,16 @@ test('Buy Device chỉ còn Hanami cho VM/VS; UMO/BB/UG không còn', () => {
 
     assert.equal(services.hanamiCloudId('VM'), 'VM');
     assert.equal(services.hanamiCloudId('VS'), 'VS');
+    assert.equal(services.hanamiCloudId('UG'), 'UG');
     assert.equal(services.hanamiCloudId('UMO'), null);
-    assert.equal(services.hanamiCloudId('UG'), null);
     assert.equal(services.hanamiCloudId('BB'), null);
+
+    // UGPhone bắt buộc server hợp lệ; provider khác không cần.
+    assert.equal(services.cloudServerFor('UG', 'SG'), 'SG');
+    assert.equal(services.cloudServerFor('UG', 'US'), 'US');
+    assert.equal(services.cloudServerFor('UG', ''), '');
+    assert.equal(services.cloudServerFor('UG', 'XX'), '');
+    assert.equal(services.cloudServerFor('VM', 'SG'), null);
 });
 
 test('Mua nhanh vẫn giữ CTVM/AutoBuy: autobuy module hỗ trợ vm/vs/bb/umo', () => {

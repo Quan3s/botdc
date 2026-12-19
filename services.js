@@ -28,12 +28,13 @@ const STOCK_ERROR_MESSAGE = 'Kho đang hết hàng, vui lòng đợi và thử l
 
 /**
  * Backend hợp lệ cho Buy Device theo provider.
- * Chủ dự án chốt: Buy Device CHỈ còn Hanami (VM/VS). CTVM/AutoBuy vẫn dùng cho
- * mua tài khoản (mua nhanh), không thuộc buy_device. UG mua account qua Meows.
+ * Chủ dự án chốt: Buy Device CHỈ còn Hanami (VM/VS/UG). CTVM/AutoBuy vẫn dùng cho
+ * mua tài khoản (mua nhanh), không thuộc buy_device.
  */
 const BUY_CLOUD_BACKENDS = Object.freeze({
     VM: Object.freeze(['hanami']),
     VS: Object.freeze(['hanami']),
+    UG: Object.freeze(['hanami']),
 });
 
 /** Chuẩn hoá provider/backend Buy Device; null nếu provider không hỗ trợ. */
@@ -45,10 +46,18 @@ function parseBuyCloudChoice(provider, backend) {
     return { provider: p, backend: allowed.includes(b) ? b : '', allowed };
 }
 
-/** Hanami chỉ dùng được cho VMOS/VSPhone (không UG/UmoCloud/BBCloud). */
+/** Hanami dùng cho VMOS/VSPhone/UGPhone (không UmoCloud/BBCloud). */
 function hanamiCloudId(provider) {
     const p = String(provider || '').toUpperCase();
-    return p === 'VM' || p === 'VS' ? p : null;
+    return p === 'VM' || p === 'VS' || p === 'UG' ? p : null;
+}
+
+/** Server hợp lệ của Hanami cho UGPhone; null nếu provider không cần server. */
+const HANAMI_SERVERS = Object.freeze(['SG', 'HK', 'JP', 'DE', 'US']);
+function cloudServerFor(provider, server) {
+    if (String(provider || '').toUpperCase() !== 'UG') return null;
+    const value = String(server || '').toUpperCase();
+    return HANAMI_SERVERS.includes(value) ? value : '';
 }
 
 /** Chạy thao tác mua; lỗi provider được log lại nhưng user chỉ thấy thông báo chung. */
@@ -2699,6 +2708,8 @@ module.exports = {
     BUY_CLOUD_BACKENDS,
     parseBuyCloudChoice,
     hanamiCloudId,
+    HANAMI_SERVERS,
+    cloudServerFor,
     hanamiLooksSuccess,
     withStockMessage,
     DEVICE_COSTS,

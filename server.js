@@ -1160,7 +1160,13 @@ client.once('clientReady', async () => {
             .addStringOption(o => o.setName('provider').setDescription('Loại cloud (Hanami)').setRequired(true)
                 .addChoices(
                     { name: 'VMOS - Hanami', value: 'VM_HANAMI' },
-                    { name: 'VSPhone - Hanami', value: 'VS_HANAMI' }
+                    { name: 'VSPhone - Hanami', value: 'VS_HANAMI' },
+                    { name: 'UGPhone - Hanami', value: 'UG' }
+                ))
+            .addStringOption(o => o.setName('server').setDescription('Khu vực (bắt buộc với UGPhone)').setRequired(false)
+                .addChoices(
+                    { name: 'Singapore', value: 'SG' }, { name: 'Hong Kong', value: 'HK' },
+                    { name: 'Japan', value: 'JP' }, { name: 'Germany', value: 'DE' }, { name: 'US', value: 'US' }
                 )),
         new SlashCommandBuilder().setName('asynctas').setDescription(`Mua nhanh UGPhone (${priceNow.UG} xu)`.slice(0, 100))
             .addStringOption(o => o.setName('provider').setDescription('Chọn dịch vụ').setRequired(true)
@@ -1356,7 +1362,7 @@ client.once('clientReady', async () => {
 
 async function handleBuycloudModal(interaction) {
     const userId = interaction.user.id;
-    const [, cloudIdRaw] = interaction.customId.split(':');
+    const [, cloudIdRaw, serverRaw] = interaction.customId.split(':');
     const inputData = interaction.fields.getTextInputValue('input_data').trim();
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {
@@ -1364,13 +1370,19 @@ async function handleBuycloudModal(interaction) {
         const choices = {
             VM_HANAMI: { provider: 'VM', backend: 'hanami' },
             VS_HANAMI: { provider: 'VS', backend: 'hanami' },
+            UG: { provider: 'UG', backend: 'hanami' },
         };
         const choice = choices[cloudIdRaw];
         if (!choice) {
             return await interaction.editReply({ content: '❌ Provider này đã ngừng hỗ trợ. Dùng /buycloud để chọn lại.' });
         }
         const { provider } = choice;
-        if (!inputData.includes('|')) {
+        // UGPhone bắt buộc server và nhận Local Storage thay vì tài khoản|mật khẩu.
+        const server = provider === 'UG' ? services.cloudServerFor('UG', serverRaw) : null;
+        if (server === '') {
+            return await interaction.editReply({ content: '❌ UGPhone cần chọn server (khu vực).' });
+        }
+        if (provider !== 'UG' && !inputData.includes('|')) {
             return await interaction.editReply({ content: '❌ Sai định dạng. Nhập theo dạng: `tài khoản|mật khẩu`' });
         }
         // Mọi provider 10 xu (mặc định), kiểm tra số dư trước và chỉ trừ khi thành công.
@@ -1378,7 +1390,7 @@ async function handleBuycloudModal(interaction) {
         const balance = await db.getCoins(userId);
         if (balance < cost) return await interaction.editReply({ content: `❌ Không đủ xu (cần ${cost}). Số dư: ${balance} xu.` });
 
-        const result = await buyHanami(provider, null, inputData);
+        const result = await buyHanami(provider, server, inputData);
         // Lỗi provider: chỉ báo message chung như các luồng mua.
         if (!result.ok) return await interaction.editReply({ content: `❌ ${services.STOCK_ERROR_MESSAGE}` });
         const newBalance = await db.updateCoins(userId, -cost);
@@ -2817,22 +2829,27 @@ async function handleInteractionInner(interaction) {
     // LỆNH /buycloud (mở bảng nhập dữ liệu)
     if (interaction.commandName === 'buycloud') {
         const cloudId = interaction.options.getString('provider');
-        // Buy Device chỉ còn Hanami (VM/VS).
-        if (!['VM_HANAMI', 'VS_HANAMI'].includes(cloudId)) {
+        // Buy Device chỉ còn Hanami (VM/VS/UG).
+        if (!['VM_HANAMI', 'VS_HANAMI', 'UG'].includes(cloudId)) {
             return interaction.reply({ content: '❌ Provider không hợp lệ.', flags: MessageFlags.Ephemeral });
         }
+        const provider = cloudId === 'UG' ? 'UG' : cloudId.startsWith('VM') ? 'VM' : 'VS';
+        const server = interaction.options.getString('server');
+        if (provider === 'UG' && !services.cloudServerFor('UG', server)) {
+            return interaction.reply({ content: '❌ UGPhone cần chọn thêm **server** (khu vực).', flags: MessageFlags.Ephemeral });
+        }
         const cost = autobuy.cloudBuyCost(economy.snapshot().deviceCosts);
-        const label = CLOUD_NAMES[cloudId.startsWith('VM') ? 'VM' : 'VS'];
+        const usesLocalStorage = provider === 'UG';
         const input = new TextInputBuilder()
             .setCustomId('input_data')
-            .setLabel(`Tài khoản|Mật khẩu (${cost} xu)`)
-            .setStyle(TextInputStyle.Short)
-            .setPlaceholder('mail|matkhau')
+            .setLabel(usesLocalStorage ? `Local Storage UGPhone (${cost} xu)` : `Tài khoản|Mật khẩu (${cost} xu)`)
+            .setStyle(usesLocalStorage ? TextInputStyle.Paragraph : TextInputStyle.Short)
+            .setPlaceholder(usesLocalStorage ? 'Dán chuỗi Local Storage vào đây' : 'mail|matkhau')
             .setRequired(true)
             .setMaxLength(4000);
         const modal = new ModalBuilder()
-            .setCustomId(`buycloud:${cloudId}:-`)
-            .setTitle(`Mua ${label} · ${cost} xu`)
+            .setCustomId(`buycloud:${cloudId}:${usesLocalStorage ? (server || '-') : '-'}`)
+            .setTitle(`Mua ${CLOUD_NAMES[provider]}${usesLocalStorage && server ? ' - ' + server : ''} · ${cost} xu`)
             .addComponents(new ActionRowBuilder().addComponents(input));
         return interaction.showModal(modal);
     }

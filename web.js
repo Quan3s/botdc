@@ -1863,7 +1863,11 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
     const { provider } = choice;
     const cloudId = services.hanamiCloudId(provider);
     if (!cloudId) return res.status(400).json({ error: 'Hanami không hỗ trợ provider này.' });
-    if (!inputData) return res.status(400).json({ error: 'Nhập dữ liệu (tài khoản|mật khẩu).' });
+    // UGPhone cần server; input là Local Storage nên không đòi dấu |.
+    const server = services.cloudServerFor(provider, req.body.server);
+    if (server === '') return res.status(400).json({ error: 'UGPhone cần chọn server.' });
+    if (!inputData) return res.status(400).json({ error: 'Nhập dữ liệu (tài khoản|mật khẩu hoặc Local Storage).' });
+    if (provider !== 'UG' && !inputData.includes('|')) return res.status(400).json({ error: 'Định dạng: tài khoản|mật khẩu' });
 
     const key = balanceKey(req.webUser);
     // Giá mua cloud dùng chung (mặc định 10 xu), chỉ trừ khi thành công.
@@ -1874,19 +1878,19 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
     if (busyUsers.has(key)) return res.status(409).json({ error: 'Bạn đang có thao tác khác, thử lại sau.' });
     busyUsers.add(key);
     try {
-        const result = await services.buyHanami(cloudId, null, inputData);
+        const result = await services.buyHanami(cloudId, server, inputData);
         // Lỗi provider: chỉ báo message chung, không lộ chi tiết Hanami.
         if (!result.ok) return res.status(400).json({ error: services.STOCK_ERROR_MESSAGE });
 
         const newBalance = await db.updateCoins(key, -cost);
-        const name = provider === 'VM' ? 'VMOS' : 'VSPhone';
+        const name = provider === 'VM' ? 'VMOS' : provider === 'VS' ? 'VSPhone' : 'UGPhone';
         await recordDevicePurchase(req.webUser, {
             itemId: `cloud-${provider.toLowerCase()}`,
             itemName: `${name} cloud claim`,
             price: cost,
             accounts: result.message,
         });
-        res.json({ ok: true, message: result.message, provider: name, backend: 'hanami', cost, newBalance });
+        res.json({ ok: true, message: result.message, provider: name, backend: 'hanami', server, cost, newBalance });
     } finally {
         busyUsers.delete(key);
     }

@@ -3189,10 +3189,15 @@ function cloudSelection() {
 }
 
 function syncCloudMode() {
+  const { provider } = cloudSelection();
+  const isUg = provider === 'UG';
+  $('#cloud-server-wrap')?.classList.toggle('hidden', !isUg);
   const input = $('#cloud-input');
   if (!input) return;
-  input.setAttribute('data-i18n-placeholder', 'device.dataPlaceholder');
-  input.placeholder = t('device.dataPlaceholder');
+  input.setAttribute('data-i18n-placeholder', isUg ? 'device.localStoragePlaceholder' : 'device.dataPlaceholder');
+  input.placeholder = isUg ? 'Dán chuỗi Local Storage vào đây' : t('device.dataPlaceholder');
+  const label = $('#cloud-input-label');
+  if (label) setText(label, isUg ? 'Local Storage (cookie) UGPhone' : t('device.data'));
 }
 
 $$('#cloud-provider-tabs .cloud-provider-tab').forEach(tab => tab.addEventListener('click', () => {
@@ -3212,7 +3217,7 @@ $('#cloud-buy-btn').addEventListener('click', async e => {
   try {
     const data = await api('/api/device/buycloud', {
       method: 'POST',
-      body: JSON.stringify({ provider, backend, inputData: $('#cloud-input').value }),
+      body: JSON.stringify({ provider, backend, server: $('#cloud-server')?.value || '', inputData: $('#cloud-input').value }),
     });
     box.className = 'result-box';
     setText(box, t('device.success', { provider: data.provider, message: `${data.message} (-${num(data.cost)} xu)` }));
