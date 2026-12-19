@@ -173,3 +173,46 @@ test('Developer API token: bypass chạy được, provider lạ/thiếu URL b�
         bypass.bypassAndCharge = original;
     }
 });
+
+test('response thật voidpath: status success + key, follow redirect', async () => {
+    const sample = '{"status":"success","key":"VOIDPATH-MTE0LJEZNC4X","Made By":"LATstudio","Discord":"https://discord.gg/jEaY4etBTY","time":"0.284230947495"}';
+    const parsed = bypass.parseResponse(sample);
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.key, 'VOIDPATH-MTE0LJEZNC4X');
+    assert.match(parsed.text, /VOIDPATH-MTE0LJEZNC4X/);
+    assert.match(parsed.text, /Discord: https:\/\/discord\.gg\/jEaY4etBTY/);
+
+    let init = null;
+    const result = await bypass.bypass({
+        provider: 'voidpath',
+        fetcher: async (url, options) => { init = options; return { ok: true, status: 200, text: async () => sample }; },
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.key, 'VOIDPATH-MTE0LJEZNC4X');
+    assert.equal(init.redirect, 'follow');
+});
+
+test('status khác success hoặc có error -> thất bại, không trừ xu', async () => {
+    const failed = bypass.parseResponse('{"status":"error","error":"hết máy"}');
+    assert.equal(failed.ok, false);
+    assert.match(failed.error, /hết máy/);
+
+    await db.updateCoins('bypass-user-3', 20);
+    const result = await bypass.bypassAndCharge({
+        provider: 'voidpath', userKey: 'bypass-user-3', cost: 10,
+        fetcher: async () => ({ ok: true, status: 200, text: async () => '{"status":"error","error":"hết máy"}' }),
+    });
+    assert.equal(result.ok, false);
+    assert.equal(await db.getCoins('bypass-user-3'), 20);
+});
+
+test('timeout -> lỗi rõ ràng, không trừ xu', async () => {
+    await db.updateCoins('bypass-user-4', 20);
+    const result = await bypass.bypassAndCharge({
+        provider: 'trigon', userKey: 'bypass-user-4', cost: 10,
+        fetcher: async () => { const e = new Error('The operation was aborted due to timeout'); e.name = 'TimeoutError'; throw e; },
+    });
+    assert.equal(result.ok, false);
+    assert.match(result.error, /thời gian chờ/);
+    assert.equal(await db.getCoins('bypass-user-4'), 20);
+});

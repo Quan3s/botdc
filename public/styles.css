@@ -3247,3 +3247,17 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
 #transfer-history .mini-row {
   padding: 7px 9px;
 }
+
+/* ==================== DEV API DOCS ==================== */
+.devapi-toc { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.devapi-toc-card { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 7px; background: rgba(255, 255, 255, 0.03); }
+.devapi-toc-card a { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--text); text-decoration: none; flex: 1; min-width: 0; }
+.devapi-toc-card a:hover { color: var(--accent); }
+.devapi-toc-card .ico { color: var(--accent); }
+.devapi-toc-card b { font-size: 13px; }
+.devapi-toc-card small { color: var(--muted); font-size: 11px; flex-basis: 100%; margin-left: 26px; }
+.devapi-provider-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.devapi-provider { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 7px; }
+.devapi-provider b { font-size: 12.5px; flex: 1; }
+.devapi-provider code { color: var(--muted); font-size: 11px; }
+.devapi-copy-btn { margin: 2px 0; }

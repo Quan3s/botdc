@@ -9,7 +9,8 @@
 const db = require('./database');
 
 const API_BASE = 'https://api.bypass.lat/bypass/free';
-const TIMEOUT_MS = 60000;
+// /trigon có thể chạy lâu: chờ tối đa 90 giây rồi báo timeout (không trừ xu).
+const TIMEOUT_MS = 90000;
 
 const PROVIDERS = Object.freeze([
     { id: 'link-unlock', label: 'Link Unlock', path: '/link-unlock', needsUrl: true },
@@ -69,20 +70,44 @@ function buildRequestUrl(providerId, targetUrl) {
     return `${API_BASE}${provider.path}?url=${encodeURIComponent(normalized)}`;
 }
 
-/** API có thể trả JSON hoặc text; chỉ lấy text/link, không render HTML. */
+/**
+ * API có thể trả JSON hoặc text; chỉ lấy text/link, không render HTML.
+ * JSON thật (voidpath): { status:'success', key:'...', 'Made By':'LATstudio', Discord:'...', time:'...' }
+ * -> coi status==='success' là thành công, `key` là kết quả chính, kèm các field string khác.
+ */
 function parseResponse(raw) {
     const body = String(raw == null ? '' : raw);
     let data = null;
     try { data = JSON.parse(body); } catch (e) { data = null; }
     if (data && typeof data === 'object') {
+        const status = String(data.status || '').toLowerCase();
+        if (status && status !== 'success') {
+            return {
+                ok: false,
+                error: String(data.error || data.message || `API bypass trả status "${data.status}".`).slice(0, 300),
+                text: body.slice(0, 4000),
+            };
+        }
+        if (data.error) {
+            return { ok: false, error: String(data.error).slice(0, 300), text: body.slice(0, 4000) };
+        }
         const url = typeof data.url === 'string' ? data.url : '';
-        const text = typeof data.text === 'string' ? data.text
-            : typeof data.result === 'string' ? data.result
-                : typeof data.message === 'string' ? data.message : body;
-        return { text: text.slice(0, 4000), url: url || undefined };
+        const key = data.key != null ? String(data.key) : '';
+        // Mọi field string khác (Discord, Made By, time...) để hiển thị kèm.
+        const extras = Object.entries(data)
+            .filter(([name, value]) => typeof value === 'string' && !['url', 'key', 'status', 'error', 'message', 'text', 'result'].includes(name))
+            .map(([name, value]) => `${name}: ${value}`);
+        // `url` luôn trả riêng để client ưu tiên làm link; text ưu tiên field text,
+        // rồi tới key (voidpath), result, cuối cùng là url.
+        const main = (typeof data.text === 'string' ? data.text : '')
+            || key
+            || (typeof data.result === 'string' ? data.result : '')
+            || url;
+        const text = [main, ...extras].filter(Boolean).join('\n').slice(0, 4000);
+        return { ok: true, text, url: url || undefined, key: key || undefined };
     }
     const match = body.match(/https?:\/\/[^\s"'<>]+/);
-    return { text: body.slice(0, 4000), url: match ? match[0] : undefined };
+    return { ok: true, text: body.slice(0, 4000), url: match ? match[0] : undefined };
 }
 
 /**
@@ -99,17 +124,30 @@ async function bypass({ provider, url, fetcher = fetch } = {}) {
     try {
         const res = await fetcher(requestUrl, {
             method: 'GET',
+            // API voidpath trả 301 -> /voidpath/ rồi mới JSON: phải follow redirect.
+            redirect: 'follow',
             headers: { Accept: 'application/json, text/plain' },
             signal: AbortSignal.timeout(TIMEOUT_MS),
         });
         const raw = await res.text();
         const parsed = parseResponse(raw);
         if (!res.ok) {
-            return { ok: false, error: `API bypass lỗi HTTP ${res.status}.`, text: parsed.text, url: parsed.url, raw };
+            return { ok: false, error: `API bypass lỗi HTTP ${res.status}.`, text: parsed.text || '', url: parsed.url, raw };
         }
-        return { ok: true, text: parsed.text, url: parsed.url, raw };
+        if (parsed.ok === false) {
+            return { ok: false, error: parsed.error, text: parsed.text || '', raw };
+        }
+        return { ok: true, text: parsed.text, url: parsed.url, key: parsed.key, raw };
     } catch (e) {
-        return { ok: false, error: `Không gọi được API bypass: ${e.message}`, text: '', raw: '' };
+        const timedOut = /timeout|aborted|timed out/i.test(String(e && e.message || '')) || (e && e.name === 'TimeoutError');
+        return {
+            ok: false,
+            error: timedOut
+                ? `API bypass quá thời gian chờ (${Math.round(TIMEOUT_MS / 1000)}s), chưa trừ xu.`
+                : `Không gọi được API bypass: ${e.message}`,
+            text: '',
+            raw: '',
+        };
     }
 }
 

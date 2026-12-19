@@ -1630,9 +1630,57 @@ async function loadDevApiTokens() {
   }
 }
 
-function renderDevApiDocs() {
+/**
+ * Docs Developer API: base URL động, bảng provider bypass lấy từ server,
+ * và nút Copy cho code block / mục lục / tiêu đề endpoint (chỉ gắn 1 lần).
+ */
+async function renderDevApiDocs() {
   const base = window.location.origin;
   $$('[data-api-base]').forEach(el => { el.textContent = base; });
+
+  const providerBox = $('#devapi-bypass-providers');
+  if (providerBox && !providerBox.dataset.loaded) {
+    providerBox.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
+    try {
+      const data = await api('/api/bypass/providers');
+      const providers = data.providers || [];
+      providerBox.dataset.loaded = '1';
+      providerBox.innerHTML = providers.map(p => `
+        <div class="devapi-provider">
+          <b>${esc(p.label)}</b>
+          <code>${esc(p.id)}</code>
+          <span class="pill">${p.needsUrl ? 'Cần URL' : 'Không cần URL'}</span>
+        </div>`).join('') || `<div class="empty">(trống)</div>`;
+      setText('#devapi-bypass-count', `${providers.length} provider`);
+    } catch (err) {
+      providerBox.innerHTML = `<div class="empty">${esc(err.message)}</div>`;
+    }
+  }
+
+  bindDevApiCopy();
+}
+
+/** Gắn nút Copy cho từng code block, mục lục và METHOD /path (idempotent). */
+function bindDevApiCopy() {
+  const root = $('#view-dev_api');
+  if (!root) return;
+  const addCopy = (host, text) => {
+    if (!host || host.dataset.copyBound) return;
+    host.dataset.copyBound = '1';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-ghost btn-sm devapi-copy-btn';
+    btn.textContent = 'Copy';
+    btn.addEventListener('click', () => copyText(text, btn));
+    host.insertAdjacentElement('beforebegin', btn);
+  };
+  $$('pre.terminal-output', root).forEach(pre => addCopy(pre, pre.textContent));
+  $$('.card-head code', root).forEach(code => addCopy(code, code.textContent));
+  $$('[data-toc-copy]', root).forEach(btn => {
+    if (btn.dataset.copyBound) return;
+    btn.dataset.copyBound = '1';
+    btn.addEventListener('click', () => copyText(btn.dataset.tocCopy, btn));
+  });
 }
 
 $('#devapi-copy')?.addEventListener('click', async () => {
