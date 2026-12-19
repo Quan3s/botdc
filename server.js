@@ -1180,6 +1180,13 @@ client.once('clientReady', async () => {
         new SlashCommandBuilder().setName('shop').setDescription('Xem danh sách hàng hoá và giá trong shop'),
         new SlashCommandBuilder().setName('connect').setDescription('Liên kết tài khoản web với Discord để đồng bộ coin')
             .addStringOption(o => o.setName('token').setDescription('Token 64 ký tự lấy trong mục Hồ sơ trên web').setRequired(true)),
+        new SlashCommandBuilder().setName('disconnect').setDescription('Huỷ liên kết Discord với tài khoản web')
+            .addStringOption(o => o.setName('matkhau').setDescription('Mật khẩu tài khoản web').setRequired(true))
+            .addStringOption(o => o.setName('giu_coin').setDescription('Nơi giữ/gộp coin sau khi huỷ (mặc định Discord)').setRequired(false)
+                .addChoices(
+                    { name: 'Discord (mặc định)', value: 'discord' },
+                    { name: 'Tài khoản web', value: 'web' }
+                )),
         new SlashCommandBuilder().setName('token').setDescription('Lấy token đăng nhập web có hạn của tài khoản Discord này'),
         new SlashCommandBuilder().setName('2fa').setDescription('2FA: xem mã, setup, bật/tắt như mục Hồ sơ trên web')
             .addStringOption(o => o.setName('hanhdong').setDescription('Thao tác 2FA').setRequired(false)
@@ -1976,6 +1983,28 @@ async function handleInteractionInner(interaction) {
         } catch (error) {
             console.error('[connect] lỗi:', error);
             return interaction.editReply({ content: `❌ Lỗi liên kết: ${error.message}`.slice(0, 1900) });
+        }
+    }
+
+    // LỆNH /disconnect - huỷ liên kết Discord <-> web (ngược của /connect)
+    if (interaction.commandName === 'disconnect') {
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        try {
+            const webUser = await ensureWebUserForDiscord(userId, interaction.user);
+            const password = String(interaction.options.getString('matkhau') || '');
+            // Mặc định gộp coin về Discord; 'web' thì gộp về ví web.
+            const target = String(interaction.options.getString('giu_coin') || 'discord') === 'web' ? 'web' : 'discord';
+            const data = await web.invokeApi('post', '/api/profile/unlink-discord', {
+                webUser, body: { password, target },
+            });
+            const moved = (data && data.moved) || { coins: 0, acoin: 0 };
+            hook('bot:user:disconnected', { discordId: userId, webUserId: webUser.id, target });
+            return interaction.editReply({
+                content: `✅ Đã huỷ liên kết với tài khoản web **${webUser.username}**.\n💰 Đã gộp **${Number(moved.coins) || 0} coin** và **${Number(moved.acoin) || 0} ACOIN** về **${target === 'web' ? 'tài khoản web' : 'Discord'}**.`,
+            });
+        } catch (error) {
+            console.error('[disconnect] lỗi:', error);
+            return interaction.editReply({ content: `❌ Huỷ liên kết thất bại: ${error.message}`.slice(0, 1900) });
         }
     }
 

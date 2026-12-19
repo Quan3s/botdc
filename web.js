@@ -1134,12 +1134,16 @@ router.post('/api/profile/unlink-discord', requireAuth, ah(async (req, res) => {
 
     const oldKey = String(user.discord_id);
     const webKey = `web_${user.id}`;
-    const moved = await moveWallet(oldKey, webKey);
+    // Nơi giữ/gộp coin + ACOIN sau khi huỷ: 'discord' (mặc định) hoặc 'web'.
+    const target = String(req.body.target || 'discord').toLowerCase() === 'web' ? 'web' : 'discord';
+    const keepKey = target === 'web' ? webKey : oldKey;
+    const otherKey = target === 'web' ? oldKey : webKey;
+    const moved = await moveWallet(otherKey, keepKey);
     try {
         await db.updateWebUser(user.id, { discord_id: null });
     } catch (e) {
-        // Không đổi được liên kết thì trả ví về Discord cũ để tránh mất số dư.
-        await moveWallet(webKey, oldKey).catch(err =>
+        // Không đổi được liên kết thì trả ví về chỗ cũ để tránh mất số dư.
+        await moveWallet(keepKey, otherKey).catch(err =>
             console.error('[unlink] hoàn ví thất bại:', err.message));
         throw e;
     }
@@ -1154,9 +1158,9 @@ router.post('/api/profile/unlink-discord', requireAuth, ah(async (req, res) => {
     }
 
     hook('web:profile:unlink-discord', {
-        id: user.id, discordId: oldKey, movedCoins: moved.coins, movedAcoin: moved.acoin,
+        id: user.id, discordId: oldKey, target, movedCoins: moved.coins, movedAcoin: moved.acoin,
     });
-    res.json({ ok: true, moved, user: await userPayload(user) });
+    res.json({ ok: true, target, moved, user: await userPayload(user) });
 }));
 
 // ==================== 2FA ====================
