@@ -17,6 +17,7 @@
 const crypto = require('crypto');
 const db = require('./database');
 const economy = require('./economy');
+const weekly = require('./weekly');
 
 const REQUESTS_KEY = 'withdraw_requests';
 const DENOMINATIONS_KEY = 'withdraw_denominations';
@@ -117,10 +118,32 @@ function pendingUsers(requests) {
 }
 
 /**
+ * Phí rút:
+ * - Mặc định = economy.withdrawFee (10%).
+ * - Quản lý (có role) CHƯA vượt link trong tuần -> random 20-30%.
+ *   "Chưa vượt link" = số link của kỳ hiện tại (weekly.userLinkCount) === 0.
+ * Random chọn 1 lần khi tạo yêu cầu và lưu vào request để admin đối soát.
+ */
+async function resolveFeePercent({ isManager = false, userKey = '' } = {}) {
+    const base = Number(economy.snapshot().withdrawFee);
+    const normalFee = Number.isFinite(base) && base >= 0 ? base : 10;
+    if (!isManager) return { feePercent: normalFee, managerNoLinks: false };
+    let links = 0;
+    try {
+        const period = await weekly.getLinkPeriod();
+        links = Number(await weekly.userLinkCount(String(userKey || ''), period)) || 0;
+    } catch (e) {
+        links = 0;
+    }
+    if (links > 0) return { feePercent: normalFee, managerNoLinks: false };
+    return { feePercent: 20 + crypto.randomInt(0, 11), managerNoLinks: true }; // 20..30
+}
+
+/**
  * Tạo yêu cầu: validate -> giữ coin ngay -> lưu pending.
  * Ném lỗi tiếng Việt khi không hợp lệ; hoàn coin nếu lưu thất bại.
  */
-async function createRequest({ webUser, userKey, amountVnd, email, isAdmin = false } = {}) {
+async function createRequest({ webUser, userKey, amountVnd, email, isAdmin = false, isManager = false } = {}) {
     if (!webUser) throw new Error('Bạn cần đăng nhập.');
     // Admin (env ADMIN_DISCORD_ID hoặc được cấp qua /op) không được rút tiền.
     // Cờ do web.js tính từ isDiscordAdmin; chặn ở đây để không chỉ ẩn UI.
@@ -132,9 +155,11 @@ async function createRequest({ webUser, userKey, amountVnd, email, isAdmin = fal
     const denominations = await getDenominations();
     if (!denominations.includes(vnd)) throw new Error('Mệnh giá không hợp lệ hoặc đã tắt.');
     const config = economy.snapshot();
-    const amount = computeWithdraw(vnd, { rate: config.withdrawRate, feePercent: config.withdrawFee });
     const key = String(userKey || '');
     if (!key) throw new Error('Thiếu tài khoản.');
+    // Quản lý chưa vượt link tuần này bị phí 20-30% (random 1 lần, lưu vào request).
+    const { feePercent, managerNoLinks } = await resolveFeePercent({ isManager, userKey: key });
+    const amount = computeWithdraw(vnd, { rate: config.withdrawRate, feePercent });
 
     return await withWithdrawLock(async () => {
         const requests = await listRequests();
@@ -157,6 +182,8 @@ async function createRequest({ webUser, userKey, amountVnd, email, isAdmin = fal
             amountVnd: amount.amountVnd,
             value: amount.value,
             fee: amount.fee,
+            feePercent,
+            managerNoLinks,
             coins: amount.coins,
             status: 'pending',
             createdAt: new Date().toISOString(),
@@ -232,6 +259,7 @@ module.exports = {
     DEFAULT_DENOMINATIONS,
     DEFAULT_MAX_SLOTS,
     computeWithdraw,
+    resolveFeePercent,
     normalizeEmail,
     validEmail,
     listRequests,

@@ -218,3 +218,42 @@ test('slot rút: chỉ đếm user pending; paid/rejected giải phóng slot', a
     assert.equal(f.request.status, 'pending');
     await withdraw.setMaxSlots(10);
 });
+
+test('phí rút quản lý chưa vượt link: 20-30%; có link hoặc không phải manager: 10%', async () => {
+    const weekly = require('../weekly');
+    const original = weekly.userLinkCount;
+    try {
+        weekly.userLinkCount = async () => 0;
+        const noLinks = await withdraw.resolveFeePercent({ isManager: true, userKey: 'web-m' });
+        assert.equal(noLinks.managerNoLinks, true);
+        assert.ok(noLinks.feePercent >= 20 && noLinks.feePercent <= 30, String(noLinks.feePercent));
+
+        weekly.userLinkCount = async () => 3;
+        const hasLinks = await withdraw.resolveFeePercent({ isManager: true, userKey: 'web-m' });
+        assert.equal(hasLinks.feePercent, 10);
+        assert.equal(hasLinks.managerNoLinks, false);
+
+        weekly.userLinkCount = async () => 0;
+        const normal = await withdraw.resolveFeePercent({ isManager: false, userKey: 'web-n' });
+        assert.equal(normal.feePercent, 10);
+    } finally {
+        weekly.userLinkCount = original;
+    }
+});
+
+test('request lưu feePercent khi manager chưa vượt link', async () => {
+    await resetWithdraw();
+    const weekly = require('../weekly');
+    const original = weekly.userLinkCount;
+    weekly.userLinkCount = async () => 0;
+    try {
+        await fund('man-1', 200000);
+        const { request } = await withdraw.createRequest({
+            webUser: user('man-1'), userKey: key('man-1'), amountVnd: 50000, email: 'a@b.com', isManager: true,
+        });
+        assert.ok(request.feePercent >= 20 && request.feePercent <= 30);
+        assert.equal(request.fee, Math.ceil(request.value * request.feePercent / 100));
+    } finally {
+        weekly.userLinkCount = original;
+    }
+});

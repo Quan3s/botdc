@@ -33,6 +33,7 @@ const autobuy = require('./autobuy');
 const badges = require('./badges');
 const withdraw = require('./withdraw');
 const donate = require('./donate');
+const manager = require('./manager');
 const hostIp = require('./host-ip');
 const ads = require('./ads');
 const { getTodayString, nextVnMidnightIso, generateUniqueLinkToken, sha256, randomId, hashPassword, verifyPassword } = require('./utils');
@@ -1418,6 +1419,9 @@ router.get('/api/withdraw/config', requireAuth, ah(async (req, res) => {
         pendingSlots: pending.size,
         rate: config.withdrawRate,
         feePercent: config.withdrawFee,
+        isManager: await hasAnyAdminRole(req.webUser),
+        managerFeeMin: 20,
+        managerFeeMax: 30,
         balance: await db.getCoins(balanceKey(req.webUser)),
     });
 }));
@@ -1431,6 +1435,8 @@ router.post('/api/withdraw/request', requireAuth, ah(async (req, res) => {
             email: req.body.email,
             // Chặn cả admin env lẫn admin cấp qua /op.
             isAdmin: await isDiscordAdmin(req.webUser.discord_id),
+            // Quản lý chưa vượt link tuần này bị phí rút 20-30%.
+            isManager: await hasAnyAdminRole(req.webUser),
         });
         hook('web:withdraw:request', {
             id: result.request.id, userId: req.webUser.id,
@@ -1446,6 +1452,43 @@ router.get('/api/withdraw/history', requireAuth, ah(async (req, res) => {
     const requests = (await withdraw.listRequests())
         .filter(row => String(row.userId) === String(req.webUser.id));
     res.json({ requests });
+}));
+
+// ==================== LƯƠNG QUẢN LÝ ====================
+/** Trạng thái điểm danh hôm nay (chỉ người có role quản lý). */
+router.get('/api/manager/checkin', requireAuth, ah(async (req, res) => {
+    if (!(await hasAnyAdminRole(req.webUser))) return res.status(403).json({ error: 'Chỉ quản lý mới được điểm danh.' });
+    const today = getTodayString();
+    const lastDate = await manager.getCheckin(req.webUser.id);
+    res.json({
+        amount: await manager.getSalary(),
+        today,
+        lastDate,
+        checkedInToday: lastDate === today,
+        balance: await db.getCoins(balanceKey(req.webUser)),
+    });
+}));
+
+router.post('/api/manager/checkin', requireAuth, ah(async (req, res) => {
+    if (!(await hasAnyAdminRole(req.webUser))) return res.status(403).json({ error: 'Chỉ quản lý mới được điểm danh.' });
+    try {
+        const result = await manager.checkin(req.webUser.id, balanceKey(req.webUser), getTodayString());
+        if (!result.ok) return res.status(400).json({ error: 'Hôm nay bạn đã điểm danh rồi.', ...result });
+        hook('web:manager:checkin', { userId: req.webUser.id, amount: result.amount });
+        res.json({ ok: true, ...result });
+    } catch (e) {
+        res.status(400).json({ error: e.message });
+    }
+}));
+
+router.get('/api/admin/manager-salary', requireAdmin, ah(async (req, res) => {
+    res.json({ amount: await manager.getSalary(), defaultAmount: manager.DEFAULT_SALARY });
+}));
+
+router.post('/api/admin/manager-salary', requireAdmin, ah(async (req, res) => {
+    const amount = await manager.setSalary(req.body.amount);
+    hook('web:admin:manager-salary', { by: req.webUser.id, amount });
+    res.json({ ok: true, amount });
 }));
 
 // ==================== ADMIN: RÚT TIỀN ====================
@@ -2753,7 +2796,8 @@ router.delete('/api/admin/items/:id', requireAdmin, ah(async (req, res) => {
 }));
 
 router.get('/api/admin/users', requireAdmin, ah(async (req, res) => {
-    const users = await db.listWebUsers(1000);
+    // Lọc trước khi đọc số dư từng user (tránh N+1 không cần thiết khi tìm kiếm).
+    const users = userSearch.filterUserRows(await db.listWebUsers(1000), req.query.q || '');
     const out = [];
     for (const u of users) {
         out.push({

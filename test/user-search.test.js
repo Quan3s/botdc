@@ -128,3 +128,15 @@ test('mergeIdentities: gộp web + Discord cùng người, giữ đủ danh tín
     const bob = merged.find(r => r.id === '456');
     assert.equal(bob.webUserId, '');
 });
+
+test('filterUserRows: lọc theo username/web id/discord id, bỏ dấu, giữ ký tự đặc biệt', () => {
+    const users = [
+        { id: 'web-1', username: 'Nguyễn_Văn.A', discord_id: '123' },
+        { id: 'web-2', username: 'bob', discord_id: '456' },
+    ];
+    assert.deepEqual(search.filterUserRows(users, 'nguyen').map(u => u.id), ['web-1']);
+    assert.deepEqual(search.filterUserRows(users, 'WEB-2').map(u => u.id), ['web-2']);
+    assert.deepEqual(search.filterUserRows(users, '456').map(u => u.id), ['web-2']);
+    assert.deepEqual(search.filterUserRows(users, '_van.').map(u => u.id), ['web-1']);
+    assert.equal(search.filterUserRows(users, '').length, 2);
+});

@@ -3223,3 +3223,6 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
 .region-chip.on { color: var(--accent); border-color: var(--border-strong); }
 .region-chip.on .region-dot { background: var(--accent); }
 .region-chip small { color: var(--muted); }
+
+/* Danh sách user admin: khung nhỏ, cuộn được. */
+.admin-users-scroll { max-height: 420px; overflow-y: auto; }

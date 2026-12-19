@@ -147,6 +147,7 @@
       <button class="nav-item" data-admin-tab="discord" data-admin-panel="discord"><span class="ico" data-icon="discord"></span><span data-i18n="admin.navDiscord">Discord</span></button>
       <button class="nav-item" data-admin-tab="giftcode" data-admin-panel="giftcode"><span class="ico" data-icon="gift"></span><span data-i18n="admin.navGiftcode">Giftcode</span></button>
       <button class="nav-item" data-admin-tab="withdraw" data-admin-panel="withdraw"><span class="ico" data-icon="transfer"></span><span data-i18n="admin.navWithdraw">Rút tiền</span></button>
+      <button class="nav-item" data-admin-tab="checkin" data-admin-panel="checkin"><span class="ico" data-icon="check"></span><span data-i18n="manager.navCheckin">Điểm danh</span></button>
       <div class="seller-nav-footer">
         <div class="nav-sep"></div>
         <button class="nav-item" data-admin-tab="back" data-goto="dashboard"><span class="ico" data-icon="back"></span><span data-i18n="seller.navBack">Quay về ASYNCTAS</span></button>
@@ -1069,6 +1070,7 @@
             <label><span data-i18n="withdraw.email">Email nhận thẻ</span><input id="withdraw-email" type="email" placeholder="you@gmail.com" autocomplete="email" /></label>
             <div id="withdraw-preview" class="reward-list"></div>
             <p id="withdraw-admin-note" class="result-box error hidden" data-i18n="withdraw.adminBlocked">Tài khoản admin không được rút tiền.</p>
+            <p id="withdraw-manager-note" class="result-box error hidden" data-i18n="withdraw.managerNote">Bạn là quản lý: nếu chưa vượt link trong tuần này, phí rút là 20-30% (random) thay vì 10%.</p>
             <button id="withdraw-submit" class="btn btn-primary btn-block"><span class="ico" data-icon="send"></span><span data-i18n="withdraw.submit">Gửi yêu cầu</span></button>
             <div id="withdraw-result" class="result-box hidden"></div>
           </div>
@@ -1382,7 +1384,8 @@ ADMIN_API: present only if token owner is a bot admin; do not assume.</pre>
         <div class="tab-panel" data-admin-panel="users">
           <div class="card">
             <div class="card-head"><h3><span class="ico" data-icon="users"></span><span data-i18n="admin.users">Người dùng</span></h3></div>
-            <div id="admin-users" class="mini-list"></div>
+            <label><span data-i18n="admin.userSearch">Tìm user</span><input id="admin-user-search" placeholder="username, web id, Discord id..." autocomplete="off" /></label>
+            <div id="admin-users" class="mini-list admin-users-scroll"></div>
           </div>
           <div class="card">
             <div class="card-head"><h3><span class="ico" data-icon="admin"></span><span data-i18n="admin.rolesTitle">Role quản lý</span></h3></div>
@@ -1596,7 +1599,12 @@ ADMIN_API: present only if token owner is a bot admin; do not assume.</pre>
                 <label class="form-group"><span>Mua Cloud (/buycloud)</span><input id="admin-cost-buycloud" type="number" min="1" value="10" /></label>
                 <label class="form-group"><span>Coin / 10.000đ khi rút</span><input id="admin-withdraw-rate" type="number" min="1" value="9000" /></label>
                 <label class="form-group"><span>Phí rút (%)</span><input id="admin-withdraw-fee" type="number" min="0" max="99" value="10" /></label>
+                <label class="form-group"><span>Lương quản lý / ngày</span><input id="admin-manager-salary" type="number" min="0" value="100" /></label>
               </div>
+              <div class="device-actions">
+                <button id="admin-manager-salary-save" class="btn btn-soft btn-sm"><span class="ico" data-icon="check"></span><span>Lưu lương quản lý</span></button>
+              </div>
+              <div id="admin-manager-salary-result" class="result-box hidden"></div>
             </div>
             <div class="card">
               <div class="card-head"><h3><span class="ico" data-icon="coin"></span><span data-i18n="admin.topupFeeTitle">Phí nạp coin</span></h3></div>
@@ -1715,6 +1723,23 @@ ADMIN_API: present only if token owner is a bot admin; do not assume.</pre>
               <div class="card-head"><h3><span class="ico" data-icon="gift"></span><span>Event giftcode</span></h3><button id="gift-events-refresh" class="btn btn-ghost btn-sm"><span class="ico" data-icon="refresh"></span><span>Làm mới</span></button></div>
               <div id="gift-events" class="admin-items"></div>
             </div>
+            <div class="card">
+              <div class="card-head"><h3><span class="ico" data-icon="gift"></span><span data-i18n="admin.giftcodeRedeemTitle">Nhập giftcode</span></h3></div>
+              <p class="muted" data-i18n="admin.giftcodeRedeemDesc">Dùng mã giftcode như user thường (mã thường hoặc event) ngay trong Manager Dashboard.</p>
+              <label><span data-i18n="giftcode.code">Mã quà</span><input id="admin-giftcode-redeem-input" placeholder="VD: ABC123!@" autocomplete="off" /></label>
+              <button id="admin-giftcode-redeem-btn" class="btn btn-primary btn-block"><span class="ico" data-icon="check"></span><span data-i18n="giftcode.redeem">Nhận quà</span></button>
+              <div id="admin-giftcode-redeem-result" class="result-box hidden"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tab-panel" data-admin-panel="checkin">
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="check"></span><span data-i18n="manager.checkinTitle">Điểm danh quản lý</span></h3><span id="manager-checkin-salary" class="pill">—</span></div>
+            <p class="muted" data-i18n="manager.checkinDesc">Mỗi ngày 1 lần (theo giờ VN), nhận lương quản lý vào số dư.</p>
+            <p id="manager-checkin-status" class="muted">—</p>
+            <button id="manager-checkin-btn" class="btn btn-primary"><span class="ico" data-icon="check"></span><span data-i18n="manager.checkinBtn">Điểm danh hôm nay</span></button>
+            <div id="manager-checkin-result" class="result-box hidden"></div>
           </div>
         </div>
 

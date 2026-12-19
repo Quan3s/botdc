@@ -83,6 +83,18 @@ function scoreCandidate(query, candidate) {
 }
 
 /**
+ * Lọc danh sách user (admin) theo username / web id / Discord id.
+ * Bỏ dấu + lowercase để so, KHÔNG strip ký tự đặc biệt khỏi dữ liệu.
+ */
+function filterUserRows(users, query) {
+    const q = normalizeText(query);
+    const rows = Array.isArray(users) ? users : [];
+    if (!q) return rows.slice();
+    return rows.filter(u => u && [u.username, u.id, u.discord_id || u.discordId]
+        .some(value => normalizeText(value).includes(q)));
+}
+
+/**
  * Gộp candidate cùng id (Discord ID) thành 1 kết quả giàu danh tính:
  * giữ webUserId/username/discordId của cả bản web lẫn bản Discord.
  */
@@ -145,6 +157,7 @@ module.exports = {
     levenshtein,
     jaccard,
     scoreCandidate,
+    filterUserRows,
     mergeIdentities,
     rankCandidates,
 };

@@ -1229,6 +1229,8 @@ function hasManagerRoles() { return managerPermissions().size > 0; }
 function adminPanelAllowed(name) {
   if (isAdmin()) return true;
   const perms = managerPermissions();
+  // Điểm danh lương dành cho mọi quản lý.
+  if (name === 'checkin') return perms.size > 0;
   if (name === 'market') return perms.has('seller') || perms.has('appeal') || perms.has('topup');
   if (name === 'giftcode') return perms.has('giftcode');
   return false;
@@ -1361,6 +1363,7 @@ function loadAdminPanel(name) {
   } else if (name === 'discord') { loadDiscordStatus().catch(() => {}); loadServerLog().catch(() => {}); }
   else if (name === 'giftcode') { giftKindFields(); loadGiftEvents().catch(() => {}); }
   else if (name === 'withdraw') loadAdminWithdraw().catch(err => toast(err.message, 'error'));
+  else if (name === 'checkin') loadManagerCheckin().catch(err => toast(err.message, 'error'));
   else if (name === 'terminal') $('#admin-terminal-cmd')?.focus();
   else if (name === 'google') loadAdminGmail().catch(err => toast(err.message, 'error'));
   else if (name === 'market') loadAdminMarket().catch(() => {});
@@ -3699,6 +3702,9 @@ function renderWithdrawConfig() {
   // Admin không được rút tiền (server vẫn chặn, đây chỉ là UI).
   const adminUser = !!(state.user && state.user.isAdmin);
   $('#withdraw-admin-note')?.classList.toggle('hidden', !adminUser);
+  // Lưu ý riêng cho quản lý: chưa vượt link trong tuần có thể bị phí 20-30%.
+  const managerUser = !!(config.isManager || hasManagerRoles());
+  $('#withdraw-manager-note')?.classList.toggle('hidden', !managerUser);
   const submit = $('#withdraw-submit');
   if (submit) submit.disabled = adminUser;
   const root = $('#withdraw-denoms');
@@ -3860,6 +3866,72 @@ $('#admin-withdraw-denom-add')?.addEventListener('click', async () => {
   if (input) input.value = '';
 });
 $('#admin-withdraw-refresh')?.addEventListener('click', () => loadAdminWithdraw().catch(err => toast(err.message, 'error')));
+
+// ==================== LƯƠNG QUẢN LÝ / NHẬP GIFTCODE TRONG MANAGER DASHBOARD ====================
+async function loadManagerCheckin() {
+  const data = await api('/api/manager/checkin');
+  setText('#manager-checkin-salary', t('manager.salaryPill', { amount: num(data.amount) }));
+  setText('#manager-checkin-status', data.checkedInToday
+    ? t('manager.checkedToday', { date: data.today })
+    : t('manager.notChecked', { date: data.today, balance: num(data.balance) }));
+  const btn = $('#manager-checkin-btn');
+  if (btn) btn.disabled = !!data.checkedInToday;
+}
+
+$('#manager-checkin-btn')?.addEventListener('click', async () => {
+  const box = $('#manager-checkin-result');
+  try {
+    const data = await api('/api/manager/checkin', { method: 'POST' });
+    if (box) {
+      box.className = 'result-box';
+      setText(box, t('manager.checkinDone', { amount: num(data.amount), balance: num(data.newBalance) }));
+      box.classList.remove('hidden');
+    }
+    await Promise.all([refreshUser(), loadManagerCheckin()]);
+  } catch (err) {
+    toast(err.message, 'error');
+    await loadManagerCheckin().catch(() => {});
+  }
+});
+
+async function loadManagerSalary() {
+  const input = $('#admin-manager-salary');
+  if (!input) return;
+  const data = await api('/api/admin/manager-salary');
+  input.value = Number(data.amount || 0);
+}
+
+$('#admin-manager-salary-save')?.addEventListener('click', async () => {
+  const out = $('#admin-manager-salary-result');
+  try {
+    const data = await api('/api/admin/manager-salary', {
+      method: 'POST', body: JSON.stringify({ amount: Number($('#admin-manager-salary').value) || 0 }),
+    });
+    if (out) { out.className = 'result-box'; setText(out, t('admin.managerSalarySaved', { amount: num(data.amount) })); out.classList.remove('hidden'); }
+  } catch (err) {
+    if (out) { out.className = 'result-box error'; setText(out, err.message); out.classList.remove('hidden'); }
+  }
+});
+
+// Nhập giftcode trong Manager Dashboard: role giftcode_manager dùng như user thường.
+$('#admin-giftcode-redeem-btn')?.addEventListener('click', async () => {
+  const input = $('#admin-giftcode-redeem-input');
+  const box = $('#admin-giftcode-redeem-result');
+  const code = String((input && input.value) || '').trim();
+  if (!code) return toast(t('giftcode.empty'), 'error');
+  try {
+    const data = await api('/api/giftcode', { method: 'POST', body: JSON.stringify({ code }) });
+    if (input) input.value = '';
+    if (box) {
+      box.className = 'result-box';
+      setText(box, t('giftcode.success', { code, amount: num(data.amount), balance: num(data.newBalance) }));
+      box.classList.remove('hidden');
+    }
+    await refreshUser();
+  } catch (err) {
+    if (box) { box.className = 'result-box error'; setText(box, err.message); box.classList.remove('hidden'); }
+  }
+});
 
 async function loadTopup() {
   try {
@@ -4464,18 +4536,36 @@ function renderAdminItemTable(root, items) {
   $$('[data-delitem]', root).forEach(b => b.addEventListener('click', () => deleteItem(b.dataset.delitem)));
 }
 
-async function loadAdminUsers() {
-  const data = await api('/api/admin/users');
-  $('#admin-users').innerHTML = data.users.length ? data.users.map(u => `
+let adminUsersCache = [];
+
+function renderAdminUsers() {
+  const root = $('#admin-users');
+  if (!root) return;
+  root.innerHTML = adminUsersCache.length ? adminUsersCache.map(u => `
     <div class="mini-row">
-      <span>${esc(u.username)} ${u.isAdmin ? icon('admin', 13) : ''} ${u.linked ? `<small class="muted">Discord ${icon('check', 12)}</small>` : ''}</span>
+      <span>${esc(u.username)} ${u.isAdmin ? icon('admin', 13) : ''} ${u.discordId ? `<small class="muted">Discord ${esc(u.discordId)}</small>` : ''}</span>
       <span>
         <b>${num(u.balance)} xu</b> <button class="btn btn-ghost btn-sm" data-adjust="coin" data-target="${esc(u.username)}" title="${esc(t('admin.currencyCoin'))}">${esc(t('admin.edit'))}</button>
         · <b>${num(u.acoin || 0)} ACOIN</b> <button class="btn btn-ghost btn-sm" data-adjust="acoin" data-target="${esc(u.username)}" title="${esc(t('admin.currencyAcoin'))}">${esc(t('admin.edit'))}</button>
       </span>
     </div>`).join('') : `<div class="empty">${esc(t('admin.noPending'))}</div>`;
-  $$('[data-adjust]').forEach(b => b.addEventListener('click', () => coinsModal(b.dataset.target, b.dataset.adjust)));
+  $$('[data-adjust]', root).forEach(b => b.addEventListener('click', () => coinsModal(b.dataset.target, b.dataset.adjust)));
 }
+
+async function loadAdminUsers(query = '') {
+  const q = String(query || '').trim();
+  const data = await api(`/api/admin/users${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+  adminUsersCache = data.users || [];
+  renderAdminUsers();
+}
+
+let adminUsersTimer = null;
+$('#admin-user-search')?.addEventListener('input', () => {
+  clearTimeout(adminUsersTimer);
+  adminUsersTimer = setTimeout(() => {
+    loadAdminUsers($('#admin-user-search').value).catch(err => toast(err.message, 'error'));
+  }, 250);
+});
 
 // ==================== USER PICKER (GỢI Ý KHI NHẬP ID) ====================
 /**
@@ -4862,6 +4952,7 @@ async function loadAdminEconomy() {
       if (pill) setText(pill, t('gmail.rewardPill', { reward: num(c.googleReward) }));
     }
     $('#admin-exchange-rate').value = c.coinPerAcoin;
+    loadManagerSalary().catch(() => {});
   } catch (err) { /* giữ mặc định nếu route chưa sẵn */ }
 }
 
