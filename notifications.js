@@ -1,5 +1,5 @@
 /**
- * Thông báo hệ thống: admin gửi 1 lần -> web user nhận toast/menu, bot đăng lên mọi kênh.
+ * Thông báo hệ thống: admin gửi 1 lần -> web user nhận toast/menu, bot đăng lên kênh thông báo.
  * Dùng KV để mọi instance Render cùng thấy một thông báo đang hoạt động.
  */
 'use strict';
@@ -15,7 +15,7 @@ const NOTICE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 let discordSender = null;
 
-/** Bot (server.js) đăng ký sender: gửi thông báo lên mọi kênh text có quyền. */
+/** Bot (server.js) đăng ký sender: gửi thông báo lên đúng 1 kênh thông báo. */
 function setDiscordSender(fn) {
     discordSender = typeof fn === 'function' ? fn : null;
 }

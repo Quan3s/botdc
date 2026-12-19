@@ -6429,6 +6429,11 @@ function openAdminNotificationModal() {
   input.style.cssText = 'width:100%;min-height:110px;resize:vertical;';
   label.appendChild(input);
   body.appendChild(label);
+  // Ô lỗi inline để modal giữ nguyên khi gửi thất bại.
+  const errorBox = document.createElement('div');
+  errorBox.className = 'result-box error hidden';
+  errorBox.setAttribute('data-notify-error', '');
+  body.appendChild(errorBox);
   openModal({
     title: t('admin.notifyTitle'),
     body,
@@ -6439,20 +6444,30 @@ function openAdminNotificationModal() {
         className: 'btn-primary',
         onClick: async btn => {
           const message = String(input.value || '').trim();
-          if (!message) { toast(t('admin.notifyEmpty'), 'error'); return; }
+          const errorBox = body.querySelector('[data-notify-error]');
+          if (errorBox) errorBox.classList.add('hidden');
+          if (!message) {
+            if (errorBox) { setText(errorBox, t('admin.notifyEmpty')); errorBox.classList.remove('hidden'); }
+            else toast(t('admin.notifyEmpty'), 'error');
+            return;
+          }
           btn.disabled = true;
           try {
             const data = await api('/api/admin/notification', {
               method: 'POST',
               body: JSON.stringify({ message }),
             });
-            markNotificationSeen(data && data.notification && data.notification.id);
+            // Đóng + reset ngay sau khi server nhận; toast lỗi phía sau không được giữ modal.
+            input.value = '';
             closeModal();
+            try { markNotificationSeen(data && data.notification && data.notification.id); } catch (e) { /* ignore */ }
             const discord = data && data.discord;
             if (discord && discord.ok) toast(t('admin.notifySent', { sent: num(discord.sent || 0) }), 'notice');
             else toast(t('admin.notifySentNoDiscord', { error: (discord && discord.error) || t('common.error') }), 'error');
           } catch (err) {
-            toast(err.message, 'error');
+            // Lỗi: giữ modal, hiện lỗi trong modal để sửa và gửi lại.
+            if (errorBox) { setText(errorBox, err.message); errorBox.classList.remove('hidden'); }
+            else toast(err.message, 'error');
           } finally {
             btn.disabled = false;
           }

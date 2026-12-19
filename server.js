@@ -26,6 +26,7 @@ const hostIp = require('./host-ip');
 const giftcodeLimits = require('./giftcode-limits');
 const accountBans = require('./account-bans');
 const bypassApi = require('./bypass');
+const { chooseAnnouncementTarget } = require('./announcement-channel');
 const ads = require('./ads');
 const { generateUniqueLinkToken, nextVnMidnightIso, randomId, hashPassword, sha256, LINK_TOKEN_TTL_MS } = require('./utils');
 
@@ -1084,6 +1085,7 @@ client.once('clientReady', async () => {
     }
     // Admin gửi thông báo từ web -> bot đăng lên mọi kênh text có quyền (không cần webhook).
     notifications.setDiscordSender(async (message) => {
+        // CHỈ gửi 1 kênh thông báo: env -> kênh tên "thông báo" -> webhook -> lỗi.
         const channels = new Map();
         const collect = ch => {
             if (!ch || !ch.isTextBased()) return;
@@ -1101,21 +1103,26 @@ client.once('clientReady', async () => {
             const perms = ch.permissionsFor(client.user);
             return perms && perms.has([PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages]);
         };
-        const targets = [...channels.values()].filter(canSend);
-        if (!targets.length) throw new Error('Bot không tìm thấy kênh nào có quyền gửi tin nhắn.');
-
-        let sent = 0;
-        const errors = [];
-        // Gửi theo lô nhỏ để tránh rate limit khi bot ở nhiều server.
-        for (let i = 0; i < targets.length; i += 5) {
-            const batch = targets.slice(i, i + 5);
-            const results = await Promise.allSettled(batch.map(ch => ch.send({ content: message, allowedMentions: { parse: [] } })));
-            results.forEach((res, idx) => {
-                if (res.status === 'fulfilled') sent++;
-                else errors.push(`${batch[idx].name || batch[idx].id}: ${String(res.reason && res.reason.message || res.reason).slice(0, 80)}`);
-            });
+        const decision = chooseAnnouncementTarget({
+            channels: [...channels.values()],
+            channelId: process.env.ANNOUNCEMENT_CHANNEL_ID || '',
+            webhookUrl: process.env.ANNOUNCEMENT_WEBHOOK_URL || '',
+            canSend,
+        });
+        if (decision.channel) {
+            const sent = await decision.channel.send({ content: message, allowedMentions: { parse: [] } });
+            return { sent: 1, channelId: decision.channel.id, channelName: decision.channel.name, messageId: sent.id };
         }
-        return { sent, total: targets.length, failed: errors.length, ...(errors.length ? { errors: errors.slice(0, 5) } : {}) };
+        if (decision.webhook) {
+            const res = await fetch(`${decision.webhook}?wait=true`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ content: message, allowed_mentions: { parse: [] } }),
+            });
+            if (!res.ok) throw new Error(`Webhook thông báo lỗi HTTP ${res.status}.`);
+            return { sent: 1, channel: 'webhook' };
+        }
+        throw new Error(decision.error);
     });
     // Mô tả lệnh đọc cùng cấu hình kinh tế/provider với web (Admin Hub → Kinh tế).
     await economy.load().catch(e => console.error('[economy] không load được khi đăng ký lệnh:', e.message));
