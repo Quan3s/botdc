@@ -1415,6 +1415,10 @@ ADMIN_API: present only if token owner is a bot admin; do not assume.</pre>
             <div id="admin-roles-list" class="mini-list"></div>
           </div>
           <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="warning"></span><span>Tài khoản đang khoá</span></h3><button id="admin-account-bans-refresh" class="btn btn-ghost btn-sm" data-i18n="admin.refresh">Làm mới</button></div>
+            <div id="admin-account-bans" class="mini-list"></div>
+          </div>
+          <div class="card">
             <div class="card-head"><h3><span class="ico" data-icon="gift"></span><span data-i18n="admin.weeklyRewards">Thưởng tuần</span></h3><button id="admin-payout-btn" class="btn btn-soft" data-i18n="admin.runPayout">Chạy trả thưởng ngay</button></div>
             <p class="muted" data-i18n="admin.weeklyRewardsDesc">Mức thưởng theo thứ hạng, cách nhau bằng dấu phẩy (top 1 đến top 10). Áp dụng kỳ trả thưởng kế tiếp.</p>
             <label><span data-i18n="admin.weeklyRewardsList">Mức thưởng (coin)</span><input id="admin-weekly-rewards" type="text" placeholder="300, 150, 75, 40, ..." autocomplete="off" /></label>
@@ -1850,6 +1854,16 @@ ADMIN_API: present only if token owner is a bot admin; do not assume.</pre>
 <div id="toasts" class="toasts"></div>
 <div id="modal-root" class="modal-root hidden"></div>
 <span id="app-version" class="hidden" data-version="0" aria-hidden="true"></span>
+
+<!-- Overlay khoá tài khoản: không nút tắt, chỉ lý do + đếm ngược + kiểm tra lại. -->
+<div id="account-lock-overlay" class="block-overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="account-lock-title">
+  <div class="block-box">
+    <h3 id="account-lock-title">Tài khoản đã bị khoá</h3>
+    <p class="muted" id="account-lock-reason"></p>
+    <p id="account-lock-remaining" class="lock-countdown"></p>
+    <button id="account-lock-recheck" class="btn btn-primary" type="button"><span class="ico" data-icon="refresh"></span><span>Kiểm tra lại</span></button>
+  </div>
+</div>
 
 <!-- Overlay chặn adblock: không có nút tắt/ẩn, chỉ kiểm tra lại. -->
 <div id="adblock-overlay" class="block-overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="adblock-overlay-title">

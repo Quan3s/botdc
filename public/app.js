@@ -700,6 +700,7 @@ async function api(path, options = {}) {
     err.data = data || {};
     err.status = res.status;
     if (data && data.captchaProofRequired) acapchaProof = '';
+    if (data && data.accountLocked) showAccountLock({ locked: true, until: data.until, reason: data.reason });
     throw err;
   }
   return data;
@@ -1428,6 +1429,7 @@ function loadAdminPanel(name) {
     loadAdminUsers().catch(() => {});
     loadAdminWeeklyRewards().catch(() => {});
     loadAdminRoles().catch(() => {});
+    loadAdminAccountBans().catch(() => {});
   } else if (name === 'products') loadAdminItems().catch(() => {});
   else if (name === 'plugins') loadAdminPlugins().catch(() => {});
   else if (name === 'services') {
@@ -4736,6 +4738,31 @@ function bindUserPicker(input) {
 
 $$('[data-user-picker]').forEach(bindUserPicker);
 
+// ==================== ADMIN: TÀI KHOẢN ĐANG KHOÁ ====================
+async function loadAdminAccountBans() {
+  const root = $('#admin-account-bans');
+  if (!root) return;
+  try {
+    const data = await api('/api/admin/account-bans');
+    const rows = data.locks || [];
+    root.innerHTML = rows.length ? rows.map(r => `
+      <div class="mini-row">
+        <span><b>${esc(r.key)}</b><br /><small class="muted">${esc(r.reason || 'Không có lý do')} · ${r.until ? new Date(r.until).toLocaleString('vi-VN') : 'vĩnh viễn'}</small></span>
+        <button class="btn btn-soft btn-sm" data-account-unlock="${esc(r.key)}">Mở khoá</button>
+      </div>`).join('') : `<div class="empty">Không có tài khoản nào bị khoá.</div>`;
+    $$('[data-account-unlock]', root).forEach(btn => btn.addEventListener('click', async () => {
+      try {
+        await api(`/api/admin/account-bans/${encodeURIComponent(btn.dataset.accountUnlock)}/unlock`, { method: 'POST' });
+        toast('Đã mở khoá.');
+        loadAdminAccountBans();
+      } catch (err) { toast(err.message, 'error'); }
+    }));
+  } catch (err) {
+    root.innerHTML = `<div class="empty">${esc(err.message)}</div>`;
+  }
+}
+$('#admin-account-bans-refresh')?.addEventListener('click', loadAdminAccountBans);
+
 // ==================== ROLE QUẢN LÝ (chỉ admin thật gán) ====================
 let adminRolesCache = [];
 let adminRolesRegistry = {};
@@ -6489,6 +6516,51 @@ setInterval(() => {
 }, 2000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkAppVersion(); });
 
+// ==================== KHOÁ TÀI KHOẢN ====================
+let accountLockTimer = null;
+
+function formatLockRemaining(ms) {
+  if (ms === Infinity) return 'vĩnh viễn';
+  const total = Math.max(0, Number(ms) || 0);
+  const days = Math.floor(total / 86400000);
+  const hours = Math.floor((total % 86400000) / 3600000);
+  const minutes = Math.floor((total % 3600000) / 60000);
+  const seconds = Math.floor((total % 60000) / 1000);
+  return [days && `${days} ngày`, hours && `${hours} giờ`, minutes && `${minutes} phút`, seconds && `${seconds} giây`]
+    .filter(Boolean).join(' ') || 'vài giây';
+}
+
+/** Overlay khoá: không có nút tắt; tự ẩn khi hết hạn. */
+function showAccountLock(info) {
+  const overlay = $('#account-lock-overlay');
+  if (!overlay) return;
+  if (!info || !info.locked) {
+    overlay.classList.add('hidden');
+    if (accountLockTimer) { clearInterval(accountLockTimer); accountLockTimer = null; }
+    return;
+  }
+  setText('#account-lock-reason', info.reason ? `Lý do: ${info.reason}` : 'Không có lý do.');
+  overlay.classList.remove('hidden');
+  const until = Number(info.until) || 0;
+  const render = () => {
+    const remaining = until ? Math.max(0, until - Date.now()) : Infinity;
+    setText('#account-lock-remaining', remaining === Infinity ? 'Thời gian khoá: vĩnh viễn' : `Còn lại: ${formatLockRemaining(remaining)}`);
+    if (until && remaining <= 0) showAccountLock({ locked: false });
+  };
+  render();
+  if (accountLockTimer) clearInterval(accountLockTimer);
+  if (until) accountLockTimer = setInterval(render, 1000);
+}
+
+async function checkAccountLock() {
+  try {
+    const res = await fetch('/api/account/lock', { credentials: 'same-origin' });
+    if (!res.ok) return;
+    showAccountLock(await res.json());
+  } catch (e) { /* lỗi mạng: giữ trạng thái hiện tại */ }
+}
+$('#account-lock-recheck')?.addEventListener('click', checkAccountLock);
+
 // ==================== QUẢNG CÁO / ADBLOCK ====================
 /** Chèn HTML ad của admin và chạy lại thẻ script (tag HilltopAds thường có script). */
 function injectAdHtml(container, html) {
@@ -6625,6 +6697,7 @@ $('#admin-ads-default-btn')?.addEventListener('click', () => {
 // Tự kiểm tra adblock định kỳ.
 checkAdblock();
 setInterval(checkAdblock, 5000);
+checkAccountLock();
 
 // ==================== INIT ====================
 (async function init() {

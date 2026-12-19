@@ -24,6 +24,7 @@ const userSearch = require('./user-search');
 const autobuy = require('./autobuy');
 const hostIp = require('./host-ip');
 const giftcodeLimits = require('./giftcode-limits');
+const accountBans = require('./account-bans');
 const ads = require('./ads');
 const { generateUniqueLinkToken, nextVnMidnightIso, randomId, hashPassword, sha256, LINK_TOKEN_TTL_MS } = require('./utils');
 
@@ -725,6 +726,8 @@ async function processTempBans() {
                 if (entry.until > now - 60 * 60 * 1000) { keep.push(entry); continue; }
             }
         }
+        // Hết ban tạm: dọn luôn khoá tài khoản (isLocked cũng tự coi là hết hạn).
+        await accountBans.unlockIdentity(entry.userId).catch(() => {});
     }
     await writeTempBans(keep);
 }
@@ -1052,7 +1055,12 @@ async function updateLeaderboard() {
 }
 
 client.on('shardResume', (id, r) => { console.log(`[BOT] Shard ${id} resume OK (${r} events).`); });
-client.on('messageCreate', (message) => {
+client.on('messageCreate', async (message) => {
+    // User bị khoá: bỏ qua tin nhắn, không xử lý/không phản hồi.
+    if (message.author && !message.author.bot) {
+        const lockInfo = await accountBans.findLockForDiscord(message.author.id).catch(() => null);
+        if (lockInfo) return;
+    }
     hook('bot:message', {
         id: message.id, authorId: message.author && message.author.id,
         channelId: message.channelId, guildId: message.guildId,
@@ -1889,7 +1897,31 @@ async function handleAutocomplete(interaction) {
     }
 }
 
+/** "2 ngày 3 giờ 5 phút" cho thông báo khoá tài khoản. */
+function formatLockRemaining(ms) {
+    if (ms === Infinity) return 'vĩnh viễn';
+    const total = Math.max(0, Number(ms) || 0);
+    const days = Math.floor(total / 86400000);
+    const hours = Math.floor((total % 86400000) / 3600000);
+    const minutes = Math.ceil((total % 3600000) / 60000);
+    return [days && `${days} ngày`, hours && `${hours} giờ`, minutes && `${minutes} phút`]
+        .filter(Boolean).join(' ') || 'vài giây';
+}
+
 async function handleInteractionInner(interaction) {
+    // Tài khoản bị khoá (ban/tempban): chặn mọi interaction, chỉ báo thời gian còn lại.
+    if (interaction.user) {
+        const lockInfo = await accountBans.findLockForDiscord(interaction.user.id).catch(() => null);
+        if (lockInfo) {
+            if (interaction.isAutocomplete && interaction.isAutocomplete()) {
+                return interaction.respond([]).catch(() => {});
+            }
+            return interaction.reply({
+                content: `Tài khoản đã bị khoá, vui lòng đợi ${formatLockRemaining(lockInfo.remainingMs)}.`,
+                flags: MessageFlags.Ephemeral,
+            }).catch(() => {});
+        }
+    }
     if (interaction.isAutocomplete && interaction.isAutocomplete()) return handleAutocomplete(interaction);
     if (interaction.isModalSubmit() && interaction.customId.startsWith('buycloud:')) return handleBuycloudModal(interaction);
     if (interaction.isButton() && interaction.customId.startsWith('reg:')) return handleRegButton(interaction);
@@ -3256,7 +3288,8 @@ async function handleInteractionInner(interaction) {
                 await interaction.guild.members.unban(targetId, `${reason} · bởi ${actor}`.slice(0, 500));
                 const left = (await readTempBans()).filter(x => !(x.guildId === interaction.guild.id && x.userId === targetId));
                 await writeTempBans(left);
-                return interaction.editReply({ content: `✅ Đã bỏ ban <@${targetId}>.\n📝 Lý do: ${reason}` });
+                await accountBans.unlockIdentity(targetId);
+                return interaction.editReply({ content: `✅ Đã bỏ ban <@${targetId}>.\n📝 Lý do: ${reason}\n🔓 Tài khoản: đã mở khoá.` });
             }
 
             if (interaction.commandName === 'tban') {
@@ -3265,7 +3298,8 @@ async function handleInteractionInner(interaction) {
                 await interaction.guild.members.ban(targetId, { reason: `${reason} · tban ${duration.label} · bởi ${actor}`.slice(0, 500) });
                 const until = Date.now() + duration.ms;
                 await addTempBan(interaction.guild.id, targetId, until, reason, interaction.user.id);
-                return interaction.editReply({ content: `✅ Đã ban tạm <@${targetId}> trong **${duration.label}**.\n📝 Lý do: ${reason}\n⏰ Hết hạn: <t:${Math.floor(until / 1000)}:f>` });
+                await accountBans.lockIdentity(targetId, until, reason, actor);
+                return interaction.editReply({ content: `✅ Đã ban tạm <@${targetId}> trong **${duration.label}**.\n📝 Lý do: ${reason}\n⏰ Hết hạn: <t:${Math.floor(until / 1000)}:f>\n🔒 Tài khoản: khoá đến hết thời hạn.` });
             }
 
             const days = interaction.options.getInteger('xoa_tin_nhan') || 0;
@@ -3273,7 +3307,8 @@ async function handleInteractionInner(interaction) {
                 reason: `${reason} · bởi ${actor}`.slice(0, 500),
                 deleteMessageSeconds: days * 24 * 60 * 60,
             });
-            return interaction.editReply({ content: `✅ Đã ban <@${targetId}>${days ? ` và xoá tin nhắn ${days} ngày` : ''}.\n📝 Lý do: ${reason}` });
+            await accountBans.lockIdentity(targetId, null, reason, actor);
+            return interaction.editReply({ content: `✅ Đã ban <@${targetId}>${days ? ` và xoá tin nhắn ${days} ngày` : ''}.\n📝 Lý do: ${reason}\n🔒 Tài khoản: khoá vĩnh viễn.` });
         } catch (error) {
             return interaction.editReply({ content: `❌ Không thực hiện được: ${error.message}`.slice(0, 1900) });
         }

@@ -37,6 +37,7 @@ const manager = require('./manager');
 const passwordReset = require('./password-reset');
 const discordOAuth = require('./discord-oauth');
 const giftcodeLimits = require('./giftcode-limits');
+const accountBans = require('./account-bans');
 const hostIp = require('./host-ip');
 const ads = require('./ads');
 const { getTodayString, nextVnMidnightIso, generateUniqueLinkToken, sha256, randomId, hashPassword, verifyPassword } = require('./utils');
@@ -599,6 +600,37 @@ router.use(ah(async (req, res, next) => {
         }
     }
     next();
+}));
+
+// ==================== KHOÁ TÀI KHOẢN (ban/tempban) ====================
+// Chặn mọi API khi tài khoản bị khoá, trừ đúng route xem thông báo khoá.
+// Static assets không đi qua router API nên vẫn tải được để hiện popup.
+const ACCOUNT_LOCK_EXEMPT = [/^\/api\/account\/lock$/];
+router.use(ah(async (req, res, next) => {
+    if (!req.webUser) return next();
+    const routePath = String(req.path || '');
+    if (ACCOUNT_LOCK_EXEMPT.some(re => re.test(routePath))) return next();
+    const info = await accountBans.findLock([req.webUser.id, req.webUser.discord_id]);
+    if (!info) return next();
+    return res.status(403).json({
+        error: 'Tài khoản đã bị khoá.',
+        accountLocked: true,
+        until: info.until,
+        reason: info.reason,
+        remainingMs: info.remainingMs,
+    });
+}));
+
+/** Thông tin khoá để popup hiển thị đếm ngược và kiểm tra lại. */
+router.get('/api/account/lock', ah(async (req, res) => {
+    if (!req.webUser) return res.status(401).json({ error: 'Bạn cần đăng nhập.' });
+    const info = await accountBans.findLock([req.webUser.id, req.webUser.discord_id]);
+    res.json({
+        locked: !!info,
+        until: info ? info.until : null,
+        reason: info ? info.reason : '',
+        remainingMs: info ? info.remainingMs : 0,
+    });
 }));
 
 // ==================== CAPTCHA PROOF (DPoP-like) ====================
@@ -3357,6 +3389,17 @@ router.get('/api/admin/user-search', ah(async (req, res) => {
     const results = userSearch.rankCandidates(raw, merged, 20)
         .map(({ id, kind, label, sub, score, webUserId, username, discordId }) => ({ id, kind, label, sub, score, webUserId, username, discordId }));
     res.json({ results, q: raw });
+}));
+
+// ==================== ADMIN: TÀI KHOẢN ĐANG KHOÁ ====================
+router.get('/api/admin/account-bans', requireAdmin, ah(async (req, res) => {
+    res.json({ locks: await accountBans.listActive() });
+}));
+
+router.post('/api/admin/account-bans/:key/unlock', requireAdmin, ah(async (req, res) => {
+    const removed = await accountBans.unlock(req.params.key);
+    hook('web:admin:account-unlock', { key: req.params.key, removed, by: req.webUser.id });
+    res.json({ ok: true, removed });
 }));
 
 // ==================== ADMIN: ROLE QUẢN LÝ ====================
