@@ -3354,8 +3354,8 @@ $$('[data-meows]').forEach(btn => btn.addEventListener('click', async () => {
 $$('[data-autobuy]').forEach(btn => btn.addEventListener('click', async () => {
   const provider = btn.dataset.autobuy;
   const box = $('#meows-result');
-  const economyKey = provider === 'vm' ? 'VM' : provider === 'vs' ? 'VSA' : 'UMO';
-  const name = provider === 'vm' ? 'VMOS' : provider === 'vs' ? 'VSPhone' : 'UmoCloud';
+  const economyKey = provider === 'vm' ? 'VM' : provider === 'vs' ? 'VSA' : provider === 'bb' ? 'BB' : 'UMO';
+  const name = provider === 'vm' ? 'VMOS' : provider === 'vs' ? 'VSPhone' : provider === 'bb' ? 'BBCloud' : 'UmoCloud';
   const cost = Number((state.deviceCosts || {})[economyKey]) || (provider === 'vm' ? 60 : 150);
   if (!window.confirm(t('device.confirmQuick', { name, cost: num(cost) }))) return;
   btn.disabled = true;
@@ -3734,6 +3734,11 @@ function withdrawPreview() {
 function renderWithdrawConfig() {
   const config = withdrawState.config || {};
   setText('#withdraw-balance', `${num(config.balance)} xu`);
+  // Admin không được rút tiền (server vẫn chặn, đây chỉ là UI).
+  const adminUser = !!(state.user && state.user.isAdmin);
+  $('#withdraw-admin-note')?.classList.toggle('hidden', !adminUser);
+  const submit = $('#withdraw-submit');
+  if (submit) submit.disabled = adminUser;
   const root = $('#withdraw-denoms');
   if (root) {
     root.innerHTML = (config.denominations || []).map(v => `
@@ -3818,34 +3823,56 @@ function renderAdminWithdrawDenoms(list) {
   }));
 }
 
-function renderAdminWithdrawRequests(rows) {
-  const root = $('#admin-withdraw-requests');
-  if (!root) return;
-  root.innerHTML = rows.length ? rows.map(r => `
+/** 1 dòng yêu cầu rút: pending có nút Done/Từ chối, đã xong chỉ hiện trạng thái + thời gian. */
+function adminWithdrawRow(r) {
+  const done = r.status !== 'pending';
+  const at = r.status === 'paid' ? (r.paidAt || r.createdAt)
+    : r.status === 'rejected' ? (r.rejectedAt || r.createdAt)
+      : r.createdAt;
+  return `
     <div class="mini-row">
       <span><b>${esc(r.username || r.userId || '')}</b> · ${esc(r.email || '')}<br />
-        <small class="muted">${Number(r.amountVnd || 0).toLocaleString('vi-VN')}đ · ${num(r.coins)} coin · ${esc(String(r.createdAt || '').slice(0, 10))}</small></span>
+        <small class="muted">${Number(r.amountVnd || 0).toLocaleString('vi-VN')}đ · ${num(r.coins)} coin · ${esc(String(at || '').slice(0, 16).replace('T', ' '))}</small></span>
       <span><span class="pill">${esc(t(`withdraw.status.${r.status || 'pending'}`))}</span>
-      ${r.status === 'pending' ? `
-        <button class="btn btn-soft btn-sm" data-withdraw-paid="${esc(r.id)}">${esc(t('admin.withdrawPaid'))}</button>
-        <button class="btn btn-danger btn-sm" data-withdraw-reject="${esc(r.id)}">${esc(t('admin.withdrawReject'))}</button>` : ''}
+      ${done ? '' : `
+        <button type="button" class="btn btn-soft btn-sm" data-withdraw-paid="${esc(r.id)}">${esc(t('admin.withdrawDone'))}</button>
+        <button type="button" class="btn btn-danger btn-sm" data-withdraw-reject="${esc(r.id)}">${esc(t('admin.withdrawReject'))}</button>`}
       </span>
-    </div>`).join('') : `<div class="empty">${esc(t('withdraw.noHistory'))}</div>`;
-  $$('[data-withdraw-paid]', root).forEach(btn => btn.addEventListener('click', async () => {
-    try {
-      await api(`/api/admin/withdraw/${encodeURIComponent(btn.dataset.withdrawPaid)}/paid`, { method: 'POST' });
-      toast(t('admin.withdrawPaidDone'));
-      loadAdminWithdraw();
-    } catch (err) { toast(err.message, 'error'); }
-  }));
-  $$('[data-withdraw-reject]', root).forEach(btn => btn.addEventListener('click', async () => {
-    try {
-      await api(`/api/admin/withdraw/${encodeURIComponent(btn.dataset.withdrawReject)}/reject`, { method: 'POST', body: '{}' });
-      toast(t('admin.withdrawRejectedDone'));
-      loadAdminWithdraw();
-    } catch (err) { toast(err.message, 'error'); }
-  }));
+    </div>`;
 }
+
+function renderAdminWithdrawRequests(rows) {
+  const pendingRoot = $('#admin-withdraw-requests');
+  const doneRoot = $('#admin-withdraw-done');
+  if (!pendingRoot) return;
+  const pending = (rows || []).filter(r => r.status === 'pending');
+  const done = (rows || []).filter(r => r.status !== 'pending');
+  pendingRoot.innerHTML = pending.length
+    ? pending.map(adminWithdrawRow).join('')
+    : `<div class="empty">${esc(t('admin.withdrawNoPending'))}</div>`;
+  if (doneRoot) {
+    doneRoot.innerHTML = done.length
+      ? done.map(adminWithdrawRow).join('')
+      : `<div class="empty">${esc(t('admin.withdrawNoDone'))}</div>`;
+  }
+}
+
+// Event delegation 1 lần: nút vẫn hoạt động sau mỗi lần render lại danh sách.
+$('#admin-withdraw-requests')?.addEventListener('click', async e => {
+  const paid = e.target.closest('[data-withdraw-paid]');
+  const reject = e.target.closest('[data-withdraw-reject]');
+  if (!paid && !reject) return;
+  try {
+    if (paid) {
+      await api(`/api/admin/withdraw/${encodeURIComponent(paid.dataset.withdrawPaid)}/paid`, { method: 'POST' });
+      toast(t('admin.withdrawPaidDone'));
+    } else {
+      await api(`/api/admin/withdraw/${encodeURIComponent(reject.dataset.withdrawReject)}/reject`, { method: 'POST', body: '{}' });
+      toast(t('admin.withdrawRejectedDone'));
+    }
+    await loadAdminWithdraw();
+  } catch (err) { toast(err.message, 'error'); }
+});
 
 async function saveWithdrawSettings(patch) {
   const box = $('#admin-withdraw-settings-result');
@@ -4791,6 +4818,7 @@ async function loadAdminEconomy() {
     $('#admin-cost-vsvip').value = c.deviceCosts.VSVIP;
     $('#admin-cost-vs11h').value = c.deviceCosts.VS11H;
     $('#admin-cost-umo').value = c.deviceCosts.UMO;
+    $('#admin-cost-bb').value = c.deviceCosts.BB;
     $('#admin-cost-ug').value = c.deviceCosts.UG;
     $('#admin-cost-buycloud').value = c.deviceCosts.BUYCLOUD;
     $('#admin-withdraw-rate').value = c.withdrawRate;
@@ -4828,6 +4856,7 @@ function readEconomyForm() {
       VSVIP: Math.max(1, Number($('#admin-cost-vsvip').value) || 150),
       VS11H: Math.max(1, Number($('#admin-cost-vs11h').value) || 400),
       UMO: Math.max(1, Number($('#admin-cost-umo').value) || 150),
+      BB: Math.max(1, Number($('#admin-cost-bb').value) || 150),
       UG: Math.max(1, Number($('#admin-cost-ug').value) || 490),
       BUYCLOUD: Math.max(1, Number($('#admin-cost-buycloud').value) || 10),
     },

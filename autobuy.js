@@ -5,7 +5,9 @@
  * - API key: AUTOBUY_API_KEY -> KV `autobuy_api_key` -> mặc định `sk-asynctas` (như docs).
  *   Header `x-api-key`.
  * - Claim máy: POST /claim { provider, account, claimProxies? }.
- * - Lấy account từ pool: GET /reg_vm | /reg_vs | /reg_umo (response text).
+ * - Lấy account từ pool: GET /reg_vm | /reg_vs | /reg_umo | /reg_bb (response text).
+ *   Provider `bb` (BBCloud) là provider mới thêm; README chính có thể vẫn ghi vm|vs|umo
+ *   nên phần đọc provider được xử lý linh hoạt.
  *
  * Module không tự trừ xu; web.js/server.js kiểm tra số dư và chỉ trừ khi thành công.
  */
@@ -22,7 +24,11 @@ const PROVIDER_META = Object.freeze({
     vm: Object.freeze({ label: 'VMOS Cloud', economyKey: 'VM' }),
     vs: Object.freeze({ label: 'VSPhone', economyKey: 'VSA' }),
     umo: Object.freeze({ label: 'UmoCloud', economyKey: 'UMO' }),
+    bb: Object.freeze({ label: 'BBCloud', economyKey: 'BB' }),
 });
+
+/** Endpoint pool /reg_* theo provider. */
+const POOL_PATHS = Object.freeze({ vm: '/reg_vm', vs: '/reg_vs', umo: '/reg_umo', bb: '/reg_bb' });
 
 /** Chuẩn hoá provider: vm/vs/umo, nhận thêm tên hiển thị cũ (VMOS, VSPhone, UMOCloud...). */
 function normalizeProvider(value) {
@@ -30,6 +36,7 @@ function normalizeProvider(value) {
     if (raw === 'vm' || raw === 'vmos') return 'vm';
     if (raw === 'vs' || raw === 'vsphone') return 'vs';
     if (raw === 'umo' || raw === 'umocloud' || raw === 'umo cloud') return 'umo';
+    if (raw === 'bb' || raw === 'bbcloud' || raw === 'bb cloud') return 'bb';
     return '';
 }
 
@@ -198,11 +205,11 @@ async function claim({ provider, account, claimProxies = '' } = {}) {
     }
 }
 
-/** Lấy 1 account đủ điều kiện khỏi pool qua GET /reg_vm|/reg_vs|/reg_umo. */
+/** Lấy 1 account đủ điều kiện khỏi pool qua GET /reg_* theo provider. */
 async function takeAccount(provider) {
     const p = normalizeProvider(provider);
     if (!p) return { ok: false, message: 'Provider AutoBuy không hợp lệ.' };
-    const path = p === 'vm' ? '/reg_vm' : p === 'vs' ? '/reg_vs' : '/reg_umo';
+    const path = POOL_PATHS[p];
     try {
         const res = await request(path);
         if (!res.ok) return { ok: false, status: res.status, message: parseError(res.status, res.data, res.text) };
@@ -231,6 +238,7 @@ module.exports = {
     API_KEY_KV,
     CLOUD_BUY_COST,
     PROVIDER_META,
+    POOL_PATHS,
     normalizeProvider,
     providerCost,
     cloudBuyCost,

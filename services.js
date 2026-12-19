@@ -11,7 +11,7 @@ const gistStore = require('./gist-store');
 // Dùng www: host không-www bị Cloudflare trả 403 "Just a moment..." khi gọi
 // từ server, làm mua trial trong Cloud Manager / Buy Device lỗi 403.
 const HANAMI_URL = 'https://www.hanaminikata.com/dev/buy_device_cloud';
-const CLOUD_NAMES = { UG: 'UGPhone', VM: 'VMOS', VS: 'VSPhone', UMO: 'UmoCloud' };
+const CLOUD_NAMES = { UG: 'UGPhone', VM: 'VMOS', VS: 'VSPhone', UMO: 'UmoCloud', BB: 'BBCloud' };
 
 // Chỉ cụm NÀY (xuất hiện trong JSON hoặc response) mới được coi là hết máy.
 // Mọi lỗi khác là lỗi tạm thời khi thực hiện lệnh -> gửi lại, giữ nguyên tài khoản test.
@@ -34,6 +34,7 @@ const BUY_CLOUD_BACKENDS = Object.freeze({
     VM: Object.freeze(['ctvm', 'autobuy', 'hanami']),
     VS: Object.freeze(['autobuy', 'hanami']),
     UMO: Object.freeze(['autobuy']),
+    BB: Object.freeze(['autobuy']),
 });
 
 /** Chuẩn hoá provider/backend Buy Device; null nếu provider không hỗ trợ. */

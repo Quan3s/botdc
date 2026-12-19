@@ -1164,7 +1164,8 @@ client.once('clientReady', async () => {
                     { name: 'VMOS - Hanami', value: 'VM_HANAMI' },
                     { name: 'VSPhone - AutoBuy', value: 'VS' },
                     { name: 'VSPhone - Hanami', value: 'VS_HANAMI' },
-                    { name: 'UmoCloud - AutoBuy', value: 'UMO' }
+                    { name: 'UmoCloud - AutoBuy', value: 'UMO' },
+                    { name: 'BBCloud - AutoBuy', value: 'BB' }
                 )),
         new SlashCommandBuilder().setName('asynctas').setDescription(`Mua nhanh UGPhone (${priceNow.UG} xu)`.slice(0, 100))
             .addStringOption(o => o.setName('provider').setDescription('Chọn dịch vụ').setRequired(true)
@@ -1366,6 +1367,7 @@ async function handleBuycloudModal(interaction) {
             VS: { provider: 'VS', backend: 'autobuy' },
             VS_HANAMI: { provider: 'VS', backend: 'hanami' },
             UMO: { provider: 'UMO', backend: 'autobuy' },
+            BB: { provider: 'BB', backend: 'autobuy' },
         };
         const choice = choices[cloudIdRaw];
         if (!choice) {
@@ -1434,6 +1436,7 @@ function buildRegPanel(ownerId) {
             `• UGPhone (Meows) — ${prices.UG} xu`,
             `• VSPhone (AutoBuy) — ${prices.VSA || 150} xu`,
             `• UmoCloud (AutoBuy) — ${prices.UMO} xu`,
+            `• BBCloud (AutoBuy) — ${prices.BB || 150} xu`,
             '',
             '💰 Chỉ trừ xu khi tạo thành công.',
             '',
@@ -1462,10 +1465,14 @@ function buildRegPanel(ownerId) {
         regButton(`reg:vsphone:${ownerId}`, `VSPhone · ${prices.VSA || 150} xu`, ButtonStyle.Primary, 'REG_EMOJI_VSVIP', '💎', false),
         regButton(`reg:umo:${ownerId}`, `UmoCloud · ${prices.UMO} xu`, ButtonStyle.Primary, 'REG_EMOJI_UMO', '☁️', false)
     );
+    // BBCloud thêm sau nên để hàng riêng (mỗi ActionRow tối đa 5 nút).
+    const bbRow = new ActionRowBuilder().addComponents(
+        regButton(`reg:bb:${ownerId}`, `BBCloud · ${prices.BB || 150} xu`, ButtonStyle.Primary, 'REG_EMOJI_BB', '☁️', false)
+    );
     const freeRow = new ActionRowBuilder().addComponents(
         regButton(`reg:vmos-free:${ownerId}`, 'VMOS Free · 0 xu', ButtonStyle.Secondary, 'REG_EMOJI_VMOS', '🌐', false)
     );
-    return { embeds: [main, ugEmbed, vsEmbed], components: [paidRow, freeRow] };
+    return { embeds: [main, ugEmbed, vsEmbed], components: [paidRow, bbRow, freeRow] };
 }
 
 // Lưu tài khoản tạm vào KV để nút "Copy" gửi lại đúng nội dung (có thể thêm nút copy phụ).
@@ -1669,6 +1676,7 @@ async function handleRegButton(interaction) {
         else if (service === 'meows-vs11h') await buyMeowsForUser(interaction, userId, 'VS11H');
         else if (service === 'vsphone') await regAutobuyAccount(interaction, userId, 'vs');
         else if (service === 'umo') await regAutobuyAccount(interaction, userId, 'umo');
+        else if (service === 'bb') await regAutobuyAccount(interaction, userId, 'bb');
         else await interaction.editReply({ content: '🚧 Dịch vụ này sắp có.' });
         const prices = economy.snapshot().deviceCosts;
         const regCost = service === 'vmos' ? prices.VM
@@ -1678,7 +1686,8 @@ async function handleRegButton(interaction) {
                         : service === 'meows-vs11h' ? prices.VS11H
                             : service === 'vsphone' ? autobuy.providerCost('vs', prices)
                                 : service === 'umo' ? autobuy.providerCost('umo', prices)
-                                    : service === 'meows-umo' ? prices.UMO : prices.VM;
+                                    : service === 'bb' ? autobuy.providerCost('bb', prices)
+                                        : service === 'meows-umo' ? prices.UMO : prices.VM;
         hook('bot:device:reg', { service, userId, cost: regCost });
     } catch (error) {
         console.error(`[reg:${service}] lỗi:`, error, error.cause);

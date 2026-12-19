@@ -120,8 +120,11 @@ function pendingUsers(requests) {
  * Tạo yêu cầu: validate -> giữ coin ngay -> lưu pending.
  * Ném lỗi tiếng Việt khi không hợp lệ; hoàn coin nếu lưu thất bại.
  */
-async function createRequest({ webUser, userKey, amountVnd, email } = {}) {
+async function createRequest({ webUser, userKey, amountVnd, email, isAdmin = false } = {}) {
     if (!webUser) throw new Error('Bạn cần đăng nhập.');
+    // Admin (env ADMIN_DISCORD_ID hoặc được cấp qua /op) không được rút tiền.
+    // Cờ do web.js tính từ isDiscordAdmin; chặn ở đây để không chỉ ẩn UI.
+    if (isAdmin) throw new Error('Tài khoản admin không được tạo yêu cầu rút tiền.');
     const mail = normalizeEmail(email);
     if (!validEmail(mail)) throw new Error('Email không hợp lệ.');
     const vnd = Math.floor(Number(amountVnd) || 0);

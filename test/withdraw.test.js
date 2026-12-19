@@ -10,6 +10,7 @@ process.env.LOCAL_DB_FILE = TMP_DB;
 
 const withdraw = require('../withdraw');
 const db = require('../database');
+const web = require('../web');
 
 after(() => {
     try { fs.rmSync(TMP_DB, { force: true }); } catch (e) { /* ignore */ }
@@ -140,4 +141,47 @@ test('mệnh giá: lưu danh sách hợp lệ, lọc < 50.000đ và bỏ trùng'
     assert.deepEqual(saved, [50000, 100000]);
     assert.deepEqual(await withdraw.getDenominations(), [50000, 100000]);
     await assert.rejects(() => withdraw.setDenominations([10000, 20000]), /ít nhất 1 mệnh giá/);
+});
+
+test('chặn admin rút tiền: cả admin env và admin /op', async () => {
+    await resetWithdraw();
+    process.env.ADMIN_DISCORD_ID = '900000000000000001';
+    try {
+        await db.addAdmin('800000000000000002', 'test');
+        assert.equal(await web.isDiscordAdmin('900000000000000001'), true); // env
+        assert.equal(await web.isDiscordAdmin('800000000000000002'), true); // /op
+
+        await fund('admin-1', 100000);
+        await assert.rejects(
+            () => withdraw.createRequest({
+                webUser: user('admin-1'), userKey: key('admin-1'),
+                amountVnd: 50000, email: 'a@b.com', isAdmin: true,
+            }),
+            /admin không được/,
+        );
+        assert.equal(await db.getCoins(key('admin-1')), 100000, 'admin bị chặn thì không trừ coin');
+
+        // User thường vẫn tạo được trong cùng điều kiện.
+        await fund('normal', 100000);
+        const normal = await withdraw.createRequest({
+            webUser: user('normal'), userKey: key('normal'),
+            amountVnd: 50000, email: 'a@b.com', isAdmin: false,
+        });
+        assert.equal(normal.request.status, 'pending');
+    } finally {
+        delete process.env.ADMIN_DISCORD_ID;
+    }
+});
+
+test('markPaid: yêu cầu rời danh sách chờ sang trạng thái done', async () => {
+    await resetWithdraw();
+    await fund('done-1', 60000);
+    const { request } = await withdraw.createRequest({
+        webUser: user('done-1'), userKey: key('done-1'), amountVnd: 50000, email: 'a@b.com',
+    });
+    const paid = await withdraw.markPaid(request.id, 'admin-3');
+    assert.equal(paid.status, 'paid');
+    assert.ok(paid.paidAt);
+    const rows = await withdraw.listRequests();
+    assert.equal(rows.find(r => r.id === request.id).status, 'paid');
 });

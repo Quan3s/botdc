@@ -1367,6 +1367,8 @@ router.post('/api/withdraw/request', requireAuth, ah(async (req, res) => {
             userKey: balanceKey(req.webUser),
             amountVnd: req.body.amountVnd,
             email: req.body.email,
+            // Chặn cả admin env lẫn admin cấp qua /op.
+            isAdmin: await isDiscordAdmin(req.webUser.discord_id),
         });
         hook('web:withdraw:request', {
             id: result.request.id, userId: req.webUser.id,

@@ -119,3 +119,45 @@ test('takeAccount: HTTP 503 trả lỗi pool, không ném', async () => {
         global.fetch = original;
     }
 });
+
+test('provider bb: mapping, giá mặc định 150 và endpoint /reg_bb', async () => {
+    assert.equal(autobuy.normalizeProvider('bb'), 'bb');
+    assert.equal(autobuy.normalizeProvider('BBCloud'), 'bb');
+    assert.equal(autobuy.PROVIDER_META.bb.label, 'BBCloud');
+    assert.equal(autobuy.POOL_PATHS.bb, '/reg_bb');
+    assert.equal(autobuy.providerCost('bb', {}), 150);
+    assert.equal(autobuy.providerCost('bb', { BB: 175 }), 175);
+
+    const calls = [];
+    const original = global.fetch;
+    global.fetch = async url => {
+        calls.push(String(url));
+        return new Response('bb@example.com|pass-bb', { status: 200 });
+    };
+    try {
+        const result = await autobuy.takeAccount('bb');
+        assert.equal(calls[0], `${autobuy.DEFAULT_URL}/reg_bb`);
+        assert.equal(result.ok, true);
+        assert.equal(result.account, 'bb@example.com');
+        assert.equal(result.password, 'pass-bb');
+    } finally {
+        global.fetch = original;
+    }
+});
+
+test('provider bb: JSON lỗi pool không làm hỏng luồng provider khác', async () => {
+    const original = global.fetch;
+    global.fetch = async url => String(url).endsWith('/reg_bb')
+        ? new Response('{"ok":false,"error":"pool bb chưa có account đủ điều kiện"}', { status: 503 })
+        : new Response('vs@example.com|pass-vs', { status: 200 });
+    try {
+        const bb = await autobuy.takeAccount('bb');
+        assert.equal(bb.ok, false);
+        assert.match(bb.message, /pool chưa có account/);
+        const vs = await autobuy.takeAccount('vs');
+        assert.equal(vs.ok, true);
+        assert.equal(vs.account, 'vs@example.com');
+    } finally {
+        global.fetch = original;
+    }
+});
