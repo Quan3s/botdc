@@ -5759,8 +5759,117 @@ async function runAdminTerminal() {
   }
 }
 
+// ==================== ADMIN TERMINAL: GỢI Ý USER ====================
+// Chỉ thay token cuối (vd "op " + chọn = "op 123..."), không thay cả dòng lệnh.
+const terminalSuggest = { items: [], active: -1, open: false, timer: null, seq: 0, dropdown: null };
+
+function terminalSuggestClose() {
+  terminalSuggest.open = false;
+  terminalSuggest.items = [];
+  terminalSuggest.active = -1;
+  if (terminalSuggest.dropdown) {
+    terminalSuggest.dropdown.classList.add('hidden');
+    terminalSuggest.dropdown.innerHTML = '';
+  }
+}
+
+function terminalSuggestRender() {
+  const box = terminalSuggest.dropdown;
+  if (!box) return;
+  if (!terminalSuggest.items.length) {
+    box.innerHTML = `<div class="user-picker-empty">${esc(t('admin.noPending'))}</div>`;
+  } else {
+    box.innerHTML = terminalSuggest.items.map((item, i) => `
+      <div class="user-picker-item${i === terminalSuggest.active ? ' active' : ''}" data-index="${i}">
+        <span class="user-picker-avatar">${esc(String(item.label || '?').slice(0, 1).toUpperCase())}</span>
+        <span class="user-picker-text"><b>${esc(item.label || '')}</b><small>${esc(item.sub || '')}</small></span>
+        <span class="user-picker-meta"><code>${esc(item.id)}</code></span>
+      </div>`).join('');
+    $$('.user-picker-item', box).forEach(el => el.addEventListener('mousedown', e => {
+      e.preventDefault();
+      const item = terminalSuggest.items[Number(el.dataset.index)];
+      if (item) terminalSuggestApply(item.id);
+    }));
+  }
+  box.classList.remove('hidden');
+  const activeEl = box.querySelector('.user-picker-item.active');
+  if (activeEl && activeEl.scrollIntoView) activeEl.scrollIntoView({ block: 'nearest' });
+}
+
+function terminalSuggestApply(id) {
+  const input = $('#admin-terminal-cmd');
+  if (!input || !window.ASYNCTAS_TERMINAL_TOKEN) return;
+  input.value = window.ASYNCTAS_TERMINAL_TOKEN.applyTerminalTarget(input.value, id);
+  terminalSuggestClose();
+  input.focus();
+}
+
+async function terminalSuggestSearch() {
+  const input = $('#admin-terminal-cmd');
+  if (!input || !terminalSuggest.dropdown || !window.ASYNCTAS_TERMINAL_TOKEN) return;
+  const parsed = window.ASYNCTAS_TERMINAL_TOKEN.parseTerminalTarget(input.value);
+  if (!parsed) { terminalSuggestClose(); return; }
+  const seq = ++terminalSuggest.seq;
+  try {
+    // Không strip ký tự đặc biệt: encode nguyên token gửi API.
+    const data = await api(`/api/admin/user-search?q=${encodeURIComponent(parsed.token)}`);
+    if (seq !== terminalSuggest.seq) return; // bỏ kết quả của lần gõ trước
+    terminalSuggest.items = (data.results || []).slice(0, 10);
+    terminalSuggest.active = terminalSuggest.items.length ? 0 : -1;
+    terminalSuggest.open = true;
+    terminalSuggestRender();
+  } catch (e) {
+    if (seq === terminalSuggest.seq) terminalSuggestClose();
+  }
+}
+
+/** Xử lý phím khi dropdown mở; true = đã xử lý (không chạy lệnh). */
+function terminalSuggestKey(e) {
+  if (!terminalSuggest.open) return false;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (!terminalSuggest.items.length) return true;
+    terminalSuggest.active = (terminalSuggest.active + (e.key === 'ArrowDown' ? 1 : -1) + terminalSuggest.items.length) % terminalSuggest.items.length;
+    terminalSuggestRender();
+    return true;
+  }
+  if (e.key === 'Enter') {
+    const item = terminalSuggest.items[terminalSuggest.active];
+    if (item) {
+      e.preventDefault();
+      terminalSuggestApply(item.id);
+      return true;
+    }
+    terminalSuggestClose();
+    return false; // không có gợi ý: Enter chạy lệnh như cũ
+  }
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    terminalSuggestClose();
+    return true;
+  }
+  return false;
+}
+
+(function bindTerminalSuggest() {
+  const input = $('#admin-terminal-cmd');
+  if (!input || !input.parentElement) return;
+  const dropdown = document.createElement('div');
+  dropdown.className = 'user-picker-dropdown hidden';
+  input.parentElement.classList.add('user-picker-host');
+  input.parentElement.appendChild(dropdown);
+  terminalSuggest.dropdown = dropdown;
+  input.addEventListener('input', () => {
+    clearTimeout(terminalSuggest.timer);
+    terminalSuggest.timer = setTimeout(terminalSuggestSearch, 250);
+  });
+  input.addEventListener('blur', () => setTimeout(() => { if (terminalSuggest.open) terminalSuggestClose(); }, 150));
+})();
+
 $('#admin-terminal-run').addEventListener('click', runAdminTerminal);
 $('#admin-terminal-cmd').addEventListener('keydown', e => {
+  // Dropdown đang mở thì ưu tiên chọn gợi ý; đóng rồi Enter mới chạy lệnh.
+  if (terminalSuggestKey(e)) return;
   if (e.key === 'Enter') { e.preventDefault(); runAdminTerminal(); }
 });
 $('#admin-terminal-clear').addEventListener('click', () => { $('#admin-terminal-output').textContent = ''; });
