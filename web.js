@@ -38,6 +38,7 @@ const passwordReset = require('./password-reset');
 const discordOAuth = require('./discord-oauth');
 const giftcodeLimits = require('./giftcode-limits');
 const accountBans = require('./account-bans');
+const bypass = require('./bypass');
 const hostIp = require('./host-ip');
 const ads = require('./ads');
 const { getTodayString, nextVnMidnightIso, generateUniqueLinkToken, sha256, randomId, hashPassword, verifyPassword } = require('./utils');
@@ -1531,6 +1532,57 @@ router.post('/api/transfers', requireAuth, ah(async (req, res) => {
 router.get('/api/transfers', requireAuth, ah(async (req, res) => {
     const list = await db.getTransfersByUser(req.webUser.id, 50);
     res.json({ transfers: list });
+}));
+
+// ==================== BYPASS LINK ====================
+router.get('/api/bypass/config', requireAuth, ah(async (req, res) => {
+    res.json({
+        providers: bypass.PROVIDERS.map(p => ({ id: p.id, label: p.label, needsUrl: p.needsUrl })),
+        cost: economy.snapshot().deviceCosts.BYPASS || 10,
+        balance: await db.getCoins(balanceKey(req.webUser)),
+    });
+}));
+
+/** Liệt kê provider cho Developer API (token cũng gọi được). */
+router.get('/api/bypass/providers', requireAuth, ah(async (req, res) => {
+    res.json({
+        providers: bypass.PROVIDERS.map(p => ({ id: p.id, label: p.label, needsUrl: p.needsUrl })),
+        cost: economy.snapshot().deviceCosts.BYPASS || 10,
+    });
+}));
+
+router.post('/api/bypass', requireAuth, ah(async (req, res) => {
+    const ip = req.ip || 'unknown';
+    // Rate limit nhẹ theo IP + user.
+    if (!rateLimit(`bypass:ip:${ip}`, 20, 60 * 1000) || !rateLimit(`bypass:user:${req.webUser.id}`, 10, 60 * 1000)) {
+        return res.status(429).json({ error: 'Quá nhiều lần bypass, vui lòng đợi.' });
+    }
+    const provider = String(req.body.provider || '').trim().toLowerCase();
+    const targetUrl = String(req.body.url || '').trim();
+    const entry = bypass.findProvider(provider);
+    if (!entry) return res.status(400).json({ error: 'Provider bypass không hợp lệ.' });
+
+    const cost = economy.snapshot().deviceCosts.BYPASS || 10;
+    const result = await bypass.bypassAndCharge({
+        provider, url: targetUrl, userKey: balanceKey(req.webUser), cost,
+    });
+    if (!result.ok) return res.status(400).json({ error: result.error || 'Bypass thất bại.', balance: result.balance });
+
+    // Lưu lịch sử mua (lỗi lịch sử không làm hỏng kết quả đã trả).
+    try {
+        await recordDevicePurchase(req.webUser, {
+            itemId: `bypass-${entry.id}`,
+            itemName: `Bypass ${entry.label}`,
+            price: result.cost,
+            accounts: result.text || result.url || '',
+        });
+    } catch (e) { console.error('[bypass] không ghi được lịch sử:', e.message); }
+    hook('web:bypass', { userId: req.webUser.id, provider: entry.id, cost: result.cost });
+    // Chỉ trả text/link an toàn, không trả raw (có thể chứa HTML).
+    res.json({
+        ok: true, provider: entry.id, text: result.text,
+        url: result.url || null, cost: result.cost, newBalance: result.newBalance,
+    });
 }));
 
 // ==================== DONATE (trong mục Chuyển tiền) ====================

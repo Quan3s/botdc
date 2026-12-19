@@ -1493,7 +1493,7 @@ const VIEW_TITLE_KEYS = {
   buydevice: 'nav.buydevice', cloudstatus: 'nav.cloudstatus', 'cloud-manager': 'nav.cloudManager', tasks: 'nav.tasks',
   'dev_api': 'nav.devApi',
   google: 'nav.google',
-  giftcode: 'nav.giftcode', invite: 'nav.invite', topup: 'nav.topup', withdraw: 'nav.withdraw',
+  giftcode: 'nav.giftcode', invite: 'nav.invite', topup: 'nav.topup', withdraw: 'nav.withdraw', bypass: 'nav.bypass',
   leaderboard: 'lb.coins', 'topup-leaderboard': 'nav.topupLeaderboard',
   'invite-leaderboard': 'nav.inviteLeaderboard', 'gmail-leaderboard': 'nav.gmailLeaderboard',
   transfer: 'nav.transfer',
@@ -1677,6 +1677,7 @@ function loadView(view) {
   else if (view === 'invite') loadInvite();
   else if (view === 'topup') loadTopup();
   else if (view === 'withdraw') loadWithdraw();
+  else if (view === 'bypass') loadBypass();
   else if (LEADERBOARD_VIEWS.includes(view)) loadLeaderboard(view);
   else if (view === 'transfer') { loadTransfers(); loadDonate(); }
   // Admin được nạp trong syncSidebar -> showAdminPanel (tránh fetch trùng).
@@ -3761,6 +3762,65 @@ function bankStatusLabel(status) {
   return map[status] ? t(map[status]) : status;
 }
 
+// ==================== BYPASS LINK ====================
+const bypassState = { providers: [], selected: '', cost: 10 };
+
+function renderBypassProviders() {
+  const root = $('#bypass-providers');
+  if (!root) return;
+  root.innerHTML = bypassState.providers.map(p => `
+    <button type="button" class="cloud-provider-tab${p.id === bypassState.selected ? ' active' : ''}" data-bypass-provider="${esc(p.id)}">${esc(p.label)} · ${num(bypassState.cost)} xu</button>`).join('');
+  $$('[data-bypass-provider]', root).forEach(btn => btn.addEventListener('click', () => {
+    bypassState.selected = btn.dataset.bypassProvider;
+    renderBypassProviders();
+  }));
+  const provider = bypassState.providers.find(p => p.id === bypassState.selected);
+  const needsUrl = !!(provider && provider.needsUrl);
+  $('#bypass-url-wrap')?.classList.toggle('hidden', !needsUrl);
+  if (!needsUrl) { const input = $('#bypass-url'); if (input) input.value = ''; }
+}
+
+async function loadBypass() {
+  try {
+    const data = await api('/api/bypass/config');
+    bypassState.providers = data.providers || [];
+    bypassState.cost = Number(data.cost) || 10;
+    if (!bypassState.providers.some(p => p.id === bypassState.selected)) {
+      bypassState.selected = bypassState.providers[0] ? bypassState.providers[0].id : '';
+    }
+    setText('#bypass-balance', `${num(data.balance)} xu`);
+    renderBypassProviders();
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+$('#bypass-submit')?.addEventListener('click', async e => {
+  const btn = e.currentTarget;
+  const box = $('#bypass-result');
+  btn.disabled = true;
+  try {
+    const data = await api('/api/bypass', {
+      method: 'POST',
+      body: JSON.stringify({ provider: bypassState.selected, url: $('#bypass-url')?.value || '' }),
+    });
+    // Chỉ render text/link đã escape; chỉ link http(s) mới thành thẻ a.
+    const safeUrl = /^https?:\/\//i.test(String(data.url || '')) ? String(data.url) : '';
+    box.className = 'result-box';
+    box.innerHTML = `
+      <div>${esc(data.text || '')}</div>
+      ${safeUrl ? `<div><a href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">${esc(safeUrl)}</a></div>` : ''}
+      <div class="muted">-${num(data.cost)} xu · ${esc(t('device.newBalance', { amount: num(data.newBalance) }))}</div>
+      ${(data.text || safeUrl) ? `<div class="copy-row"><button class="btn btn-soft btn-sm" id="bypass-copy">${icon('copy', 14)}<span>${esc(t('shop.copyAll'))}</span></button></div>` : ''}`;
+    box.classList.remove('hidden');
+    $('#bypass-copy')?.addEventListener('click', ev => copyText(safeUrl || data.text || '', ev.currentTarget));
+    await refreshUser();
+    setText('#bypass-balance', `${num(data.newBalance)} xu`);
+  } catch (err) {
+    box.className = 'result-box error';
+    setText(box, err.message);
+    box.classList.remove('hidden');
+  } finally { btn.disabled = false; }
+});
+
 // ==================== RÚT TIỀN ====================
 const withdrawState = { config: null, amountVnd: 0 };
 let adminWithdrawDenoms = [];
@@ -5043,6 +5103,7 @@ async function loadAdminEconomy() {
     $('#admin-cost-bb').value = c.deviceCosts.BB;
     $('#admin-cost-ug').value = c.deviceCosts.UG;
     $('#admin-cost-buycloud').value = c.deviceCosts.BUYCLOUD;
+    $('#admin-cost-bypass').value = c.deviceCosts.BYPASS;
     $('#admin-withdraw-rate').value = c.withdrawRate;
     $('#admin-withdraw-fee').value = c.withdrawFee;
     $('#admin-topup-fee-bank').value = c.topupFees.bank;
@@ -5081,6 +5142,7 @@ function readEconomyForm() {
       BB: Math.max(1, Number($('#admin-cost-bb').value) || 150),
       UG: Math.max(1, Number($('#admin-cost-ug').value) || 490),
       BUYCLOUD: Math.max(1, Number($('#admin-cost-buycloud').value) || 10),
+      BYPASS: Math.max(1, Number($('#admin-cost-bypass').value) || 10),
     },
     withdrawRate: Math.max(1, Number($('#admin-withdraw-rate').value) || 9000),
     withdrawFee: Math.min(99, Math.max(0, Number($('#admin-withdraw-fee').value) || 0)),

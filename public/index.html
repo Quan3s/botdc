@@ -123,6 +123,7 @@
       <button class="nav-item" data-view="invite"><span class="ico" data-icon="users"></span><span data-i18n="nav.invite">Invite</span></button>
       <button class="nav-item" data-view="topup"><span class="ico" data-icon="coin"></span><span data-i18n="nav.topup">Nạp coin</span></button>
       <button class="nav-item" data-view="withdraw"><span class="ico" data-icon="transfer"></span><span data-i18n="nav.withdraw">Rút tiền</span></button>
+      <button class="nav-item" data-view="bypass"><span class="ico" data-icon="link"></span><span data-i18n="nav.bypass">Bypass link</span></button>
       <div id="nav-group-leaderboard" class="nav-group">
         <button id="nav-leaderboard-toggle" class="nav-item nav-group-toggle" type="button" data-nav-group="leaderboard" aria-expanded="false" aria-controls="nav-sub-leaderboard">
           <span class="ico" data-icon="leaderboard"></span><span data-i18n="nav.leaderboard">Xếp hạng</span><span class="nav-caret" aria-hidden="true"></span>
@@ -1097,6 +1098,22 @@
         </div>
       </section>
 
+      <!-- BYPASS LINK -->
+      <section id="view-bypass" class="view">
+        <div class="section-head">
+          <div><h3 data-i18n="bypass.title">Bypass link</h3><p class="muted" data-i18n="bypass.desc">Vượt link qua API bypass.lat, chỉ trừ xu khi thành công.</p></div>
+        </div>
+        <div class="grid two-col">
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="link"></span><span data-i18n="bypass.choose">Chọn provider</span></h3><span id="bypass-balance" class="pill">—</span></div>
+            <div id="bypass-providers" class="cloud-provider-tabs"></div>
+            <label id="bypass-url-wrap"><span data-i18n="bypass.url">URL cần bypass</span><input id="bypass-url" type="url" placeholder="https://..." autocomplete="off" /></label>
+            <button id="bypass-submit" class="btn btn-primary btn-block"><span class="ico" data-icon="send"></span><span data-i18n="bypass.submit">Bypass</span> · <span data-device-cost="BYPASS">10</span> xu</button>
+            <div id="bypass-result" class="result-box hidden"></div>
+          </div>
+        </div>
+      </section>
+
       <!-- LEADERBOARD -->
       <section id="view-leaderboard" class="view">
         <div class="tabs">
@@ -1278,7 +1295,15 @@ curl -X POST "$BASE/api/giftcode" \
 curl -X POST "$BASE/api/shop/buy" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"itemId":"&lt;id&gt;","quantity":1}'</pre>
+  -d '{"itemId":"&lt;id&gt;","quantity":1}'
+
+# Bypass link: 10 xu/lần, CHỈ trừ khi thành công
+curl -X POST "$BASE/api/bypass" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"provider":"delta","url":"https://link-can-bypass"}'
+
+curl -H "Authorization: Bearer $TOKEN" "$BASE/api/bypass/providers"</pre>
         </div>
 
         <div class="card">
@@ -1301,6 +1326,7 @@ curl -X POST "$BASE/api/shop/buy" \
             <div class="mini-row"><span><code>POST /api/device/vmos-free</code></span><small>Nhận VMOS free nếu đủ điều kiện</small></div>
             <div class="mini-row"><span><code>POST /api/device/reg</code></span><small>Mua account VMOS <code>{"service":"vmos","backend":"ctvm"|"autobuy"}</code></small></div>
             <div class="mini-row"><span><code>POST /api/device/autobuy</code></span><small>Mua account AutoBuy <code>{"provider":"vm"|"vs"|"bb"}</code></small></div>
+            <div class="mini-row"><span><code>POST /api/bypass</code> · <code>GET /api/bypass/providers</code></span><small>Bypass link <code>{"provider","url"}</code> · giá 10 xu/lần, chỉ trừ khi thành công</small></div>
             <div class="mini-row"><span><code>POST /api/device/meows</code></span><small>Mua account <code>{"provider":"UG"|"VS"}</code> (VS qua AutoBuy)</small></div>
             <div class="mini-row"><span><code>POST /api/device/vsphone/getss</code></span><small>Tạo link VSPhone <code>{"inputData":"..."}</code></small></div>
             <div class="mini-row"><span><code>GET /api/status/cloud</code></span><small>Trạng thái cloud VMOS / VSPhone / UGPhone</small></div>
@@ -1620,6 +1646,7 @@ ADMIN_API: present only if token owner is a bot admin; do not assume.</pre>
                 <label class="form-group"><span>Coin / 10.000đ khi rút</span><input id="admin-withdraw-rate" type="number" min="1" value="9000" /></label>
                 <label class="form-group"><span>Phí rút (%)</span><input id="admin-withdraw-fee" type="number" min="0" max="99" value="10" /></label>
                 <label class="form-group"><span>Lương quản lý / ngày</span><input id="admin-manager-salary" type="number" min="0" value="100" /></label>
+                <label class="form-group"><span>Bypass (/lần)</span><input id="admin-cost-bypass" type="number" min="1" value="10" /></label>
               </div>
               <div class="device-actions">
                 <button id="admin-manager-salary-save" class="btn btn-soft btn-sm"><span class="ico" data-icon="check"></span><span>Lưu lương quản lý</span></button>

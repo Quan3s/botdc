@@ -25,6 +25,7 @@ const autobuy = require('./autobuy');
 const hostIp = require('./host-ip');
 const giftcodeLimits = require('./giftcode-limits');
 const accountBans = require('./account-bans');
+const bypassApi = require('./bypass');
 const ads = require('./ads');
 const { generateUniqueLinkToken, nextVnMidnightIso, randomId, hashPassword, sha256, LINK_TOKEN_TTL_MS } = require('./utils');
 
@@ -45,6 +46,8 @@ const DEFAULT_EXCHANGE_RATE = 1000; // 1000 coin = 1 ACOIN (mặc định, admin
 const ACOIN_KV_PREFIX = 'acoin_balance:';
 const BOT_SELLER_INDEX_KEY = 'bot_seller_index';
 const busyUsers = new Set();
+/** Cooldown nhẹ cho /bypass theo user. */
+const bypassCooldown = new Map();
 const pendingStarUsers = new Set(); // userId đang chờ admin duyệt nhiệm vụ /star
 const STAR_REWARD = 10;
 const STAR_DAILY_MAX = 3;
@@ -1194,6 +1197,27 @@ client.once('clientReady', async () => {
                 .addChoices(
                     { name: `UGPhone — ${priceNow.UG} xu`, value: 'UG' }
                 )),
+        new SlashCommandBuilder().setName('bypass').setDescription('Bypass link (chỉ trừ xu khi thành công)')
+            .addStringOption(o => o.setName('provider').setDescription('Provider bypass (gõ để tìm)').setRequired(true).setAutocomplete(true))
+            .addStringOption(o => o.setName('url').setDescription('URL cần bypass (nếu provider cần)').setRequired(false)),
+        new SlashCommandBuilder().setName('withdraw').setDescription('Rút coin lấy thẻ Garena (gửi qua email)')
+            .addStringOption(o => o.setName('hanhdong').setDescription('Tạo yêu cầu hoặc xem lịch sử').setRequired(true)
+                .addChoices({ name: 'Tạo yêu cầu', value: 'tao' }, { name: 'Lịch sử', value: 'lichsu' }))
+            .addStringOption(o => o.setName('menhgia').setDescription('Mệnh giá VND (vd 50000)').setRequired(false))
+            .addStringOption(o => o.setName('email').setDescription('Email nhận thẻ').setRequired(false)),
+        new SlashCommandBuilder().setName('donate').setDescription('Yêu cầu donate trong cộng đồng')
+            .addStringOption(o => o.setName('hanhdong').setDescription('Tạo / xem / huỷ / donate').setRequired(true)
+                .addChoices(
+                    { name: 'Tạo yêu cầu', value: 'tao' }, { name: 'Danh sách', value: 'xem' },
+                    { name: 'Huỷ', value: 'huy' }, { name: 'Donate', value: 'donate' }
+                ))
+            .addIntegerOption(o => o.setName('sotien').setDescription('Số coin').setRequired(false).setMinValue(1))
+            .addStringOption(o => o.setName('noidung').setDescription('Nội dung (khi tạo)').setRequired(false))
+            .addStringOption(o => o.setName('id').setDescription('ID yêu cầu (khi huỷ/donate)').setRequired(false)),
+        new SlashCommandBuilder().setName('devapi').setDescription('Developer API: token + IP whitelist')
+            .addStringOption(o => o.setName('hanhdong').setDescription('Xem token hoặc đặt IP').setRequired(true)
+                .addChoices({ name: 'Xem token', value: 'token' }, { name: 'Đặt IP', value: 'ip' }))
+            .addStringOption(o => o.setName('ips').setDescription('Danh sách IP/CIDR, cách nhau dấu phẩy').setRequired(false)),
         new SlashCommandBuilder().setName('shop').setDescription('Xem danh sách hàng hoá và giá trong shop'),
         new SlashCommandBuilder().setName('connect').setDescription('Liên kết tài khoản web với Discord để đồng bộ coin')
             .addStringOption(o => o.setName('token').setDescription('Token 64 ký tự lấy trong mục Hồ sơ trên web').setRequired(true)),
@@ -1855,9 +1879,18 @@ const AUTOCOMPLETE_COMMANDS = new Map([
 
 async function handleAutocomplete(interaction) {
     try {
+        const focused = interaction.options.getFocused(true);
+        // /bypass: gợi ý provider từ registry (không giới hạn 25 như choices).
+        if (interaction.commandName === 'bypass' && focused.name === 'provider') {
+            const q = userSearch.normalizeText(focused.value || '');
+            const choices = bypassApi.PROVIDERS
+                .filter(p => !q || userSearch.normalizeText(`${p.id} ${p.label}`).includes(q))
+                .slice(0, 25)
+                .map(p => ({ name: `${p.label}${p.needsUrl ? ' · cần URL' : ''}`.slice(0, 100), value: p.id }));
+            return await interaction.respond(choices);
+        }
         const optionNames = AUTOCOMPLETE_COMMANDS.get(interaction.commandName);
         if (!optionNames) return await interaction.respond([]);
-        const focused = interaction.options.getFocused(true);
         if (!optionNames.includes(focused.name)) return await interaction.respond([]);
         const userId = interaction.user.id;
         // Chỉ admin thật (hoặc seller_manager cho /seller) mới thấy gợi ý.
@@ -2221,6 +2254,81 @@ async function handleInteractionInner(interaction) {
             const result = await web.invokeApi('get', '/api/notification', { webUser });
             const n = result.notification;
             return interaction.editReply({ content: n ? `🔔 ${n.message}\n⏳ ${n.expiresAt || ''}` : '📭 Hiện không có thông báo nào.' });
+        } catch (error) {
+            return interaction.editReply({ content: `❌ ${error.message}`.slice(0, 1900) });
+        }
+    }
+
+    // LỆNH /withdraw - tạo/xem yêu cầu rút (dùng chung handler web).
+    if (interaction.commandName === 'withdraw') {
+        const action = interaction.options.getString('hanhdong');
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        try {
+            const webUser = await ensureWebUserForDiscord(userId, interaction.user);
+            if (action === 'tao') {
+                const amountVnd = Number(interaction.options.getString('menhgia') || 0);
+                const email = String(interaction.options.getString('email') || '').trim();
+                const result = await web.invokeApi('post', '/api/withdraw/request', { webUser, body: { amountVnd, email } });
+                const row = result.request || {};
+                return interaction.editReply({
+                    content: `✅ Đã tạo yêu cầu rút **${Number(row.amountVnd || 0).toLocaleString('vi-VN')}đ** · giữ **${row.coins} coin** (phí ${row.feePercent || 0}%).\n💰 Số dư: **${result.newBalance} xu**.`,
+                });
+            }
+            const result = await web.invokeApi('get', '/api/withdraw/history', { webUser });
+            const rows = (result.requests || []).slice(0, 10).map(r =>
+                `• ${Number(r.amountVnd || 0).toLocaleString('vi-VN')}đ · ${r.status} · ${r.coins} coin · ${String(r.createdAt || '').slice(0, 10)}`);
+            return interaction.editReply({ content: `📋 **Lịch sử rút tiền**\n${rows.join('\n') || 'Chưa có yêu cầu.'}`.slice(0, 1900) });
+        } catch (error) {
+            return interaction.editReply({ content: `❌ ${error.message}`.slice(0, 1900) });
+        }
+    }
+
+    // LỆNH /donate - tạo/xem/huỷ/donate qua handler web.
+    if (interaction.commandName === 'donate') {
+        const action = interaction.options.getString('hanhdong');
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        try {
+            const webUser = await ensureWebUserForDiscord(userId, interaction.user);
+            const id = String(interaction.options.getString('id') || '').trim();
+            const amount = interaction.options.getInteger('sotien');
+            if (action === 'tao') {
+                const row = await web.invokeApi('post', '/api/donate', {
+                    webUser, body: { amount, message: interaction.options.getString('noidung') || '' },
+                });
+                return interaction.editReply({ content: `✅ Đã tạo yêu cầu donate \`${row.request.id}\` · ${row.request.amount} coin.` });
+            }
+            if (action === 'xem') {
+                const result = await web.invokeApi('get', '/api/donate', { webUser });
+                const rows = (result.requests || []).slice(0, 10).map(r =>
+                    `• \`${r.id}\` · ${r.username} · ${r.donated}/${r.amount} coin${r.message ? ` · ${r.message}` : ''}`);
+                return interaction.editReply({ content: `🎁 **Yêu cầu donate đang mở**\n${rows.join('\n') || 'Chưa có yêu cầu.'}`.slice(0, 1900) });
+            }
+            if (!id) return interaction.editReply({ content: '❌ Cần `id` yêu cầu.' });
+            if (action === 'huy') {
+                await web.invokeApi('post', `/api/donate/${encodeURIComponent(id)}/cancel`, { webUser });
+                return interaction.editReply({ content: '✅ Đã huỷ yêu cầu donate.' });
+            }
+            const result = await web.invokeApi('post', `/api/donate/${encodeURIComponent(id)}/pay`, { webUser, body: { amount } });
+            return interaction.editReply({ content: `✅ Đã donate ${result.total - result.fee} coin (phí ${result.fee}). Số dư: ${result.newBalance}.` });
+        } catch (error) {
+            return interaction.editReply({ content: `❌ ${error.message}`.slice(0, 1900) });
+        }
+    }
+
+    // LỆNH /devapi - xem token / đặt IP whitelist.
+    if (interaction.commandName === 'devapi') {
+        const action = interaction.options.getString('hanhdong');
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        try {
+            const webUser = await ensureWebUserForDiscord(userId, interaction.user);
+            if (action === 'ip') {
+                const ips = String(interaction.options.getString('ips') || '').trim();
+                if (!ips) return interaction.editReply({ content: '❌ Nhập danh sách IP/CIDR (cách nhau dấu phẩy).' });
+                const saved = await web.invokeApi('post', '/api/devapi/ips', { webUser, body: { ips } });
+                return interaction.editReply({ content: `✅ Đã lưu IP: ${(saved.ips || []).join(', ') || '(mọi IP)'}` });
+            }
+            const config = await web.invokeApi('get', '/api/devapi/config', { webUser });
+            return interaction.editReply({ content: `🔑 **Developer API token**\n\`${config.token}\`\n🌐 IP: ${(config.ips || []).join(', ') || 'mọi IP'}\nGiới hạn: ${config.rateLimitPerMinute || 120} request/phút.` });
         } catch (error) {
             return interaction.editReply({ content: `❌ ${error.message}`.slice(0, 1900) });
         }
@@ -2897,6 +3005,29 @@ async function handleInteractionInner(interaction) {
         } catch (error) {
             await interaction.editReply({ content: `❌ Lỗi khi nhập code.` });
         }
+    }
+
+    // LỆNH /bypass - vượt link qua api.bypass.lat, chỉ trừ xu khi thành công.
+    if (interaction.commandName === 'bypass') {
+        const provider = String(interaction.options.getString('provider') || '').trim().toLowerCase();
+        const targetUrl = String(interaction.options.getString('url') || '').trim();
+        const entry = bypassApi.findProvider(provider);
+        if (!entry) return interaction.reply({ content: '❌ Provider bypass không hợp lệ.', flags: MessageFlags.Ephemeral });
+        const last = bypassCooldown.get(userId) || 0;
+        if (Date.now() - last < 5000) {
+            return interaction.reply({ content: '⏳ Chờ vài giây rồi thử lại.', flags: MessageFlags.Ephemeral });
+        }
+        bypassCooldown.set(userId, Date.now());
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        const cost = economy.snapshot().deviceCosts.BYPASS || 10;
+        const result = await bypassApi.bypassAndCharge({ provider, url: targetUrl, userKey: userId, cost });
+        if (!result.ok) {
+            return interaction.editReply({ content: `❌ ${result.error || 'Bypass thất bại.'} (Chưa trừ xu.)`.slice(0, 1900) });
+        }
+        const lines = [String(result.text || '').slice(0, 1500)];
+        if (result.url) lines.push(`🔗 ${result.url}`);
+        lines.push(`💰 Đã trừ ${result.cost} xu · còn ${result.newBalance} xu.`);
+        return interaction.editReply({ content: lines.filter(Boolean).join('\n').slice(0, 1900) });
     }
 
     // LỆNH /asynctas (alias cũ: /meows) — mua UGPhone / VSPhone VIP.
