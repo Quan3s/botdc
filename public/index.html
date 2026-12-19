@@ -51,6 +51,22 @@
       <button class="btn btn-primary btn-block" type="submit" data-i18n="auth.login">Đăng nhập</button>
     </form>
 
+    <button id="forgot-link" class="btn btn-ghost btn-block" type="button" data-i18n="auth.forgotLink">Quên mật khẩu</button>
+
+    <div id="forgot-box" class="auth-form hidden">
+      <label><span data-i18n="auth.forgotUsername">Tên tài khoản web</span><input id="forgot-username" autocomplete="username" /></label>
+      <button id="forgot-send" class="btn btn-soft btn-block" type="button" data-i18n="auth.forgotSend">Gửi mã qua Discord</button>
+      <div id="forgot-step2" class="hidden">
+        <label><span data-i18n="auth.forgotCode">Mã 6 chữ số</span><input id="forgot-code" inputmode="numeric" maxlength="6" /></label>
+        <label><span data-i18n="auth.forgotNewPassword">Mật khẩu mới</span><input id="forgot-password" type="password" autocomplete="new-password" /></label>
+        <button id="forgot-verify" class="btn btn-primary btn-block" type="button" data-i18n="auth.forgotVerify">Đổi mật khẩu</button>
+        <button id="forgot-resend" class="btn btn-ghost btn-block" type="button" data-i18n="auth.forgotResend">Gửi lại mã</button>
+      </div>
+      <div id="forgot-result" class="result-box hidden"></div>
+    </div>
+
+    <a id="discord-login-btn" class="btn btn-soft btn-block hidden" href="/api/auth/discord"><span class="ico" data-icon="discord"></span><span data-i18n="auth.discordLogin">Đăng nhập bằng Discord</span></a>
+
     <form id="register-form" class="auth-form hidden">
       <label><span data-i18n="auth.username">Tên đăng nhập</span><input id="reg-username" autocomplete="username" data-i18n-placeholder="auth.registerUsernamePlaceholder" placeholder="3-24 ký tự, có ít nhất 1 chữ" required /></label>
       <label><span data-i18n="auth.password">Mật khẩu</span><input id="reg-password" type="password" autocomplete="new-password" data-i18n-placeholder="auth.passwordPlaceholder" placeholder="Tối thiểu 6 ký tự" required /></label>
@@ -1240,7 +1256,7 @@
         <div class="card">
           <div class="card-head"><h3><span class="ico" data-icon="bolt"></span><span>Developer API</span></h3><span class="pill">User API</span></div>
           <p class="muted">Gọi API bằng token đăng nhập web. Token không hết hạn; chỉ đổi khi bấm <b>Reset token</b> ở Hồ sơ. Không dùng được để mua device/cloud.</p>
-          <div class="kv"><span>Base URL</span><b><code data-api-base>https://your-domain</code></b></div>
+          <div class="kv"><span>Base URL</span><b><code data-api-base>https://asynctas.cc.cd</code></b></div>
           <div class="kv"><span>Auth</span><b><code>Authorization: Bearer &lt;token&gt;</code> hoặc <code>x-api-key: &lt;token&gt;</code></b></div>
           <div class="kv"><span>Giới hạn</span><b>120 request/phút/token</b></div>
           <div class="kv"><span>IP whitelist</span><b>Đặt ở Hồ sơ → Developer API (trống = mọi IP)</b></div>
@@ -1250,7 +1266,7 @@
         <div class="card">
           <div class="card-head"><h3><span class="ico" data-icon="link"></span><span>Ví dụ</span></h3></div>
           <pre class="terminal-output">TOKEN=your_login_token
-BASE=<span data-api-base>https://your-domain</span>
+BASE=<span data-api-base>https://asynctas.cc.cd</span>
 
 curl -H "Authorization: Bearer $TOKEN" "$BASE/api/me"
 
@@ -1297,7 +1313,7 @@ curl -X POST "$BASE/api/shop/buy" \
           <div class="card-head"><h3><span class="ico" data-icon="plugin"></span><span>AI docs</span></h3><span class="pill">Cho AI/tool đọc</span></div>
           <p class="muted">Tóm tắt máy đọc được: dùng khi nhờ AI viết tool gọi API này.</p>
           <pre class="terminal-output">API_NAME: ASYNCTAS Developer API
-BASE_URL: <span data-api-base>https://your-domain</span>
+BASE_URL: <span data-api-base>https://asynctas.cc.cd</span>
 AUTH: header "Authorization: Bearer &lt;login_token&gt;" (hoặc "x-api-key")
 TOKEN_SOURCE: web login token, no expiry, changes only on reset
 RATE_LIMIT: 120 requests/minute/token

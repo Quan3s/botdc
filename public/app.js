@@ -844,13 +844,25 @@ function renderStars(value, appealed = false) {
 }
 
 // ==================== AUTH ====================
+/**
+ * Hiện captcha và tự tải challenge cho tab đang mở (login/register/token đều cần
+ * captcha khi gửi form). Trước đây box có class 'hidden' từ HTML nên prepareAcapcha
+ * return sớm ở lần tải đầu / sau logout, chỉ chạy khi bấm tab.
+ */
+function syncAcapchaForTab(name) {
+  const box = $('#acapcha-box');
+  if (!box) return;
+  box.classList.remove('hidden');
+  prepareAcapcha(name === 'register' ? 'register' : 'login');
+}
+
 function showAuth() {
   $('#auth-screen').classList.remove('hidden');
   $('#app').classList.add('hidden');
   closeChatPanel();
   closeSidebar();
   const active = $('.auth-tab.active');
-  prepareAcapcha(active && active.dataset.tab !== 'token' ? active.dataset.tab : 'login');
+  syncAcapchaForTab(active && active.dataset.tab ? active.dataset.tab : 'login');
 }
 
 function showApp() {
@@ -866,8 +878,7 @@ $$('.auth-tab').forEach(tab => tab.addEventListener('click', () => {
   $('#login-form').classList.toggle('hidden', name !== 'login');
   $('#register-form').classList.toggle('hidden', name !== 'register');
   $('#token-form').classList.toggle('hidden', name !== 'token');
-  $('#acapcha-box')?.classList.remove('hidden');
-  prepareAcapcha(name);
+  syncAcapchaForTab(name);
 }));
 
 function showAuthTwofaField(which, show) {
@@ -895,10 +906,9 @@ $('#login-form').addEventListener('submit', async e => {
       showAuthTwofaField('login', true);
       toast(err.message || t('auth.twofaRequired'), 'error');
     } else if (err.data && err.data.requiresUsernameChange) promptUsernameChange(err.data, { password, code });
-    else {
-      toast(err.message, 'error');
-      if (err.data && err.data.acapchaRequired) await prepareAcapcha('login');
-    }
+    else toast(err.message, 'error');
+    // Captcha đã bị tiêu thụ ở mọi lần gửi -> luôn lấy challenge mới sau thất bại.
+    await prepareAcapcha('login');
   }
 });
 
@@ -917,10 +927,8 @@ $('#token-form').addEventListener('submit', async e => {
       showAuthTwofaField('token', true);
       toast(err.message || t('auth.twofaRequired'), 'error');
     } else if (err.data && err.data.requiresUsernameChange) promptUsernameChange({ ...err.data, token }, { code });
-    else {
-      toast(err.message, 'error');
-      if (err.data && err.data.acapchaRequired) await prepareAcapcha('login');
-    }
+    else toast(err.message, 'error');
+    await prepareAcapcha('login');
   }
 });
 
@@ -996,9 +1004,67 @@ $('#register-form').addEventListener('submit', async e => {
     await enterApp(data.user);
   } catch (err) {
     toast(err.message, 'error');
-    if (err.data && err.data.acapchaRequired) await prepareAcapcha('register');
+    await prepareAcapcha('register');
   }
 });
+
+// ==================== QUÊN MẬT KHẨU / OAUTH DISCORD ====================
+$('#forgot-link')?.addEventListener('click', () => {
+  $('#forgot-box')?.classList.toggle('hidden');
+});
+
+function showForgotResult(message, error = false) {
+  const box = $('#forgot-result');
+  if (!box) return;
+  box.className = `result-box${error ? ' error' : ''}`;
+  setText(box, message);
+  box.classList.remove('hidden');
+}
+
+async function sendForgotCode(resend) {
+  const username = String($('#forgot-username')?.value || '').trim();
+  if (!username) return showForgotResult(t('auth.forgotUsernameRequired'), true);
+  try {
+    const data = await api(resend ? '/api/auth/forgot/resend' : '/api/auth/forgot', {
+      method: 'POST', body: JSON.stringify({ username }),
+    });
+    $('#forgot-step2')?.classList.remove('hidden');
+    showForgotResult(data.message || t('auth.forgotSent'));
+  } catch (err) { showForgotResult(err.message, true); }
+}
+$('#forgot-send')?.addEventListener('click', () => sendForgotCode(false));
+$('#forgot-resend')?.addEventListener('click', () => sendForgotCode(true));
+
+$('#forgot-verify')?.addEventListener('click', async () => {
+  const username = String($('#forgot-username')?.value || '').trim();
+  try {
+    await api('/api/auth/forgot/verify', {
+      method: 'POST',
+      body: JSON.stringify({
+        username,
+        code: String($('#forgot-code')?.value || '').trim(),
+        newPassword: String($('#forgot-password')?.value || ''),
+      }),
+    });
+    showForgotResult(t('auth.forgotDone'));
+    $('#forgot-box')?.classList.add('hidden');
+    if ($('#forgot-code')) $('#forgot-code').value = '';
+    if ($('#forgot-password')) $('#forgot-password').value = '';
+    if ($('#login-username')) $('#login-username').value = username;
+    $('#login-password')?.focus();
+  } catch (err) { showForgotResult(err.message, true); }
+});
+
+// Nút "Đăng nhập bằng Discord" chỉ hiện khi server cấu hình đủ env OAuth.
+(async () => {
+  try {
+    const options = await api('/api/auth/options');
+    $('#discord-login-btn')?.classList.toggle('hidden', !options.discord);
+  } catch (e) { /* route chưa sẵn: giữ ẩn */ }
+  if (new URLSearchParams(location.search).get('discord') === 'error') {
+    toast(t('auth.discordError'), 'error');
+  }
+})();
 
 // Link mời dạng /?invite=MW-XXXXXXXX điền sẵn vào form đăng ký.
 const inviteParam = new URLSearchParams(location.search).get('invite');

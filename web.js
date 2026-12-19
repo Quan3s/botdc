@@ -34,6 +34,8 @@ const badges = require('./badges');
 const withdraw = require('./withdraw');
 const donate = require('./donate');
 const manager = require('./manager');
+const passwordReset = require('./password-reset');
+const discordOAuth = require('./discord-oauth');
 const hostIp = require('./host-ip');
 const ads = require('./ads');
 const { getTodayString, nextVnMidnightIso, generateUniqueLinkToken, sha256, randomId, hashPassword, verifyPassword } = require('./utils');
@@ -989,6 +991,150 @@ router.post('/api/auth/discord-token', ah(async (req, res) => {
     await createSession(req, res, user.id);
     hook('web:user:login', { id: user.id, username: user.username, method: 'discord-token', discordId: user.discord_id || null });
     res.json({ user: await userPayload(user), captchaProof: req.captchaProof || null });
+}));
+
+// ==================== QUÊN MẬT KHẨU / OAUTH DISCORD ====================
+const PASSWORD_RESET_TTL_LABEL = '15 phút';
+
+/** Gửi tin nhắn Discord qua botControl (server.js cung cấp sendDm). */
+async function sendDiscordDm(discordId, content) {
+    if (!botControl || typeof botControl.sendDm !== 'function') {
+        throw new Error('Bot Discord chưa sẵn sàng để gửi tin nhắn.');
+    }
+    await botControl.sendDm(String(discordId), String(content));
+}
+
+function passwordResetMessage(code) {
+    return `🔐 ASYNCTAS - mã đặt lại mật khẩu: **${code}** (hết hạn sau ${PASSWORD_RESET_TTL_LABEL}). Không chia sẻ mã này.`;
+}
+
+/** Tên user web duy nhất cho OAuth (thêm hậu tố nếu đã tồn tại). */
+async function uniqueWebUsername(base) {
+    let name = String(base || '').slice(0, 24);
+    for (let i = 2; i <= 100; i++) {
+        if (!(await db.getWebUserByUsername(name))) return name;
+        name = `${String(base).slice(0, 19)}_${i}`.slice(0, 24);
+    }
+    return `${String(base).slice(0, 14)}_${Date.now().toString(36)}`.slice(0, 24);
+}
+
+/** Có đủ env OAuth không - client dùng để ẩn/hiện nút. */
+router.get('/api/auth/options', ah(async (req, res) => {
+    res.json({ discord: discordOAuth.config().enabled });
+}));
+
+router.get('/api/auth/discord', ah(async (req, res) => {
+    const config = discordOAuth.config();
+    if (!config.enabled) return res.status(503).json({ error: 'Chưa cấu hình đăng nhập Discord.' });
+    const state = await discordOAuth.createState();
+    res.redirect(discordOAuth.authorizeUrl(state));
+}));
+
+router.get('/api/auth/discord/callback', ah(async (req, res) => {
+    const config = discordOAuth.config();
+    if (!config.enabled) return res.status(503).json({ error: 'Chưa cấu hình đăng nhập Discord.' });
+    const code = String(req.query.code || '');
+    const state = String(req.query.state || '');
+    if (!code || !state || !(await discordOAuth.consumeState(state))) {
+        return res.redirect('/?discord=error');
+    }
+    try {
+        const accessToken = await discordOAuth.exchangeCode(code);
+        const profile = await discordOAuth.fetchUser(accessToken);
+        let user = await db.getWebUserByDiscordId(profile.id);
+        if (!user) {
+            // Tạo web user mới từ Discord; mật khẩu ngẫu nhiên (đăng nhập bằng OAuth / token).
+            const username = await uniqueWebUsername(discordOAuth.sanitizeUsername(profile.globalName || profile.username, profile.id));
+            user = await db.createWebUser({
+                id: randomId(),
+                username,
+                password_hash: hashPassword(crypto.randomBytes(32).toString('hex')),
+                link_token: await generateUniqueLinkToken(db),
+                discord_id: String(profile.id),
+            });
+        }
+        await createSession(req, res, user.id);
+        hook('web:user:login', { id: user.id, username: user.username, method: 'discord-oauth', discordId: profile.id });
+        return res.redirect('/#dashboard');
+    } catch (e) {
+        // Không log code/token/secret.
+        console.error('[oauth] Discord login lỗi:', e.message);
+        return res.redirect('/?discord=error');
+    }
+}));
+
+router.post('/api/auth/forgot', ah(async (req, res) => {
+    const ip = req.ip || 'unknown';
+    const username = String(req.body.username || '').trim();
+    if (!username) return res.status(400).json({ error: 'Nhập tên tài khoản web.' });
+    if (!rateLimit(`forgot:ip:${ip}`, 10, 15 * 60 * 1000)
+        || !rateLimit(`forgot:user:${username.toLowerCase()}`, 5, 15 * 60 * 1000)) {
+        return res.status(429).json({ error: 'Quá nhiều lần thử, vui lòng đợi.' });
+    }
+    const user = await db.getWebUserByUsername(username);
+    if (!user) return res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
+    if (!user.discord_id) return res.status(400).json({ error: 'Tài khoản chưa liên kết Discord nên không thể nhận mã.' });
+    try {
+        await passwordReset.issueCode(user.id, code => sendDiscordDm(user.discord_id, passwordResetMessage(code)));
+    } catch (e) {
+        return res.status(502).json({ error: `Không gửi được mã qua Discord: ${e.message}` });
+    }
+    hook('web:auth:forgot', { userId: user.id });
+    res.json({ ok: true, message: 'Đã gửi mã qua tin nhắn Discord.' });
+}));
+
+router.post('/api/auth/forgot/resend', ah(async (req, res) => {
+    const ip = req.ip || 'unknown';
+    const username = String(req.body.username || '').trim();
+    if (!username) return res.status(400).json({ error: 'Nhập tên tài khoản web.' });
+    if (!rateLimit(`forgot:ip:${ip}`, 10, 15 * 60 * 1000)) {
+        return res.status(429).json({ error: 'Quá nhiều lần thử, vui lòng đợi.' });
+    }
+    const user = await db.getWebUserByUsername(username);
+    if (!user) return res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
+    if (!user.discord_id) return res.status(400).json({ error: 'Tài khoản chưa liên kết Discord.' });
+    const gate = await passwordReset.canResend(user.id);
+    if (!gate.ok) return res.status(429).json({ error: `Vui lòng đợi ${Math.ceil(gate.waitMs / 1000)} giây rồi gửi lại.` });
+    try {
+        await passwordReset.issueCode(user.id, code => sendDiscordDm(user.discord_id, passwordResetMessage(code)));
+    } catch (e) {
+        return res.status(502).json({ error: `Không gửi được mã qua Discord: ${e.message}` });
+    }
+    res.json({ ok: true, message: 'Đã gửi lại mã.' });
+}));
+
+router.post('/api/auth/forgot/verify', ah(async (req, res) => {
+    const ip = req.ip || 'unknown';
+    const username = String(req.body.username || '').trim();
+    const code = String(req.body.code || '').trim();
+    const newPassword = String(req.body.newPassword || '');
+    if (!rateLimit(`forgot:verify:${ip}`, 30, 15 * 60 * 1000)) {
+        return res.status(429).json({ error: 'Quá nhiều lần thử, vui lòng đợi.' });
+    }
+    if (!username || !code) return res.status(400).json({ error: 'Nhập tài khoản và mã.' });
+    if (newPassword.length < 6) return res.status(400).json({ error: 'Mật khẩu mới tối thiểu 6 ký tự.' });
+    const user = await db.getWebUserByUsername(username);
+    if (!user) return res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
+
+    let result;
+    try {
+        result = await passwordReset.verifyCode(user.id, code, async newCode => {
+            await sendDiscordDm(user.discord_id, passwordResetMessage(newCode));
+        });
+    } catch (e) {
+        return res.status(502).json({ error: `Không gửi lại được mã qua Discord: ${e.message}` });
+    }
+    if (!result.ok) {
+        if (result.reason === 'too_many') return res.status(400).json({ error: 'Sai mã 3 lần, đã gửi mã mới qua Discord.', regenerated: true });
+        if (result.reason === 'expired') return res.status(400).json({ error: 'Mã đã hết hạn, hãy yêu cầu mã mới.' });
+        if (result.reason === 'missing') return res.status(400).json({ error: 'Chưa có mã hiệu lực, hãy yêu cầu mã mới.' });
+        return res.status(400).json({ error: `Mã không đúng. Còn ${result.attemptsLeft} lần thử.` });
+    }
+    await db.updateWebUser(user.id, { password_hash: hashPassword(newPassword) });
+    // Đăng xuất mọi phiên web cũ sau khi đổi mật khẩu.
+    await db.deleteWebSessionsForUser(user.id).catch(() => {});
+    hook('web:auth:password-reset', { userId: user.id });
+    res.json({ ok: true });
 }));
 
 router.post('/api/auth/logout', ah(async (req, res) => {

@@ -188,6 +188,13 @@ async function searchDiscordMembers(query, { fetchMissing = true } = {}) {
 
 web.setBotControl({
     searchMembers: (query) => searchDiscordMembers(query),
+    // Gửi DM cho mã đặt lại mật khẩu (web.js gọi).
+    sendDm: async (discordId, content) => {
+        const user = await client.users.fetch(String(discordId));
+        if (!user) throw new Error('Không tìm thấy user Discord.');
+        await user.send(String(content));
+        return true;
+    },
     status: () => ({
         ready: client.isReady(),
         wsStatus: client.ws ? client.ws.status : null,
