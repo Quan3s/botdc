@@ -23,6 +23,7 @@ const invites = require('./invites');
 const userSearch = require('./user-search');
 const autobuy = require('./autobuy');
 const hostIp = require('./host-ip');
+const giftcodeLimits = require('./giftcode-limits');
 const ads = require('./ads');
 const { generateUniqueLinkToken, nextVnMidnightIso, randomId, hashPassword, sha256, LINK_TOKEN_TTL_MS } = require('./utils');
 
@@ -3175,18 +3176,41 @@ async function handleInteractionInner(interaction) {
         }
 
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        // Admin thật không cap; quản lý bị trừ vào hạn mức coin gift mỗi ngày.
+        const isRealAdmin = await isAdmin(userId);
+        let webUser = null;
+        try { webUser = await ensureWebUserForDiscord(userId, interaction.user); } catch (e) { webUser = null; }
+        const reserved = webUser
+            ? await giftcodeLimits.reserve({ userId: webUser.id, amount: coinAmount * count, isAdmin: isRealAdmin })
+            : { ok: true, remaining: null };
+        if (!reserved.ok) {
+            return interaction.editReply({
+                content: `❌ Đã hết hạn mức giftcode hôm nay: cap ${reserved.cap}, đã dùng ${reserved.used}, cần thêm ${reserved.need}.`,
+            });
+        }
+        let created = 0;
         try {
             const giftCodes = [];
             for (let i = 0; i < count; i++) {
                 const code = generateGiftCode();
                 giftCodes.push(`${code} (${coinAmount} xu)`);
                 await db.createGiftCode(code, coinAmount);
+                created++;
             }
+            const capLine = !isRealAdmin && reserved.remaining != null
+                ? `\n📊 Hạn mức hôm nay còn: **${reserved.remaining} coin**.`
+                : '';
             await interaction.editReply({
-                content: `✅ Đã tạo **${count}** Gift Code (Mỗi code ${coinAmount} xu):`,
+                content: `✅ Đã tạo **${count}** Gift Code (Mỗi code ${coinAmount} xu):${capLine}`,
                 files: [{ attachment: Buffer.from(giftCodes.join('\n')), name: `giftcodes_${count}.txt` }]
             });
         } catch (error) {
+            // Hoàn phần chưa tạo được vào cap.
+            if (webUser) {
+                await giftcodeLimits.release({
+                    userId: webUser.id, amount: coinAmount * (count - created), isAdmin: isRealAdmin,
+                }).catch(() => {});
+            }
             console.error('[gen] lỗi:', error, error.cause);
             await interaction.editReply({ content: `❌ Lỗi tạo code: ${error.message}${error.cause ? ' - ' + (error.cause.code || error.cause.message) : ''}`.slice(0, 1800) });
         }

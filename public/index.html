@@ -1736,6 +1736,15 @@ ADMIN_API: present only if token owner is a bot admin; do not assume.</pre>
               <div id="gift-result" class="result-box hidden"></div>
             </div>
             <div class="card">
+              <div class="card-head"><h3><span class="ico" data-icon="gift"></span><span>Hạn mức giftcode quản lý</span></h3><span id="gift-cap-status" class="pill">—</span></div>
+              <p class="muted" id="gift-cap-usage">—</p>
+              <div id="gift-cap-admin" class="admin-only hidden">
+                <label><span>Cap coin/ngày (0 = không giới hạn)</span><input id="gift-manager-cap" type="number" min="0" value="0" /></label>
+                <button id="gift-manager-cap-save" class="btn btn-soft btn-sm"><span class="ico" data-icon="check"></span><span>Lưu cap</span></button>
+                <div id="gift-manager-cap-result" class="result-box hidden"></div>
+              </div>
+            </div>
+            <div class="card">
               <div class="card-head"><h3><span class="ico" data-icon="gift"></span><span>Event giftcode</span></h3><button id="gift-events-refresh" class="btn btn-ghost btn-sm"><span class="ico" data-icon="refresh"></span><span>Làm mới</span></button></div>
               <div id="gift-events" class="admin-items"></div>
             </div>

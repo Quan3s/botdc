@@ -1436,7 +1436,7 @@ function loadAdminPanel(name) {
     load2KKey().catch(() => {});
     loadCtvmKey().catch(() => {});
   } else if (name === 'discord') { loadDiscordStatus().catch(() => {}); loadServerLog().catch(() => {}); }
-  else if (name === 'giftcode') { giftKindFields(); loadGiftEvents().catch(() => {}); }
+  else if (name === 'giftcode') { giftKindFields(); loadGiftEvents().catch(() => {}); loadGiftLimits().catch(() => {}); }
   else if (name === 'withdraw') loadAdminWithdraw().catch(err => toast(err.message, 'error'));
   else if (name === 'checkin') loadManagerCheckin().catch(err => toast(err.message, 'error'));
   else if (name === 'terminal') $('#admin-terminal-cmd')?.focus();
@@ -5572,10 +5572,37 @@ async function loadDiscordStatus() {
 
 // ==================== ADMIN: GIFTCODE ====================
 function giftKindFields() {
+  // Event code chỉ admin thật được tạo; quản lý chỉ thấy giftcode thường.
+  const admin = isAdmin();
+  const eventOption = $('#gift-kind option[value="event"]');
+  if (eventOption) eventOption.disabled = !admin;
+  if (!admin && $('#gift-kind').value === 'event') $('#gift-kind').value = 'single';
   const event = $('#gift-kind').value === 'event';
   $('#gift-single-fields').classList.toggle('hidden', event);
   $('#gift-event-fields').classList.toggle('hidden', !event);
 }
+
+/** Hạn mức giftcode hôm nay (cap admin đặt, đã dùng, còn lại). */
+async function loadGiftLimits() {
+  const data = await api('/api/admin/giftcodes/limits');
+  setText('#gift-cap-status', data.cap > 0 ? `${num(data.cap)} coin/ngày` : 'Không giới hạn');
+  setText('#gift-cap-usage', data.cap > 0
+    ? `Hôm nay (${data.date}): đã dùng ${num(data.used)} · còn ${num(data.remaining)}.`
+    : `Hôm nay (${data.date}): đã dùng ${num(data.used)} · không giới hạn.`);
+  const input = $('#gift-manager-cap');
+  if (input && data.isAdmin) input.value = Number(data.cap || 0);
+}
+
+$('#gift-manager-cap-save')?.addEventListener('click', async () => {
+  const box = $('#gift-manager-cap-result');
+  try {
+    await api('/api/admin/giftcodes/cap', { method: 'POST', body: JSON.stringify({ cap: Number($('#gift-manager-cap').value) || 0 }) });
+    if (box) { box.className = 'result-box'; setText(box, 'Đã lưu cap giftcode quản lý.'); box.classList.remove('hidden'); }
+    await loadGiftLimits();
+  } catch (err) {
+    if (box) { box.className = 'result-box error'; setText(box, err.message); box.classList.remove('hidden'); }
+  }
+});
 
 async function loadGiftEvents() {
   const box = $('#gift-events');

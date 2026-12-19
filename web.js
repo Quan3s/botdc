@@ -36,6 +36,7 @@ const donate = require('./donate');
 const manager = require('./manager');
 const passwordReset = require('./password-reset');
 const discordOAuth = require('./discord-oauth');
+const giftcodeLimits = require('./giftcode-limits');
 const hostIp = require('./host-ip');
 const ads = require('./ads');
 const { getTodayString, nextVnMidnightIso, generateUniqueLinkToken, sha256, randomId, hashPassword, verifyPassword } = require('./utils');
@@ -3412,8 +3413,12 @@ router.post('/api/admin/giftcodes', giftcodeAdmin, ah(async (req, res) => {
     const kind = String(req.body.kind || 'single').toLowerCase();
     const amount = Math.floor(Number(req.body.amount));
     if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ error: 'Số xu phải > 0.' });
+    // Admin thật không bị cap; quản lý chỉ được tạo giftcode thường.
+    const isRealAdmin = await isDiscordAdmin(req.webUser.discord_id);
 
     if (kind === 'event') {
+        try { giftcodeLimits.assertCanCreateEvent(isRealAdmin); }
+        catch (e) { return res.status(e.status || 403).json({ error: e.message }); }
         let event;
         try {
             event = await giftcodes.createEvent({
@@ -3431,14 +3436,51 @@ router.post('/api/admin/giftcodes', giftcodeAdmin, ah(async (req, res) => {
     }
 
     const count = Math.max(1, Math.min(50, Math.floor(Number(req.body.count) || 1)));
+    // Cap tính trên TỔNG giá trị (amount × count); admin thật bỏ qua.
+    const reserved = await giftcodeLimits.reserve({
+        userId: req.webUser.id, amount: amount * count, isAdmin: isRealAdmin,
+    });
+    if (!reserved.ok) {
+        return res.status(400).json({
+            error: `Đã hết hạn mức giftcode hôm nay: cap ${reserved.cap}, đã dùng ${reserved.used}, cần thêm ${reserved.need}.`,
+            cap: reserved.cap, used: reserved.used, remaining: reserved.remaining,
+        });
+    }
     const codes = [];
-    for (let i = 0; i < count; i += 1) {
-        const code = giftcodes.generateCode();
-        await db.createGiftCode(code, amount);
-        codes.push(code);
+    try {
+        for (let i = 0; i < count; i += 1) {
+            const code = giftcodes.generateCode();
+            await db.createGiftCode(code, amount);
+            codes.push(code);
+        }
+    } catch (e) {
+        // Tạo lỗi: chỉ hoàn phần chưa tạo được (code đã tạo vẫn dùng được).
+        await giftcodeLimits.release({
+            userId: req.webUser.id, amount: amount * (count - codes.length), isAdmin: isRealAdmin,
+        }).catch(() => {});
+        throw e;
     }
     hook('web:admin:giftcode', { count, amount, by: req.webUser.id });
-    res.json({ ok: true, kind: 'single', codes, amount });
+    res.json({
+        ok: true, kind: 'single', codes, amount,
+        dailyCap: { cap: reserved.cap, used: reserved.used, remaining: reserved.remaining },
+    });
+}));
+
+/** Hạn mức giftcode hôm nay của người đang đăng nhập (quản lý xem). */
+router.get('/api/admin/giftcodes/limits', giftcodeAdmin, ah(async (req, res) => {
+    const isRealAdmin = await isDiscordAdmin(req.webUser.discord_id);
+    res.json({
+        ...(await giftcodeLimits.usage(req.webUser.id)),
+        isAdmin: isRealAdmin,
+    });
+}));
+
+/** Admin đặt cap coin giftcode/ngày cho quản lý (0 = không giới hạn). */
+router.post('/api/admin/giftcodes/cap', requireAdmin, ah(async (req, res) => {
+    const cap = await giftcodeLimits.setCap(req.body.cap);
+    hook('web:admin:giftcode:cap', { by: req.webUser.id, cap });
+    res.json({ ok: true, cap });
 }));
 
 router.delete('/api/admin/giftcodes/events/:code', giftcodeAdmin, ah(async (req, res) => {
