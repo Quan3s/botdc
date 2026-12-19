@@ -3842,19 +3842,21 @@ function adminWithdrawRow(r) {
 }
 
 function renderAdminWithdrawRequests(rows) {
-  const pendingRoot = $('#admin-withdraw-requests');
-  const doneRoot = $('#admin-withdraw-done');
-  if (!pendingRoot) return;
-  const pending = (rows || []).filter(r => r.status === 'pending');
-  const done = (rows || []).filter(r => r.status !== 'pending');
-  pendingRoot.innerHTML = pending.length
-    ? pending.map(adminWithdrawRow).join('')
-    : `<div class="empty">${esc(t('admin.withdrawNoPending'))}</div>`;
-  if (doneRoot) {
-    doneRoot.innerHTML = done.length
-      ? done.map(adminWithdrawRow).join('')
-      : `<div class="empty">${esc(t('admin.withdrawNoDone'))}</div>`;
-  }
+  // 3 khu riêng theo thứ tự: chờ xử lý -> đã thanh toán -> đã từ chối.
+  const list = rows || [];
+  const groups = {
+    pending: list.filter(r => r.status === 'pending'),
+    paid: list.filter(r => r.status === 'paid'),
+    rejected: list.filter(r => r.status === 'rejected'),
+  };
+  const empty = `<div class="empty">${esc(t('admin.withdrawEmpty'))}</div>`;
+  const fill = (selector, items) => {
+    const root = $(selector);
+    if (root) root.innerHTML = items.length ? items.map(adminWithdrawRow).join('') : empty;
+  };
+  fill('#admin-withdraw-requests', groups.pending);
+  fill('#admin-withdraw-paid', groups.paid);
+  fill('#admin-withdraw-rejected', groups.rejected);
 }
 
 // Event delegation 1 lần: nút vẫn hoạt động sau mỗi lần render lại danh sách.
