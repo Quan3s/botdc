@@ -150,7 +150,7 @@ async function restartBot() {
  * Quét cache trước; nếu ít kết quả thì fetch theo query vài guild đầu
  * (bọc try/catch vì có thể thiếu intent/quyền hoặc lỗi mạng).
  */
-async function searchDiscordMembers(query) {
+async function searchDiscordMembers(query, { fetchMissing = true } = {}) {
     const raw = String(query || '').trim().replace(/^@+/, '');
     if (!raw) return []; // query rỗng: web trả user gần đây, không quét toàn bộ member
     const results = new Map();
@@ -172,7 +172,7 @@ async function searchDiscordMembers(query) {
         for (const member of guild.members.cache.values()) collect(member, guild);
     }
     // Cache thiếu member (intent GuildMembers tắt hoặc chưa fetch): thử fetch theo query.
-    if (results.size < 5) {
+    if (fetchMissing && results.size < 5) {
         let fetched = 0;
         for (const guild of client.guilds.cache.values()) {
             if (fetched >= 5) break;
@@ -1822,7 +1822,67 @@ async function handleInteraction(interaction) {
     }
 }
 
+/**
+ * Lệnh admin có option `user`/`id` là target user -> gợi ý autocomplete
+ * (picker của Discord, cùng nguồn dữ liệu với picker trên web).
+ */
+const AUTOCOMPLETE_COMMANDS = new Map([
+    ['adcoin', ['user', 'id']],
+    ['op', ['user', 'id']],
+    ['unop', ['user', 'id']],
+    ['ban', ['user', 'id']],
+    ['tban', ['user', 'id']],
+    ['uban', ['user', 'id']],
+    ['seller', ['user', 'id']],
+    ['sdone', ['user', 'id']],
+]);
+
+async function handleAutocomplete(interaction) {
+    try {
+        const optionNames = AUTOCOMPLETE_COMMANDS.get(interaction.commandName);
+        if (!optionNames) return await interaction.respond([]);
+        const focused = interaction.options.getFocused(true);
+        if (!optionNames.includes(focused.name)) return await interaction.respond([]);
+        const userId = interaction.user.id;
+        // Chỉ admin thật (hoặc seller_manager cho /seller) mới thấy gợi ý.
+        const allowed = await isAdmin(userId)
+            || (interaction.commandName === 'seller' && await hasDiscordAdminRole(userId, 'seller_manager'));
+        if (!allowed) return await interaction.respond([]);
+
+        const q = String(focused.value || '').trim().slice(0, 80);
+        const candidates = [];
+        try {
+            for (const user of await db.searchWebUsers(q, 10)) {
+                candidates.push({
+                    id: String(user.discord_id || user.id), kind: 'web',
+                    label: user.username || user.id, name: user.username || '', display: user.discord_id || '',
+                    webUserId: String(user.id), username: String(user.username || ''), discordId: String(user.discord_id || ''),
+                });
+            }
+        } catch (e) { /* DB lỗi: vẫn thử Discord */ }
+        // Không fetch member khi gõ phím để autocomplete trả trong 3 giây.
+        for (const member of await searchDiscordMembers(q, { fetchMissing: false })) {
+            candidates.push({
+                id: String(member.id), kind: 'discord',
+                label: member.displayName || member.username || member.id, name: member.username || '', display: member.displayName || '',
+                webUserId: '', username: String(member.username || ''), discordId: String(member.id),
+            });
+        }
+        const ranked = userSearch.rankCandidates(q, userSearch.mergeIdentities(candidates), 25);
+        return await interaction.respond(ranked.map(row => {
+            const bits = [row.label];
+            if (row.discordId) bits.push(`Discord ${row.discordId}`);
+            if (row.webUserId) bits.push(`Web ${row.username || row.webUserId}`);
+            return { name: bits.join(' · ').slice(0, 100), value: row.id };
+        }));
+    } catch (e) {
+        console.error('[autocomplete] lỗi:', e.message);
+        try { await interaction.respond([]); } catch (err) { /* ignore */ }
+    }
+}
+
 async function handleInteractionInner(interaction) {
+    if (interaction.isAutocomplete && interaction.isAutocomplete()) return handleAutocomplete(interaction);
     if (interaction.isModalSubmit() && interaction.customId.startsWith('buycloud:')) return handleBuycloudModal(interaction);
     if (interaction.isButton() && interaction.customId.startsWith('reg:')) return handleRegButton(interaction);
     if (interaction.isButton() && interaction.customId.startsWith('copy:')) return handleCopyButton(interaction);

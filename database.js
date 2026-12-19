@@ -586,8 +586,9 @@ module.exports = {
                 .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
                 .slice(0, n);
         }
-        // Bỏ ký tự có thể phá cú pháp filter của PostgREST.
-        const safe = q.replace(/[(),*%_]/g, ' ').trim();
+        // Không strip ký tự khỏi dữ liệu: chỉ bỏ ký tự phá cú pháp PostgREST và
+        // escape wildcard của ilike (%, _) để username "foo_bar" vẫn khớp đúng.
+        const safe = q.replace(/[(),*]/g, ' ').replace(/([\\%_])/g, '\\$1').trim();
         if (!safe) return await module.exports.listWebUsers(n);
         const pattern = enc(`*${safe}*`);
         return await supabaseFetch(`web_users?select=*&or=(username.ilike.${pattern},id.ilike.${pattern},discord_id.ilike.${pattern})&order=created_at.desc&limit=${n}`);

@@ -83,6 +83,33 @@ function scoreCandidate(query, candidate) {
 }
 
 /**
+ * Gộp candidate cùng id (Discord ID) thành 1 kết quả giàu danh tính:
+ * giữ webUserId/username/discordId của cả bản web lẫn bản Discord.
+ */
+function mergeIdentities(candidates) {
+    const map = new Map();
+    for (const item of candidates || []) {
+        if (!item || item.id == null) continue;
+        const id = String(item.id);
+        const current = map.get(id);
+        if (!current) {
+            map.set(id, {
+                ...item,
+                id,
+                webUserId: item.webUserId ? String(item.webUserId) : '',
+                username: item.username ? String(item.username) : '',
+                discordId: item.discordId ? String(item.discordId) : '',
+            });
+            continue;
+        }
+        current.webUserId = current.webUserId || (item.webUserId ? String(item.webUserId) : '');
+        current.username = current.username || (item.username ? String(item.username) : '');
+        current.discordId = current.discordId || (item.discordId ? String(item.discordId) : '');
+    }
+    return [...map.values()];
+}
+
+/**
  * Gộp + dedupe theo id (Discord ID nếu có), chấm điểm và sắp xếp giảm dần.
  * Query rỗng: trả danh sách gần đây/nhất định (ưu tiên recentAt rồi tên).
  * Cùng id: giữ điểm cao hơn; hoà điểm thì ưu tiên bản discord.
@@ -118,5 +145,6 @@ module.exports = {
     levenshtein,
     jaccard,
     scoreCandidate,
+    mergeIdentities,
     rankCandidates,
 };

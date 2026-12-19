@@ -32,6 +32,7 @@ const userSearch = require('./user-search');
 const autobuy = require('./autobuy');
 const badges = require('./badges');
 const withdraw = require('./withdraw');
+const donate = require('./donate');
 const hostIp = require('./host-ip');
 const ads = require('./ads');
 const { getTodayString, nextVnMidnightIso, generateUniqueLinkToken, sha256, randomId, hashPassword, verifyPassword } = require('./utils');
@@ -1350,6 +1351,59 @@ router.post('/api/transfers', requireAuth, ah(async (req, res) => {
 router.get('/api/transfers', requireAuth, ah(async (req, res) => {
     const list = await db.getTransfersByUser(req.webUser.id, 50);
     res.json({ transfers: list });
+}));
+
+// ==================== DONATE (trong mục Chuyển tiền) ====================
+router.get('/api/donate', requireAuth, ah(async (req, res) => {
+    const list = await donate.listRequests();
+    res.json({
+        requests: list.filter(row => row.status === 'open').map(donate.publicRequest),
+        mine: list.filter(row => String(row.userId) === String(req.webUser.id)).map(donate.publicRequest),
+        maxOpen: donate.MAX_OPEN,
+        feePercent: Math.round(donate.FEE_RATE * 100),
+        balance: await db.getCoins(balanceKey(req.webUser)),
+    });
+}));
+
+router.post('/api/donate', requireAuth, ah(async (req, res) => {
+    try {
+        const row = await donate.createRequest({
+            webUser: req.webUser,
+            userKey: balanceKey(req.webUser),
+            amount: req.body.amount,
+            message: req.body.message,
+        });
+        hook('web:donate:create', { id: row.id, userId: req.webUser.id, amount: row.amount });
+        res.json({ ok: true, request: row });
+    } catch (e) {
+        res.status(400).json({ error: e.message });
+    }
+}));
+
+router.post('/api/donate/:id/cancel', requireAuth, ah(async (req, res) => {
+    try {
+        const row = await donate.cancelRequest(req.params.id, req.webUser.id);
+        hook('web:donate:cancel', { id: row.id, userId: req.webUser.id });
+        res.json({ ok: true, request: row });
+    } catch (e) {
+        res.status(400).json({ error: e.message });
+    }
+}));
+
+router.post('/api/donate/:id/pay', requireAuth, ah(async (req, res) => {
+    try {
+        const result = await donate.donate(req.params.id, {
+            donorUser: req.webUser,
+            donorKey: balanceKey(req.webUser),
+            amount: req.body.amount,
+        });
+        hook('web:donate:pay', {
+            id: result.request.id, donorId: req.webUser.id, amount: result.total - result.fee, fee: result.fee,
+        });
+        res.json({ ok: true, ...result });
+    } catch (e) {
+        res.status(400).json({ error: e.message });
+    }
 }));
 
 // ==================== RÚT TIỀN ====================
@@ -3072,9 +3126,11 @@ router.get('/api/admin/user-search', ah(async (req, res) => {
             id: String(user.discord_id || user.id),
             kind: 'web',
             label: String(user.username || user.id),
-            sub: user.discord_id ? `Discord ${user.discord_id}` : `Web ${user.id}`,
             name: String(user.username || ''),
             display: String(user.discord_id || ''),
+            webUserId: String(user.id),
+            username: String(user.username || ''),
+            discordId: String(user.discord_id || ''),
             recentAt: Date.parse(user.created_at) || 0,
         });
     }
@@ -3087,17 +3143,28 @@ router.get('/api/admin/user-search', ah(async (req, res) => {
                     id: String(member.id),
                     kind: 'discord',
                     label: String(member.displayName || member.username || member.id),
-                    sub: `${member.username ? `@${member.username}` : ''}${member.guild ? ` · ${member.guild}` : ''}`.trim(),
                     name: String(member.username || ''),
                     display: String(member.displayName || ''),
+                    webUserId: '',
+                    username: String(member.username || ''),
+                    discordId: String(member.id),
+                    guild: String(member.guild || ''),
                     recentAt: 0,
                 });
             }
         } catch (e) { console.error('[user-search] Discord lỗi:', e.message); }
     }
 
-    const results = userSearch.rankCandidates(raw, candidates, 20)
-        .map(({ id, kind, label, sub, score }) => ({ id, kind, label, sub, score }));
+    // Gộp danh tính web + Discord của cùng 1 người (cùng Discord ID) trước khi xếp hạng.
+    const merged = userSearch.mergeIdentities(candidates).map(item => {
+        const parts = [];
+        if (item.discordId) parts.push(`Discord: ${item.discordId}`);
+        if (item.webUserId) parts.push(`Web: ${item.webUserId}${item.username ? ` (${item.username})` : ''}`);
+        if (!item.webUserId && item.guild) parts.push(item.guild);
+        return { ...item, sub: parts.join(' · ') };
+    });
+    const results = userSearch.rankCandidates(raw, merged, 20)
+        .map(({ id, kind, label, sub, score, webUserId, username, discordId }) => ({ id, kind, label, sub, score, webUserId, username, discordId }));
     res.json({ results, q: raw });
 }));
 

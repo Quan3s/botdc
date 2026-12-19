@@ -1598,7 +1598,7 @@ function loadView(view) {
   else if (view === 'topup') loadTopup();
   else if (view === 'withdraw') loadWithdraw();
   else if (LEADERBOARD_VIEWS.includes(view)) loadLeaderboard(view);
-  else if (view === 'transfer') loadTransfers();
+  else if (view === 'transfer') { loadTransfers(); loadDonate(); }
   // Admin được nạp trong syncSidebar -> showAdminPanel (tránh fetch trùng).
   else if (view === 'messages') { /* panel được mở từ nút chat trên topbar */ }
 }
@@ -4181,6 +4181,73 @@ async function loadTransfers() {
       : `<div class="empty">${esc(t('transfer.empty'))}</div>`;
   } catch (err) { toast(err.message, 'error'); }
 }
+
+// ==================== DONATE (trong mục Chuyển tiền) ====================
+async function loadDonate() {
+  const root = $('#donate-list');
+  if (!root) return;
+  try {
+    const data = await api('/api/donate');
+    setText('#donate-balance', `${num(data.balance)} xu · phí ${num(data.feePercent)}% · tối đa ${num(data.maxOpen)} yêu cầu`);
+    const rows = data.requests || [];
+    root.innerHTML = rows.length ? rows.map(r => {
+      const mine = String(r.userId) === String(state.user && state.user.id);
+      return `
+        <div class="mini-row">
+          <span><b>${esc(r.username || r.userId)}</b> · ${num(r.donated)}/${num(r.amount)} coin
+            ${r.message ? `<br /><small class="muted">${esc(r.message)}</small>` : ''}</span>
+          <span>${mine
+            ? `<button class="btn btn-danger btn-sm" data-donate-cancel="${esc(r.id)}">${esc(t('donate.cancel'))}</button>`
+            : `<input type="number" min="1" max="${num(r.remaining)}" value="${num(r.remaining)}" data-donate-input="${esc(r.id)}" style="width:96px" />
+               <button class="btn btn-soft btn-sm" data-donate-pay="${esc(r.id)}">${esc(t('donate.pay'))}</button>`}</span>
+        </div>`;
+    }).join('') : `<div class="empty">${esc(t('donate.empty'))}</div>`;
+
+    $$('[data-donate-cancel]', root).forEach(btn => btn.addEventListener('click', async () => {
+      try {
+        await api(`/api/donate/${encodeURIComponent(btn.dataset.donateCancel)}/cancel`, { method: 'POST' });
+        toast(t('donate.cancelled'));
+        await loadDonate();
+      } catch (err) { toast(err.message, 'error'); }
+    }));
+    $$('[data-donate-pay]', root).forEach(btn => btn.addEventListener('click', async () => {
+      const id = btn.dataset.donatePay;
+      const input = root.querySelector(`[data-donate-input="${id}"]`);
+      const amount = Math.floor(Number(input && input.value));
+      if (!(amount >= 1)) return toast(t('donate.amountInvalid'), 'error');
+      btn.disabled = true;
+      try {
+        const result = await api(`/api/donate/${encodeURIComponent(id)}/pay`, { method: 'POST', body: JSON.stringify({ amount }) });
+        toast(t('donate.paid', { amount: num(result.total - result.fee), fee: num(result.fee) }));
+        await Promise.all([refreshUser(), loadDonate()]);
+      } catch (err) { btn.disabled = false; toast(err.message, 'error'); }
+    }));
+  } catch (err) {
+    root.innerHTML = `<div class="empty">${esc(err.message)}</div>`;
+  }
+}
+
+$('#donate-create-btn')?.addEventListener('click', async e => {
+  const btn = e.currentTarget;
+  const box = $('#donate-result');
+  btn.disabled = true;
+  try {
+    const data = await api('/api/donate', {
+      method: 'POST',
+      body: JSON.stringify({ amount: $('#donate-amount').value, message: $('#donate-message').value }),
+    });
+    if (box) {
+      box.className = 'result-box';
+      setText(box, t('donate.created', { amount: num(data.request.amount) }));
+      box.classList.remove('hidden');
+    }
+    $('#donate-message').value = '';
+    await loadDonate();
+  } catch (err) {
+    if (box) { box.className = 'result-box error'; setText(box, err.message); box.classList.remove('hidden'); }
+  } finally { btn.disabled = false; }
+});
+$('#donate-refresh')?.addEventListener('click', () => loadDonate());
 
 // ==================== PROFILE ====================
 $('#copy-token-btn').addEventListener('click', e => copyText(state.user?.linkToken || '', e.currentTarget));

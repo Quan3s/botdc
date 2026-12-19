@@ -105,3 +105,26 @@ test('candidate thiếu id bị bỏ qua', () => {
     assert.equal(rows.length, 1);
     assert.equal(rows[0].id, '1');
 });
+
+test('ký tự đặc biệt: chỉ normalize để so, không strip khỏi dữ liệu', () => {
+    assert.equal(search.normalizeText('Nguyễn_Văn.Đức-01'), 'nguyen_van.duc-01');
+    const rows = search.rankCandidates('foo_bar', [candidate('1', 'foo_bar'), candidate('2', 'foobar')]);
+    assert.equal(rows[0].id, '1');
+    assert.equal(rows[0].score, 85); // khớp chính xác username có gạch dưới
+    assert.ok(rows.some(r => r.id === '2'), 'bản không gạch dưới vẫn gần đúng');
+});
+
+test('mergeIdentities: gộp web + Discord cùng người, giữ đủ danh tính', () => {
+    const merged = search.mergeIdentities([
+        { id: '123', kind: 'web', label: 'alice', webUserId: 'web-1', username: 'alice', discordId: '' },
+        { id: '123', kind: 'discord', label: 'Alice D', webUserId: '', username: 'alice_d', discordId: '123' },
+        { id: '456', kind: 'discord', label: 'bob', webUserId: '', username: 'bob', discordId: '456' },
+    ]);
+    assert.equal(merged.length, 2);
+    const alice = merged.find(r => r.id === '123');
+    assert.equal(alice.webUserId, 'web-1');
+    assert.equal(alice.discordId, '123');
+    assert.equal(alice.username, 'alice');
+    const bob = merged.find(r => r.id === '456');
+    assert.equal(bob.webUserId, '');
+});

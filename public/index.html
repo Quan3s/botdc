@@ -1134,6 +1134,18 @@
             <div class="card-head"><h3 data-i18n="transfer.history">Lịch sử chuyển</h3></div>
             <div id="transfer-history" class="mini-list"></div>
           </div>
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="gift"></span><span data-i18n="donate.title">Yêu cầu donate</span></h3><span id="donate-balance" class="pill">—</span></div>
+            <p class="muted" data-i18n="donate.desc">Tạo yêu cầu nhận donate (tối đa 5 yêu cầu đang mở). Người donate trả thêm phí 5%.</p>
+            <label><span data-i18n="donate.amount">Số coin</span><input id="donate-amount" type="number" min="1" value="100" /></label>
+            <label><span data-i18n="donate.message">Nội dung (tuỳ chọn)</span><input id="donate-message" maxlength="200" placeholder="VD: cần coin mua device..." /></label>
+            <button id="donate-create-btn" class="btn btn-primary btn-block"><span class="ico" data-icon="send"></span><span data-i18n="donate.create">Tạo yêu cầu</span></button>
+            <div id="donate-result" class="result-box hidden"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="orders"></span><span data-i18n="donate.listTitle">Đang gọi donate</span></h3><button id="donate-refresh" class="btn btn-ghost btn-sm" data-i18n="admin.refresh">Làm mới</button></div>
+            <div id="donate-list" class="mini-list"></div>
+          </div>
         </div>
       </section>
 
