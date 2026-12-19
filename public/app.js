@@ -39,6 +39,8 @@ const DEVICE_LOGOS = {
   vmos: 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSnEz_zC4ZHJBI8GYKBKoLB4OArt8V9lVet6fX5Ndv83w&s=10',
   vsphone: 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcT_g3u538-aiEWP_68-48toiD36I5eBqhVWVI6V0U0uww&s=10',
   ugphone: 'https://img.utdstc.com/icon/48f/fcd/48ffcdcfb167f38e517727e184da795d34418c94094af934298aacc64fceddb6:600',
+  // Icon chính thức của https://www.beibeicloud.net/ (favicon trong head).
+  bb: 'https://www.beibeicloud.net/assets/bbcloud.ico',
 };
 
 // Logo nhà cung cấp link (API cũng trả p.logo, dùng fallback nếu thiếu).
@@ -725,6 +727,13 @@ function renderProviderLogos(root = document) {
       img.src = src;
       img.alt = '';
       img.loading = 'lazy';
+      // Ảnh logo lỗi thì fallback icon cloud như trước.
+      img.onerror = () => {
+        const fallback = document.createElement('span');
+        fallback.className = 'provider-logo provider-logo-icon';
+        fallback.innerHTML = icon('cloud', 16);
+        img.replaceWith(fallback);
+      };
       el.insertBefore(img, el.firstChild);
       return;
     }
