@@ -28,13 +28,12 @@ const STOCK_ERROR_MESSAGE = 'Kho đang hết hàng, vui lòng đợi và thử l
 
 /**
  * Backend hợp lệ cho Buy Device theo provider.
- * UG không còn trong buy_device (mua account UG qua Meows ở luồng khác).
+ * Chủ dự án chốt: Buy Device CHỈ còn Hanami (VM/VS). CTVM/AutoBuy vẫn dùng cho
+ * mua tài khoản (mua nhanh), không thuộc buy_device. UG mua account qua Meows.
  */
 const BUY_CLOUD_BACKENDS = Object.freeze({
-    VM: Object.freeze(['ctvm', 'autobuy', 'hanami']),
-    VS: Object.freeze(['autobuy', 'hanami']),
-    UMO: Object.freeze(['autobuy']),
-    BB: Object.freeze(['autobuy']),
+    VM: Object.freeze(['hanami']),
+    VS: Object.freeze(['hanami']),
 });
 
 /** Chuẩn hoá provider/backend Buy Device; null nếu provider không hỗ trợ. */
@@ -46,7 +45,7 @@ function parseBuyCloudChoice(provider, backend) {
     return { provider: p, backend: allowed.includes(b) ? b : '', allowed };
 }
 
-/** Hanami chỉ dùng được cho VMOS/VSPhone (không UG/UmoCloud). */
+/** Hanami chỉ dùng được cho VMOS/VSPhone (không UG/UmoCloud/BBCloud). */
 function hanamiCloudId(provider) {
     const p = String(provider || '').toUpperCase();
     return p === 'VM' || p === 'VS' ? p : null;

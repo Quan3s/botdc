@@ -1157,15 +1157,10 @@ client.once('clientReady', async () => {
         new SlashCommandBuilder().setName('code').setDescription('Nhập Gift Code để nhận xu')
             .addStringOption(o => o.setName('gift_code').setDescription('Mã quà tặng').setRequired(true)),
         new SlashCommandBuilder().setName('buycloud').setDescription('Mua máy Cloud (mọi provider 10 xu)')
-            .addStringOption(o => o.setName('provider').setDescription('Loại cloud / backend').setRequired(true)
+            .addStringOption(o => o.setName('provider').setDescription('Loại cloud (Hanami)').setRequired(true)
                 .addChoices(
-                    { name: 'VMOS - CTVM', value: 'VM' },
-                    { name: 'VMOS - AutoBuy', value: 'VM_AUTO' },
                     { name: 'VMOS - Hanami', value: 'VM_HANAMI' },
-                    { name: 'VSPhone - AutoBuy', value: 'VS' },
-                    { name: 'VSPhone - Hanami', value: 'VS_HANAMI' },
-                    { name: 'UmoCloud - AutoBuy', value: 'UMO' },
-                    { name: 'BBCloud - AutoBuy', value: 'BB' }
+                    { name: 'VSPhone - Hanami', value: 'VS_HANAMI' }
                 )),
         new SlashCommandBuilder().setName('asynctas').setDescription(`Mua nhanh UGPhone (${priceNow.UG} xu)`.slice(0, 100))
             .addStringOption(o => o.setName('provider').setDescription('Chọn dịch vụ').setRequired(true)
@@ -1365,44 +1360,27 @@ async function handleBuycloudModal(interaction) {
     const inputData = interaction.fields.getTextInputValue('input_data').trim();
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {
-        // Map lựa chọn menu -> provider + backend (Hanami chỉ cho VM/VS).
+        // Buy Device chỉ còn Hanami (VM/VS); CTVM/AutoBuy chỉ dùng mua tài khoản.
         const choices = {
-            VM: { provider: 'VM', backend: 'ctvm' },
-            VM_AUTO: { provider: 'VM', backend: 'autobuy' },
             VM_HANAMI: { provider: 'VM', backend: 'hanami' },
-            VS: { provider: 'VS', backend: 'autobuy' },
             VS_HANAMI: { provider: 'VS', backend: 'hanami' },
-            UMO: { provider: 'UMO', backend: 'autobuy' },
-            BB: { provider: 'BB', backend: 'autobuy' },
         };
         const choice = choices[cloudIdRaw];
         if (!choice) {
             return await interaction.editReply({ content: '❌ Provider này đã ngừng hỗ trợ. Dùng /buycloud để chọn lại.' });
         }
-        const { provider, backend } = choice;
+        const { provider } = choice;
         if (!inputData.includes('|')) {
             return await interaction.editReply({ content: '❌ Sai định dạng. Nhập theo dạng: `tài khoản|mật khẩu`' });
-        }
-        if (backend === 'ctvm' && !(await getCtvmApiKey())) {
-            return await interaction.editReply({ content: '❌ Bot chưa cấu hình API key CTVM (Admin → Cookie hoặc env CTVM_API_KEY).' });
         }
         // Mọi provider 10 xu (mặc định), kiểm tra số dư trước và chỉ trừ khi thành công.
         const cost = autobuy.cloudBuyCost(economy.snapshot().deviceCosts);
         const balance = await db.getCoins(userId);
         if (balance < cost) return await interaction.editReply({ content: `❌ Không đủ xu (cần ${cost}). Số dư: ${balance} xu.` });
 
-        let result;
-        if (backend === 'hanami') {
-            result = await buyHanami(provider, null, inputData);
-            // Lỗi provider: chỉ báo message chung như các luồng mua.
-            if (!result.ok) return await interaction.editReply({ content: `❌ ${services.STOCK_ERROR_MESSAGE}` });
-        } else if (backend === 'autobuy') {
-            result = await autobuy.claim({ provider: provider.toLowerCase(), account: inputData });
-            if (!result.ok) return await interaction.editReply({ content: `❌ Lỗi từ AutoBuy: ${result.message}`.slice(0, 1900) });
-        } else {
-            result = await claimVmosTrial(inputData);
-            if (!result.ok) return await interaction.editReply({ content: `❌ Lỗi từ CTVM: ${result.message}`.slice(0, 1900) });
-        }
+        const result = await buyHanami(provider, null, inputData);
+        // Lỗi provider: chỉ báo message chung như các luồng mua.
+        if (!result.ok) return await interaction.editReply({ content: `❌ ${services.STOCK_ERROR_MESSAGE}` });
         const newBalance = await db.updateCoins(userId, -cost);
         await interaction.editReply({ content: `✅ **Mua ${CLOUD_NAMES[provider] || provider} thành công!** Đã trừ ${cost} xu (còn ${newBalance} xu).\n${result.message}` });
     } catch (error) {
@@ -1441,7 +1419,6 @@ function buildRegPanel(ownerId) {
             '**Mua nhanh ASYNCTAS**',
             `• UGPhone (Meows) — ${prices.UG} xu`,
             `• VSPhone (AutoBuy) — ${prices.VSA || 150} xu`,
-            `• UmoCloud (AutoBuy) — ${prices.UMO} xu`,
             `• BBCloud (AutoBuy) — ${prices.BB || 150} xu`,
             '',
             '💰 Chỉ trừ xu khi tạo thành công.',
@@ -1459,8 +1436,8 @@ function buildRegPanel(ownerId) {
     if (logos.UG) ugEmbed.setThumbnail(logos.UG);
 
     const vsEmbed = new EmbedBuilder()
-        .setTitle('VSPhone / UmoCloud — Mua nhanh')
-        .setDescription(`Account lấy từ pool AutoBuy · **VSPhone ${prices.VSA || 150} xu** · **UmoCloud ${prices.UMO} xu** · **VSPhone VIP 6h ${prices.VSVIP} xu / 8-11h ${prices.VS11H} xu**`)
+        .setTitle('VSPhone — Mua nhanh')
+        .setDescription(`Account lấy từ pool AutoBuy · **VSPhone ${prices.VSA || 150} xu** · **VSPhone VIP 6h ${prices.VSVIP} xu / 8-11h ${prices.VS11H} xu**`)
         .setColor(0x39F58A);
     if (logos.VS) vsEmbed.setThumbnail(logos.VS);
 
@@ -1468,8 +1445,7 @@ function buildRegPanel(ownerId) {
         regButton(`reg:vmos:${ownerId}`, `VMOS CTVM · ${prices.VM} xu`, ButtonStyle.Success, 'REG_EMOJI_VMOS', '🌐', false),
         regButton(`reg:vmos-auto:${ownerId}`, `VMOS AutoBuy · ${prices.VM} xu`, ButtonStyle.Success, 'REG_EMOJI_VMOS', '🌐', false),
         regButton(`reg:meows-ug:${ownerId}`, `UGPhone · ${prices.UG} xu`, ButtonStyle.Primary, 'REG_EMOJI_UGPHONE', '🟢', false),
-        regButton(`reg:vsphone:${ownerId}`, `VSPhone · ${prices.VSA || 150} xu`, ButtonStyle.Primary, 'REG_EMOJI_VSVIP', '💎', false),
-        regButton(`reg:umo:${ownerId}`, `UmoCloud · ${prices.UMO} xu`, ButtonStyle.Primary, 'REG_EMOJI_UMO', '☁️', false)
+        regButton(`reg:vsphone:${ownerId}`, `VSPhone · ${prices.VSA || 150} xu`, ButtonStyle.Primary, 'REG_EMOJI_VSVIP', '💎', false)
     );
     // BBCloud thêm sau nên để hàng riêng (mỗi ActionRow tối đa 5 nút).
     const bbRow = new ActionRowBuilder().addComponents(
@@ -1681,7 +1657,6 @@ async function handleRegButton(interaction) {
         else if (service === 'meows-vsvip') await buyMeowsForUser(interaction, userId, 'VSVIP');
         else if (service === 'meows-vs11h') await buyMeowsForUser(interaction, userId, 'VS11H');
         else if (service === 'vsphone') await regAutobuyAccount(interaction, userId, 'vs');
-        else if (service === 'umo') await regAutobuyAccount(interaction, userId, 'umo');
         else if (service === 'bb') await regAutobuyAccount(interaction, userId, 'bb');
         else await interaction.editReply({ content: '🚧 Dịch vụ này sắp có.' });
         const prices = economy.snapshot().deviceCosts;
@@ -1691,9 +1666,8 @@ async function handleRegButton(interaction) {
                     : service === 'meows-vsvip' ? prices.VSVIP
                         : service === 'meows-vs11h' ? prices.VS11H
                             : service === 'vsphone' ? autobuy.providerCost('vs', prices)
-                                : service === 'umo' ? autobuy.providerCost('umo', prices)
-                                    : service === 'bb' ? autobuy.providerCost('bb', prices)
-                                        : service === 'meows-umo' ? prices.UMO : prices.VM;
+                                : service === 'bb' ? autobuy.providerCost('bb', prices)
+                                    : prices.VM;
         hook('bot:device:reg', { service, userId, cost: regCost });
     } catch (error) {
         console.error(`[reg:${service}] lỗi:`, error, error.cause);
@@ -2415,7 +2389,6 @@ async function handleInteractionInner(interaction) {
                 .setDescription([
                     deviceStatusLine('VMOS Cloud', data.vmos),
                     deviceStatusLine('VSPhone', data.vsphone),
-                    deviceStatusLine('UmoCloud', data.umocloud),
                     deviceStatusLine('UGPhone', data.ugphone),
                 ].join('\n'))
                 .setFooter({ text: `Nguồn: ${data.source || 'cache'} · ${new Date(data.checkedAt).toLocaleTimeString('vi-VN')}` });
@@ -2844,11 +2817,12 @@ async function handleInteractionInner(interaction) {
     // LỆNH /buycloud (mở bảng nhập dữ liệu)
     if (interaction.commandName === 'buycloud') {
         const cloudId = interaction.options.getString('provider');
-        if (!['VM', 'VM_AUTO', 'VS', 'UMO'].includes(cloudId)) {
+        // Buy Device chỉ còn Hanami (VM/VS).
+        if (!['VM_HANAMI', 'VS_HANAMI'].includes(cloudId)) {
             return interaction.reply({ content: '❌ Provider không hợp lệ.', flags: MessageFlags.Ephemeral });
         }
         const cost = autobuy.cloudBuyCost(economy.snapshot().deviceCosts);
-        const label = cloudId === 'VM_AUTO' ? 'VMOS (AutoBuy)' : cloudId === 'VM' ? 'VMOS (CTVM)' : CLOUD_NAMES[cloudId];
+        const label = CLOUD_NAMES[cloudId.startsWith('VM') ? 'VM' : 'VS'];
         const input = new TextInputBuilder()
             .setCustomId('input_data')
             .setLabel(`Tài khoản|Mật khẩu (${cost} xu)`)

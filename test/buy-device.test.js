@@ -15,12 +15,16 @@ after(() => {
     try { fs.rmSync(TMP_DB, { force: true }); } catch (e) { /* ignore */ }
 });
 
-test('backend mapping: Hanami chỉ cho VM/VS, UG không còn trong buy_device', () => {
-    assert.deepEqual([...services.BUY_CLOUD_BACKENDS.VM], ['ctvm', 'autobuy', 'hanami']);
-    assert.deepEqual([...services.BUY_CLOUD_BACKENDS.VS], ['autobuy', 'hanami']);
-    assert.deepEqual([...services.BUY_CLOUD_BACKENDS.UMO], ['autobuy']);
+test('Buy Device chỉ còn Hanami cho VM/VS; UMO/BB/UG không còn', () => {
+    assert.deepEqual([...services.BUY_CLOUD_BACKENDS.VM], ['hanami']);
+    assert.deepEqual([...services.BUY_CLOUD_BACKENDS.VS], ['hanami']);
+    assert.equal(services.BUY_CLOUD_BACKENDS.UMO, undefined);
+    assert.equal(services.BUY_CLOUD_BACKENDS.BB, undefined);
+    assert.equal(services.BUY_CLOUD_BACKENDS.UG, undefined);
 
     assert.equal(services.parseBuyCloudChoice('UG', 'hanami'), null);
+    assert.equal(services.parseBuyCloudChoice('UMO', 'autobuy'), null);
+    assert.equal(services.parseBuyCloudChoice('BB', 'autobuy'), null);
     assert.equal(services.parseBuyCloudChoice('', ''), null);
 
     const vm = services.parseBuyCloudChoice('vm', 'HANAMI');
@@ -30,14 +34,27 @@ test('backend mapping: Hanami chỉ cho VM/VS, UG không còn trong buy_device',
     const vs = services.parseBuyCloudChoice('VS', 'hanami');
     assert.equal(vs.backend, 'hanami');
 
-    // Backend không hợp lệ -> rỗng để caller chọn mặc định.
-    assert.equal(services.parseBuyCloudChoice('UMO', 'hanami').backend, '');
-    assert.equal(services.parseBuyCloudChoice('VM', 'xyz').backend, '');
+    // CTVM/AutoBuy không còn là backend hợp lệ của Buy Device.
+    assert.equal(services.parseBuyCloudChoice('VM', 'ctvm').backend, '');
+    assert.equal(services.parseBuyCloudChoice('VM', 'autobuy').backend, '');
+    assert.equal(services.parseBuyCloudChoice('VS', 'autobuy').backend, '');
 
     assert.equal(services.hanamiCloudId('VM'), 'VM');
     assert.equal(services.hanamiCloudId('VS'), 'VS');
     assert.equal(services.hanamiCloudId('UMO'), null);
     assert.equal(services.hanamiCloudId('UG'), null);
+    assert.equal(services.hanamiCloudId('BB'), null);
+});
+
+test('Mua nhanh vẫn giữ CTVM/AutoBuy: autobuy module hỗ trợ vm/vs/bb/umo', () => {
+    for (const provider of ['vm', 'vs', 'bb', 'umo']) {
+        assert.equal(autobuy.normalizeProvider(provider), provider);
+    }
+    assert.equal(autobuy.POOL_PATHS.vm, '/reg_vm');
+    assert.equal(autobuy.POOL_PATHS.vs, '/reg_vs');
+    assert.equal(autobuy.POOL_PATHS.bb, '/reg_bb');
+    // BBCloud chỉ dùng mua nhanh (không nằm trong Buy Device).
+    assert.equal(autobuy.providerCost('bb', {}), 150);
 });
 
 test('giá buy device dùng chung 10 xu cho mọi provider', () => {

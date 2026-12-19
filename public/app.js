@@ -25,7 +25,7 @@ const state = {
   shopResumeChecked: false,
   chat: { contacts: [], with: null, withAdmin: false, messages: [], poll: null, unread: 0, open: false },
   adminReviews: [],
-  deviceCosts: { VM: 60, VSVIP: 150, VS11H: 400, UMO: 150, UG: 490 },
+  deviceCosts: { VM: 60, VSVIP: 150, VS11H: 400, BB: 150, UG: 490 },
   googleReward: 2000,
 };
 
@@ -728,7 +728,7 @@ function renderProviderLogos(root = document) {
       el.insertBefore(img, el.firstChild);
       return;
     }
-    // Chưa có logo chính thức (vd UMO): dùng icon cloud có sẵn trong icons.js.
+    // Chưa có logo chính thức (vd BBCloud): dùng icon cloud có sẵn trong icons.js.
     const span = document.createElement('span');
     span.className = 'provider-logo provider-logo-icon';
     span.innerHTML = icon('cloud', 16);
@@ -3244,52 +3244,6 @@ $$('[data-reg]').forEach(btn => btn.addEventListener('click', async () => {
 
 const MEOWS_LABELS = { UG: 'UGPhone', VS: 'VSPhone' };
 
-function renderUmoSteps(steps) {
-  return `<div class="umo-steps">${(steps || []).map(s => {
-    const status = String(s.status || 'pending').toLowerCase();
-    const mark = status === 'done' ? '✓' : status === 'error' ? '✗' : '…';
-    return `<div class="umo-step ${esc(status)}"><b>${mark}</b><span>${esc(s.label || s.key || '')}</span></div>`;
-  }).join('')}</div>`;
-}
-
-/** Theo dõi nhiệm vụ UmoCloud đang chạy nền bên Meows. */
-async function pollUmoTask(taskId, box, tries = 0) {
-  try {
-    const data = await api(`/api/device/umocloud/task/${encodeURIComponent(taskId)}`);
-    const task = data.task || {};
-    const status = String(task.status || '').toLowerCase();
-    if (status === 'done') {
-      const copy = task.copyText || [task.email, task.password].filter(Boolean).join('|');
-      box.className = 'result-box';
-      box.innerHTML = `
-        <div>UmoCloud · ${esc(task.message || t('device.umoDone'))}</div>
-        ${task.email ? `<div>${esc(task.email)}</div>` : ''}
-        ${task.password ? `<div>${esc(task.password)}</div>` : ''}
-        ${task.instanceCode ? `<div>instanceCode: <code>${esc(task.instanceCode)}</code></div>` : ''}
-        ${task.loginUrl ? `<div><a href="${esc(task.loginUrl)}" target="_blank" rel="noopener">${esc(task.loginUrl)}</a></div>` : ''}
-        ${copy ? `<div class="accounts-box">${esc(copy)}</div>
-        <div class="copy-row"><button class="btn btn-soft btn-sm" id="umo-copy">${icon('copy', 14)}<span>${esc(t('shop.copyAll'))}</span></button></div>` : ''}`;
-      $('#umo-copy')?.addEventListener('click', ev => copyText(copy, ev.currentTarget));
-      await refreshUser();
-      return;
-    }
-    if (status === 'error') {
-      box.className = 'result-box error';
-      box.innerHTML = `${esc(task.error || t('device.umoFailed'))}${task.refunded ? `<div>${esc(t('device.umoRefunded', { amount: num(task.cost) }))}</div>` : ''}`;
-      await refreshUser();
-      return;
-    }
-    box.className = 'result-box';
-    box.innerHTML = `<div>UmoCloud · ${esc(task.message || t('device.umoProcessing'))}</div>
-      ${renderUmoSteps(task.steps)}
-      <div class="muted">task: ${esc(taskId)}</div>`;
-    if (tries < 120) setTimeout(() => pollUmoTask(taskId, box, tries + 1), 2500);
-  } catch (err) {
-    if (tries < 120) setTimeout(() => pollUmoTask(taskId, box, tries + 1), 5000);
-    else { box.className = 'result-box error'; setText(box, err.message); }
-  }
-}
-
 $$('[data-meows]').forEach(btn => btn.addEventListener('click', async () => {
   const provider = btn.dataset.meows;
   const box = $('#meows-result');
@@ -3300,16 +3254,6 @@ $$('[data-meows]').forEach(btn => btn.addEventListener('click', async () => {
   btn.disabled = true;
   try {
     const data = await api('/api/device/meows', { method: 'POST', body: JSON.stringify({ provider }) });
-    if (data.kind === 'umocloud-task' && data.taskId) {
-      box.className = 'result-box';
-      box.innerHTML = `<div>UmoCloud · ${esc(data.message || t('device.umoProcessing'))}</div>
-        ${renderUmoSteps(data.steps)}
-        <div class="muted">task: ${esc(data.taskId)}</div>`;
-      box.classList.remove('hidden');
-      await refreshUser();
-      pollUmoTask(data.taskId, box);
-      return;
-    }
     box.className = 'result-box';
     const isVip = provider === 'VSVIP' || provider === 'VS11H';
     const ugFields = data.kind === 'ugphone' && Array.isArray(data.fields) ? data.fields : [];
@@ -3350,12 +3294,12 @@ $$('[data-meows]').forEach(btn => btn.addEventListener('click', async () => {
   finally { btn.disabled = false; }
 }));
 
-// Mua account từ pool AutoBuy (VMOS / VSPhone / UmoCloud), giá lấy theo provider.
+// Mua account từ pool AutoBuy (VMOS / VSPhone / BBCloud), giá lấy theo provider.
 $$('[data-autobuy]').forEach(btn => btn.addEventListener('click', async () => {
   const provider = btn.dataset.autobuy;
   const box = $('#meows-result');
-  const economyKey = provider === 'vm' ? 'VM' : provider === 'vs' ? 'VSA' : provider === 'bb' ? 'BB' : 'UMO';
-  const name = provider === 'vm' ? 'VMOS' : provider === 'vs' ? 'VSPhone' : provider === 'bb' ? 'BBCloud' : 'UmoCloud';
+  const economyKey = provider === 'vm' ? 'VM' : provider === 'vs' ? 'VSA' : 'BB';
+  const name = provider === 'vm' ? 'VMOS' : provider === 'vs' ? 'VSPhone' : 'BBCloud';
   const cost = Number((state.deviceCosts || {})[economyKey]) || (provider === 'vm' ? 60 : 150);
   if (!window.confirm(t('device.confirmQuick', { name, cost: num(cost) }))) return;
   btn.disabled = true;
@@ -3632,12 +3576,11 @@ function setDeviceStatus(sel, device) {
   el.innerHTML = icon(online ? 'dot-online' : 'dot-offline', 12) + `<span>${esc(label + stock)}</span>`;
 }
 
-/** Số acc còn lại hiển thị ngay trên nút Mua nhanh (VSPhone 6h/8-11h, UmoCloud). */
+/** Số acc còn lại hiển thị ngay trên nút Mua nhanh (VSPhone 6h/8-11h, UGPhone). */
 function updateStockCounts(data) {
   const map = {
     VSVIP: data.vsphone,
     VS11H: data.vsphone_11h,
-    UMO: data.umocloud,
     UG: data.ugphone,
   };
   $$('[data-stock]').forEach(el => {
@@ -3656,7 +3599,6 @@ async function loadCloudStatus(force = false) {
     setDeviceStatus('#status-meows-vmos', data.vmos);
     setDeviceStatus('#status-meows-vsphone', data.vsphone);
     setDeviceStatus('#status-meows-vsphone-11h', data.vsphone_11h);
-    setDeviceStatus('#status-meows-umocloud', data.umocloud);
     setDeviceStatus('#status-meows-ugphone', data.ugphone);
     updateStockCounts(data);
   } catch (err) { toast(err.message, 'error'); }
@@ -4819,7 +4761,6 @@ async function loadAdminEconomy() {
     $('#admin-cost-vs').value = c.deviceCosts.VS;
     $('#admin-cost-vsvip').value = c.deviceCosts.VSVIP;
     $('#admin-cost-vs11h').value = c.deviceCosts.VS11H;
-    $('#admin-cost-umo').value = c.deviceCosts.UMO;
     $('#admin-cost-bb').value = c.deviceCosts.BB;
     $('#admin-cost-ug').value = c.deviceCosts.UG;
     $('#admin-cost-buycloud').value = c.deviceCosts.BUYCLOUD;
@@ -4857,7 +4798,6 @@ function readEconomyForm() {
       VS: Math.max(1, Number($('#admin-cost-vs').value) || 100),
       VSVIP: Math.max(1, Number($('#admin-cost-vsvip').value) || 150),
       VS11H: Math.max(1, Number($('#admin-cost-vs11h').value) || 400),
-      UMO: Math.max(1, Number($('#admin-cost-umo').value) || 150),
       BB: Math.max(1, Number($('#admin-cost-bb').value) || 150),
       UG: Math.max(1, Number($('#admin-cost-ug').value) || 490),
       BUYCLOUD: Math.max(1, Number($('#admin-cost-buycloud').value) || 10),

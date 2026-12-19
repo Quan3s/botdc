@@ -1856,17 +1856,17 @@ function pickVmosBackend() {
 
 router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
     const inputData = String(req.body.inputData || '').trim();
-    const claimProxies = String(req.body.claimProxies || '').trim();
 
-    // Provider/backend hợp lệ: VM (ctvm/autobuy/hanami), VS (autobuy/hanami), UMO (autobuy).
-    // UG không còn ở buy_device; account UG vẫn mua qua Meows ở luồng khác.
+    // Buy Device CHỈ còn Hanami cho VMOS/VSPhone (CTVM/AutoBuy chỉ dùng mua tài khoản).
     const choice = services.parseBuyCloudChoice(req.body.provider, req.body.backend);
     if (!choice) return res.status(400).json({ error: 'Provider không hợp lệ.' });
     const { provider } = choice;
-    if (!inputData) return res.status(400).json({ error: 'Nhập dữ liệu (tài khoản|mật khẩu hoặc Local Storage).' });
+    const cloudId = services.hanamiCloudId(provider);
+    if (!cloudId) return res.status(400).json({ error: 'Hanami không hỗ trợ provider này.' });
+    if (!inputData) return res.status(400).json({ error: 'Nhập dữ liệu (tài khoản|mật khẩu).' });
 
     const key = balanceKey(req.webUser);
-    // Giá mua cloud dùng chung cho mọi provider (mặc định 10 xu), chỉ trừ khi thành công.
+    // Giá mua cloud dùng chung (mặc định 10 xu), chỉ trừ khi thành công.
     const cost = autobuy.cloudBuyCost(economy.snapshot().deviceCosts);
     const balance = await db.getCoins(key);
     if (balance < cost) return res.status(400).json({ error: `Không đủ xu (cần ${cost}). Số dư: ${balance}.` });
@@ -1874,32 +1874,19 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
     if (busyUsers.has(key)) return res.status(409).json({ error: 'Bạn đang có thao tác khác, thử lại sau.' });
     busyUsers.add(key);
     try {
-        // Backend trống: VM luân phiên CTVM/AutoBuy (client cũ), provider khác lấy backend đầu tiên.
-        const backend = choice.backend || (provider === 'VM' ? pickVmosBackend() : choice.allowed[0]);
-        let result;
-        if (backend === 'hanami') {
-            const cloudId = services.hanamiCloudId(provider);
-            if (!cloudId) return res.status(400).json({ error: 'Hanami không hỗ trợ provider này.' });
-            result = await services.buyHanami(cloudId, null, inputData);
-            // Lỗi provider: chỉ báo message chung, không lộ chi tiết Hanami.
-            if (!result.ok) return res.status(400).json({ error: services.STOCK_ERROR_MESSAGE });
-        } else if (backend === 'autobuy') {
-            result = await autobuy.claim({ provider: provider.toLowerCase(), account: inputData, claimProxies });
-            if (!result.ok) return res.status(400).json({ error: result.message });
-        } else {
-            result = await services.claimVmosTrial(inputData);
-            if (!result.ok) return res.status(400).json({ error: result.message });
-        }
+        const result = await services.buyHanami(cloudId, null, inputData);
+        // Lỗi provider: chỉ báo message chung, không lộ chi tiết Hanami.
+        if (!result.ok) return res.status(400).json({ error: services.STOCK_ERROR_MESSAGE });
 
         const newBalance = await db.updateCoins(key, -cost);
-        const name = provider === 'VM' ? 'VMOS' : provider === 'VS' ? 'VSPhone' : 'UmoCloud';
+        const name = provider === 'VM' ? 'VMOS' : 'VSPhone';
         await recordDevicePurchase(req.webUser, {
             itemId: `cloud-${provider.toLowerCase()}`,
             itemName: `${name} cloud claim`,
             price: cost,
             accounts: result.message,
         });
-        res.json({ ok: true, message: result.message, provider: name, backend, cost, newBalance });
+        res.json({ ok: true, message: result.message, provider: name, backend: 'hanami', cost, newBalance });
     } finally {
         busyUsers.delete(key);
     }

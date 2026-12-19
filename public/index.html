@@ -518,13 +518,8 @@
             <div class="form-group">
               <span data-i18n="device.provider">Nhà cung cấp</span>
               <div id="cloud-provider-tabs" class="cloud-provider-tabs" role="tablist" aria-label="Nhà cung cấp">
-                <button type="button" class="cloud-provider-tab active" data-cloud-provider="VM" data-cloud-backend="ctvm" role="tab" aria-selected="true" data-provider-logo="vmos">VMOS CTVM · <span data-device-cost="BUYCLOUD">10</span> xu</button>
-                <button type="button" class="cloud-provider-tab" data-cloud-provider="VM" data-cloud-backend="autobuy" role="tab" aria-selected="false" data-provider-logo="vmos">VMOS AutoBuy · <span data-device-cost="BUYCLOUD">10</span> xu</button>
-                <button type="button" class="cloud-provider-tab" data-cloud-provider="VM" data-cloud-backend="hanami" role="tab" aria-selected="false" data-provider-logo="vmos">VMOS Hanami · <span data-device-cost="BUYCLOUD">10</span> xu</button>
-                <button type="button" class="cloud-provider-tab" data-cloud-provider="VS" data-cloud-backend="autobuy" role="tab" aria-selected="false" data-provider-logo="vsphone">VSPhone AutoBuy · <span data-device-cost="BUYCLOUD">10</span> xu</button>
+                <button type="button" class="cloud-provider-tab active" data-cloud-provider="VM" data-cloud-backend="hanami" role="tab" aria-selected="true" data-provider-logo="vmos">VMOS Hanami · <span data-device-cost="BUYCLOUD">10</span> xu</button>
                 <button type="button" class="cloud-provider-tab" data-cloud-provider="VS" data-cloud-backend="hanami" role="tab" aria-selected="false" data-provider-logo="vsphone">VSPhone Hanami · <span data-device-cost="BUYCLOUD">10</span> xu</button>
-                <button type="button" class="cloud-provider-tab" data-cloud-provider="UMO" data-cloud-backend="autobuy" role="tab" aria-selected="false" data-provider-logo="umo">UmoCloud · <span data-device-cost="BUYCLOUD">10</span> xu</button>
-                <button type="button" class="cloud-provider-tab" data-cloud-provider="BB" data-cloud-backend="autobuy" role="tab" aria-selected="false" data-provider-logo="bb">BBCloud · <span data-device-cost="BUYCLOUD">10</span> xu</button>
               </div>
             </div>
             <label><span data-i18n="device.data">Dữ liệu (tài khoản|mật khẩu hoặc Local Storage)</span>
@@ -548,7 +543,6 @@
             <div class="device-actions">
               <button class="btn btn-soft" data-meows="UG" data-provider-logo="ugphone">UGPhone — <span data-device-cost="UG">490</span> xu</button>
               <button class="btn btn-soft" data-autobuy="vs" data-provider-logo="vsphone">VSPhone account (AutoBuy) — <span data-device-cost="VSA">150</span> xu</button>
-              <button class="btn btn-soft" data-autobuy="umo" data-provider-logo="umo">UmoCloud (AutoBuy) — <span data-device-cost="UMO">150</span> xu</button>
               <button class="btn btn-soft" data-autobuy="bb" data-provider-logo="bb">BBCloud (AutoBuy) — <span data-device-cost="BB">150</span> xu</button>
             </div>
             <div id="meows-result" class="result-box hidden"></div>
@@ -1265,7 +1259,7 @@ curl -X POST "$BASE/api/shop/buy" \
             <div class="mini-row"><span><code>POST /api/daily/claim</code></span><small>Nhận quà ngày</small></div>
             <div class="mini-row"><span><code>POST /api/device/vmos-free</code></span><small>Nhận VMOS free nếu đủ điều kiện</small></div>
             <div class="mini-row"><span><code>POST /api/device/reg</code></span><small>Mua account VMOS <code>{"service":"vmos","backend":"ctvm"|"autobuy"}</code></small></div>
-            <div class="mini-row"><span><code>POST /api/device/autobuy</code></span><small>Mua account AutoBuy <code>{"provider":"vm"|"vs"|"umo"|"bb"}</code></small></div>
+            <div class="mini-row"><span><code>POST /api/device/autobuy</code></span><small>Mua account AutoBuy <code>{"provider":"vm"|"vs"|"bb"}</code></small></div>
             <div class="mini-row"><span><code>POST /api/device/meows</code></span><small>Mua account <code>{"provider":"UG"|"VS"}</code> (VS qua AutoBuy)</small></div>
             <div class="mini-row"><span><code>POST /api/device/vsphone/getss</code></span><small>Tạo link VSPhone <code>{"inputData":"..."}</code></small></div>
             <div class="mini-row"><span><code>GET /api/status/cloud</code></span><small>Trạng thái cloud VMOS / VSPhone / UGPhone</small></div>
@@ -1288,7 +1282,7 @@ RESPONSE: JSON; errors are {"error":"..."} with HTTP 4xx/5xx
 MAIN_FLOWS:
   read_profile: GET /api/me
   buy_shop_item: POST /api/shop/buy {"itemId","quantity"}
-  buy_account: POST /api/device/reg {"service":"vmos","backend":"ctvm"|"autobuy"} | POST /api/device/autobuy {"provider":"vm"|"vs"|"umo"|"bb"} | POST /api/device/meows {"provider":"UG"|"VS"}
+  buy_account: POST /api/device/reg {"service":"vmos","backend":"ctvm"|"autobuy"} | POST /api/device/autobuy {"provider":"vm"|"vs"|"bb"} | POST /api/device/meows {"provider":"UG"|"VS"}
   redeem_gift: POST /api/giftcode {"code"}
   transfer: POST /api/transfers {"to","amount"}
   list_history: GET /api/purchases
@@ -1482,7 +1476,7 @@ ADMIN_API: present only if token owner is a bot admin; do not assume.</pre>
                 <li><span>UGPhone</span><b>490 xu</b></li>
                 <li><span>VSPhone 6h</span><b>150 xu</b></li>
                 <li><span>VSPhone 8-11h</span><b>400 xu</b></li>
-                <li><span>UmoCloud</span><b>150 xu</b></li>
+                <li><span>BBCloud</span><b>150 xu</b></li>
               </ul>
               <p class="muted" style="margin-top:14px"><span data-i18n="admin.proxyDesc">Dùng chung cho Cloud Status, Mua nhanh và mua UGPhone.</span></p>
             </div>
@@ -1574,7 +1568,6 @@ ADMIN_API: present only if token owner is a bot admin; do not assume.</pre>
                 <label class="form-group"><span>VSPhone Cloud</span><input id="admin-cost-vs" type="number" min="1" value="100" /></label>
                 <label class="form-group"><span>VSPhone 6h</span><input id="admin-cost-vsvip" type="number" min="1" value="150" /></label>
                 <label class="form-group"><span>VSPhone 8-11h</span><input id="admin-cost-vs11h" type="number" min="1" value="400" /></label>
-                <label class="form-group"><span>UmoCloud</span><input id="admin-cost-umo" type="number" min="1" value="150" /></label>
                 <label class="form-group"><span>BBCloud (AutoBuy)</span><input id="admin-cost-bb" type="number" min="1" value="150" /></label>
                 <label class="form-group"><span>UGPhone</span><input id="admin-cost-ug" type="number" min="1" value="490" /></label>
                 <label class="form-group"><span>Mua Cloud (/buycloud)</span><input id="admin-cost-buycloud" type="number" min="1" value="10" /></label>
