@@ -185,3 +185,36 @@ test('markPaid: yêu cầu rời danh sách chờ sang trạng thái done', asyn
     const rows = await withdraw.listRequests();
     assert.equal(rows.find(r => r.id === request.id).status, 'paid');
 });
+
+test('slot rút: chỉ đếm user pending; paid/rejected giải phóng slot', async () => {
+    await resetWithdraw();
+    await withdraw.setMaxSlots(2);
+
+    const make = async (name) => {
+        await fund(name, 100000);
+        return withdraw.createRequest({ webUser: user(name), userKey: key(name), amountVnd: 50000, email: `${name}@b.com` });
+    };
+
+    const a = await make('slot-a'); // pending 1
+    const b = await make('slot-b'); // pending 2
+    await withdraw.markPaid(b.request.id, 'admin'); // paid -> không chiếm slot
+    const c = await make('slot-c'); // pending 2 (a, c)
+    await withdraw.rejectRequest(c.request.id, 'admin'); // rejected -> không chiếm slot
+
+    // Chỉ còn a pending -> vẫn còn slot cho d.
+    const d = await make('slot-d');
+    assert.equal(d.request.status, 'pending');
+
+    // a + d = 2 pending -> e bị chặn.
+    await fund('slot-e', 100000);
+    await assert.rejects(
+        () => withdraw.createRequest({ webUser: user('slot-e'), userKey: key('slot-e'), amountVnd: 50000, email: 'e@b.com' }),
+        /đủ slot/,
+    );
+
+    // Từ chối a -> giải phóng slot, f tạo được.
+    await withdraw.rejectRequest(a.request.id, 'admin');
+    const f = await make('slot-f');
+    assert.equal(f.request.status, 'pending');
+    await withdraw.setMaxSlots(10);
+});

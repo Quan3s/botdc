@@ -1824,6 +1824,8 @@ function publicCloudDevice(device) {
         checkedAt: device.checkedAt || null,
         // Tồn kho còn lại (Meows trả readyCount) để web hiện số acc trên nút Mua nhanh.
         readyCount: publicCloudCount(device.readyCount),
+        // UGPhone: trạng thái từng vùng { SG, HK, JP, DE, US }.
+        regions: device.regions && typeof device.regions === 'object' ? device.regions : null,
     };
 }
 

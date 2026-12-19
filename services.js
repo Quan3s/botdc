@@ -1631,6 +1631,39 @@ function hanamiWebFlag(value) {
     return String(value).trim().toLowerCase() === 'true';
 }
 
+/** 5 vùng UGPhone bot dùng, key mã vùng ưu tiên trước tên đầy đủ. */
+const UG_REGION_KEYS = Object.freeze({
+    SG: Object.freeze(['SG', 'Singapore']),
+    HK: Object.freeze(['HK', 'Hong Kong']),
+    JP: Object.freeze(['JP', 'Japan']),
+    DE: Object.freeze(['DE', 'Germany']),
+    US: Object.freeze(['US', 'America', 'United States']),
+});
+
+/**
+ * Map data Hanami -> { SG, HK, JP, DE, US }: boolean.
+ * Ưu tiên key mã vùng; chỉ fallback key tên khi mã vùng không có mặt.
+ * Không có vùng nào -> tất cả false (coi như hết máy).
+ */
+function parseUgRegions(data) {
+    const source = data && typeof data === 'object' ? data : {};
+    const out = {};
+    for (const [region, keys] of Object.entries(UG_REGION_KEYS)) {
+        let value = false;
+        for (const name of keys) {
+            if (!Object.prototype.hasOwnProperty.call(source, name)) continue;
+            value = hanamiWebFlag(source[name]);
+            break; // key đầu tiên có mặt (mã vùng) là quyết định
+        }
+        out[region] = value;
+    }
+    return out;
+}
+
+function hasAnyUgRegion(regions) {
+    return Object.values(regions || {}).some(Boolean);
+}
+
 /**
  * Đọc đúng endpoint mà trang trạng thái Hanami dùng. Web không gửi token riêng mà dùng
  * cookie phiên đăng nhập, nên bot chỉ gọi được khi có HANAMI_WEB_COOKIE.
@@ -1755,6 +1788,7 @@ async function getHanamiWebCloudState(service, {
             stockType: 'trial',
             checkedAt: new Date().toISOString(),
             webRegions: null,
+            regions: null,
             stale: false,
             refreshing: false,
         };
@@ -1768,7 +1802,19 @@ async function getHanamiWebCloudState(service, {
                     message: `Chưa cấu hình cookie Hanami Web (Admin → Cookie) cho ${label}.`,
                 };
             }
-            return { ...base, ...hanamiWebStatusToState(status, { label }) };
+            const state = { ...base, ...hanamiWebStatusToState(status, { label }) };
+            if (service === 'ugphone') {
+                // UGPhone: trạng thái theo 5 vùng; không vùng nào bật = hết máy.
+                const regions = parseUgRegions(status.data);
+                state.regions = regions;
+                state.hasMachine = hasAnyUgRegion(regions);
+                state.status = state.hasMachine ? 'online' : 'offline';
+                state.outOfStock = !state.hasMachine;
+                state.message = state.hasMachine
+                    ? `Có máy — UGPhone còn vùng: ${Object.entries(regions).filter(([, on]) => on).map(([code]) => code).join(', ')}.`
+                    : 'Hanami Web: UGPhone đang hết máy mọi vùng.';
+            }
+            return state;
         } catch (e) {
             const text = String(e.message || e);
             // Hết phiên (code 7 / 401 / 403) thì thử lại không ích gì: cần dán cookie mới.
@@ -2737,6 +2783,9 @@ module.exports = {
     getHanamiWebCookie,
     fetchHanamiWebStatus,
     hanamiWebStatusToState,
+    UG_REGION_KEYS,
+    parseUgRegions,
+    hasAnyUgRegion,
     parseLooseJson,
     parseUgPhonePayload,
     parseUgPurchase,

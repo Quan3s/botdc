@@ -3581,6 +3581,20 @@ function setDeviceStatus(sel, device) {
   el.innerHTML = icon(online ? 'dot-online' : 'dot-offline', 12) + `<span>${esc(label + stock)}</span>`;
 }
 
+const UG_REGION_LABELS = { SG: 'Singapore', HK: 'Hong Kong', JP: 'Japan', DE: 'Germany', US: 'US' };
+
+/** 5 chỉ báo vùng UGPhone: xanh = vùng còn máy, xám = hết. */
+function renderUgRegions(device) {
+  const root = $('#status-meows-ugphone-regions');
+  if (!root) return;
+  const regions = device && device.regions ? device.regions : null;
+  if (!regions) { root.innerHTML = ''; return; }
+  root.innerHTML = Object.keys(UG_REGION_LABELS).map(code => `
+    <span class="region-chip ${regions[code] ? 'on' : 'off'}" title="${esc(UG_REGION_LABELS[code])}">
+      <i class="region-dot"></i>${esc(code)} <small>${esc(UG_REGION_LABELS[code])}</small>
+    </span>`).join('');
+}
+
 /** Số acc còn lại hiển thị ngay trên nút Mua nhanh (VSPhone 6h/8-11h, UGPhone). */
 function updateStockCounts(data) {
   const map = {
@@ -3605,6 +3619,7 @@ async function loadCloudStatus(force = false) {
     setDeviceStatus('#status-meows-vsphone', data.vsphone);
     setDeviceStatus('#status-meows-vsphone-11h', data.vsphone_11h);
     setDeviceStatus('#status-meows-ugphone', data.ugphone);
+    renderUgRegions(data.ugphone);
     updateStockCounts(data);
   } catch (err) { toast(err.message, 'error'); }
 }
