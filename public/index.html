@@ -107,9 +107,16 @@
       <button class="nav-item active" data-view="dashboard"><span class="ico" data-icon="home"></span><span data-i18n="nav.dashboard">Tổng quan</span></button>
       <button class="nav-item" data-view="shop"><span class="ico" data-icon="shop"></span><span data-i18n="nav.shop">Shop</span></button>
       <button class="nav-item" data-view="user-shop"><span class="ico" data-icon="store"></span><span data-i18n="nav.userShop">User Shop</span></button>
-      <button class="nav-item" data-view="buydevice"><span class="ico" data-icon="device"></span><span data-i18n="nav.buydevice">Buy Device</span></button>
-      <button class="nav-item" data-view="cloudstatus"><span class="ico" data-icon="status"></span><span data-i18n="nav.cloudstatus">Cloud Status</span></button>
-      <button class="nav-item" data-view="cloud-manager"><span class="ico" data-icon="device"></span><span data-i18n="nav.cloudManager">Cloud Manager</span></button>
+      <div id="nav-group-clouds" class="nav-group">
+        <button id="nav-clouds-toggle" class="nav-item nav-group-toggle" type="button" data-nav-group="clouds" aria-expanded="false" aria-controls="nav-sub-clouds">
+          <span class="ico" data-icon="cloud"></span><span data-i18n="nav.cloudsGroup">Clouds</span><span class="nav-caret" aria-hidden="true"></span>
+        </button>
+        <div id="nav-sub-clouds" class="nav-sub hidden">
+          <button class="nav-subitem" type="button" data-view="buydevice" data-i18n="nav.buydevice">Buy Device</button>
+          <button class="nav-subitem" type="button" data-view="cloud-manager" data-i18n="nav.cloudManager">Cloud Manager</button>
+          <button class="nav-subitem" type="button" data-view="cloudstatus" data-i18n="nav.cloudstatus">Cloud Status</button>
+        </div>
+      </div>
       <div id="nav-group-tasks" class="nav-group">
         <button id="nav-tasks-toggle" class="nav-item nav-group-toggle" type="button" data-nav-group="tasks" aria-expanded="false" aria-controls="nav-sub-tasks">
           <span class="ico" data-icon="link"></span><span data-i18n="nav.tasksGroup">Nhiệm vụ</span><span class="nav-caret" aria-hidden="true"></span>
@@ -121,9 +128,25 @@
       </div>
       <button class="nav-item" data-view="giftcode"><span class="ico" data-icon="gift"></span><span data-i18n="nav.giftcode">Giftcode</span></button>
       <button class="nav-item" data-view="invite"><span class="ico" data-icon="users"></span><span data-i18n="nav.invite">Invite</span></button>
-      <button class="nav-item" data-view="topup"><span class="ico" data-icon="coin"></span><span data-i18n="nav.topup">Nạp coin</span></button>
-      <button class="nav-item" data-view="withdraw"><span class="ico" data-icon="transfer"></span><span data-i18n="nav.withdraw">Rút tiền</span></button>
-      <button class="nav-item" data-view="bypass"><span class="ico" data-icon="link"></span><span data-i18n="nav.bypass">Bypass link</span></button>
+      <div id="nav-group-wallet" class="nav-group">
+        <button id="nav-wallet-toggle" class="nav-item nav-group-toggle" type="button" data-nav-group="wallet" aria-expanded="false" aria-controls="nav-sub-wallet">
+          <span class="ico" data-icon="coin"></span><span data-i18n="nav.walletGroup">Nạp coin &amp; rút coin</span><span class="nav-caret" aria-hidden="true"></span>
+        </button>
+        <div id="nav-sub-wallet" class="nav-sub hidden">
+          <button class="nav-subitem" type="button" data-view="topup" data-i18n="nav.topup">Nạp coin</button>
+          <button class="nav-subitem" type="button" data-view="withdraw" data-i18n="nav.withdraw">Rút coin</button>
+        </div>
+      </div>
+      <div id="nav-group-tools" class="nav-group">
+        <button id="nav-tools-toggle" class="nav-item nav-group-toggle" type="button" data-nav-group="tools" aria-expanded="false" aria-controls="nav-sub-tools">
+          <span class="ico" data-icon="bolt"></span><span data-i18n="nav.toolsGroup">Tools</span><span class="nav-caret" aria-hidden="true"></span>
+        </button>
+        <div id="nav-sub-tools" class="nav-sub hidden">
+          <button class="nav-subitem" type="button" data-view="bypass" data-i18n="nav.bypass">Bypass link</button>
+          <button class="nav-subitem" type="button" data-view="tempmail" data-i18n="nav.tempmail">Tempmail</button>
+          <button class="nav-subitem" type="button" data-view="transfer" data-i18n="nav.transfer">Chuyển tiền</button>
+        </div>
+      </div>
       <div id="nav-group-leaderboard" class="nav-group">
         <button id="nav-leaderboard-toggle" class="nav-item nav-group-toggle" type="button" data-nav-group="leaderboard" aria-expanded="false" aria-controls="nav-sub-leaderboard">
           <span class="ico" data-icon="leaderboard"></span><span data-i18n="nav.leaderboard">Xếp hạng</span><span class="nav-caret" aria-hidden="true"></span>
@@ -135,7 +158,6 @@
           <button class="nav-subitem" type="button" data-view="gmail-leaderboard" data-i18n="nav.gmailLeaderboard">Bảng xếp hạng Gmail</button>
         </div>
       </div>
-      <button class="nav-item" data-view="transfer"><span class="ico" data-icon="transfer"></span><span data-i18n="nav.transfer">Chuyển tiền</span></button>
       <button class="nav-item" data-view="orders"><span class="ico" data-icon="orders"></span><span data-i18n="nav.orders">Lịch sử đơn hàng</span></button>
       <button class="nav-item" data-view="profile"><span class="ico" data-icon="profile"></span><span data-i18n="nav.profile">Hồ sơ</span></button>
       <button class="nav-item" data-view="dev_api"><span class="ico" data-icon="bolt"></span><span>Developer API</span></button>
@@ -1114,6 +1136,27 @@
         </div>
       </section>
 
+      <!-- TEMPMAIL -->
+      <section id="view-tempmail" class="view">
+        <div class="section-head">
+          <div><h3 data-i18n="tempmail.title">Tempmail</h3><p class="muted" data-i18n="tempmail.desc">Tạo địa chỉ tạm và đọc mail ngay trên web.</p></div>
+        </div>
+        <div class="grid two-col">
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="send"></span><span data-i18n="tempmail.addressTitle">Địa chỉ tạm</span></h3><button id="tempmail-create" class="btn btn-soft btn-sm" type="button"><span class="ico" data-icon="plus"></span><span data-i18n="tempmail.create">Tạo địa chỉ</span></button></div>
+            <div id="tempmail-providers" class="cloud-provider-tabs"></div>
+            <div class="link-box"><code id="tempmail-address">—</code><button id="tempmail-copy" class="btn btn-soft" type="button"><span class="ico" data-icon="copy"></span><span data-i18n="profile.copy">Copy</span></button></div>
+            <p class="muted" id="tempmail-status"></p>
+            <div class="card-subhead"><b data-i18n="tempmail.inboxTitle">Inbox</b><button id="tempmail-refresh" class="btn btn-ghost btn-sm" data-i18n="admin.refresh">Làm mới</button></div>
+            <div id="tempmail-inbox" class="mini-list"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3 data-i18n="tempmail.readerTitle">Nội dung mail</h3></div>
+            <div id="tempmail-reader" class="muted" data-i18n="tempmail.readerEmpty">Chọn 1 mail trong inbox.</div>
+          </div>
+        </div>
+      </section>
+
       <!-- LEADERBOARD -->
       <section id="view-leaderboard" class="view">
         <div class="tabs">
@@ -1272,89 +1315,446 @@
       <section id="view-dev_api" class="view">
         <div class="card">
           <div class="card-head"><h3><span class="ico" data-icon="bolt"></span><span>Developer API</span></h3><span class="pill">User API</span></div>
-          <p class="muted">Gọi API bằng token đăng nhập web. Token không hết hạn; chỉ đổi khi bấm <b>Reset token</b> ở Hồ sơ. Không dùng được để mua device/cloud.</p>
+          <p class="muted">Gọi API bằng token đăng nhập web. Token không hết hạn, chỉ đổi khi bấm <b>Reset token</b> ở Hồ sơ.</p>
           <div class="kv"><span>Base URL</span><b><code data-api-base>https://asynctas.cc.cd</code></b></div>
-          <div class="kv"><span>Auth</span><b><code>Authorization: Bearer &lt;token&gt;</code> hoặc <code>x-api-key: &lt;token&gt;</code></b></div>
-          <div class="kv"><span>Giới hạn</span><b>120 request/phút/token</b></div>
-          <div class="kv"><span>IP whitelist</span><b>Đặt ở Hồ sơ → Developer API (trống = mọi IP)</b></div>
+          <div class="kv"><span>Auth header</span><b><code>Authorization: Bearer &lt;token&gt;</code> hoặc <code>x-api-key: &lt;token&gt;</code></b></div>
+          <div class="kv"><span>Rate limit</span><b>120 request/phút/token</b></div>
+          <div class="kv"><span>IP whitelist</span><b>Hồ sơ → Developer API (trống = mọi IP)</b></div>
           <div class="kv"><span>Bị chặn</span><b><code>POST /api/device/buycloud</code> (mua device/cloud)</b></div>
         </div>
 
         <div class="card">
-          <div class="card-head"><h3><span class="ico" data-icon="link"></span><span>Ví dụ</span></h3></div>
-          <pre class="terminal-output">TOKEN=your_login_token
-BASE=<span data-api-base>https://asynctas.cc.cd</span>
-
-curl -H "Authorization: Bearer $TOKEN" "$BASE/api/me"
-
-curl -X POST "$BASE/api/giftcode" \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"code":"GIFT-ABC123"}'
-
-curl -X POST "$BASE/api/shop/buy" \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"itemId":"&lt;id&gt;","quantity":1}'
-
-# Bypass link: 10 xu/lần, CHỈ trừ khi thành công
-curl -X POST "$BASE/api/bypass" \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"provider":"delta","url":"https://link-can-bypass"}'
-
-curl -H "Authorization: Bearer $TOKEN" "$BASE/api/bypass/providers"</pre>
-        </div>
-
-        <div class="card">
-          <div class="card-head"><h3><span class="ico" data-icon="chart"></span><span>Endpoint chính</span></h3></div>
+          <div class="card-head"><h3>Mục lục</h3></div>
           <div class="admin-items">
-            <div class="mini-row"><span><code>GET /api/me</code></span><small>Thông tin user, số dư, cấu hình</small></div>
-            <div class="mini-row"><span><code>GET /api/version</code></span><small>Phiên bản app</small></div>
-            <div class="mini-row"><span><code>GET /api/notification</code></span><small>Thông báo hệ thống + thông báo riêng</small></div>
-            <div class="mini-row"><span><code>POST /api/profile/username</code> · <code>/api/profile/password</code> · <code>/api/profile/theme</code></span><small>Đổi tên, mật khẩu, giao diện</small></div>
-            <div class="mini-row"><span><code>POST /api/profile/token</code></span><small>Reset token (token cũ mất hiệu lực)</small></div>
-            <div class="mini-row"><span><code>GET /api/2fa/status</code> · <code>POST /api/2fa/setup</code> · <code>GET /api/2fa/code</code> · <code>POST /api/2fa/enable</code> · <code>POST /api/2fa/disable</code></span><small>2FA</small></div>
-            <div class="mini-row"><span><code>GET /api/shop</code> · <code>POST /api/shop/buy</code></span><small>Danh sách sản phẩm / mua hàng</small></div>
-            <div class="mini-row"><span><code>GET /api/purchases</code> · <code>GET /api/shop/order/:orderId</code></span><small>Lịch sử mua (gồm đơn marketplace) / trạng thái đơn shop API</small></div>
-            <div class="mini-row"><span><code>POST /api/giftcode</code></span><small>Nhập giftcode</small></div>
-            <div class="mini-row"><span><code>GET /api/tasks</code> · <code>POST /api/tasks/link</code> · <code>GET /api/tasks/link-history</code></span><small>Nhiệm vụ vượt link</small></div>
-            <div class="mini-row"><span><code>POST /api/tasks/gmail</code></span><small>Gửi Gmail chờ duyệt</small></div>
-            <div class="mini-row"><span><code>GET /api/leaderboard/:type</code></span><small>coins, acoin, links, links/week, links/all, gmail, topup</small></div>
-            <div class="mini-row"><span><code>POST /api/transfers</code> · <code>GET /api/transfers</code></span><small>Chuyển xu / lịch sử chuyển</small></div>
-            <div class="mini-row"><span><code>POST /api/daily/claim</code></span><small>Nhận quà ngày</small></div>
-            <div class="mini-row"><span><code>POST /api/device/vmos-free</code></span><small>Nhận VMOS free nếu đủ điều kiện</small></div>
-            <div class="mini-row"><span><code>POST /api/device/reg</code></span><small>Mua account VMOS <code>{"service":"vmos","backend":"ctvm"|"autobuy"}</code></small></div>
-            <div class="mini-row"><span><code>POST /api/device/autobuy</code></span><small>Mua account AutoBuy <code>{"provider":"vm"|"vs"|"bb"}</code></small></div>
-            <div class="mini-row"><span><code>POST /api/bypass</code> · <code>GET /api/bypass/providers</code></span><small>Bypass link <code>{"provider","url"}</code> · giá 10 xu/lần, chỉ trừ khi thành công</small></div>
-            <div class="mini-row"><span><code>POST /api/device/meows</code></span><small>Mua account <code>{"provider":"UG"|"VS"}</code> (VS qua AutoBuy)</small></div>
-            <div class="mini-row"><span><code>POST /api/device/vsphone/getss</code></span><small>Tạo link VSPhone <code>{"inputData":"..."}</code></small></div>
-            <div class="mini-row"><span><code>GET /api/status/cloud</code></span><small>Trạng thái cloud VMOS / VSPhone / UGPhone</small></div>
-            <div class="mini-row"><span><code>GET /api/topup/config</code> · <code>POST /api/topup/cards</code> · <code>POST /api/topup/bank/request</code> · <code>GET /api/topup/bank/status</code> · <code>GET /api/topup/history</code></span><small>Nạp coin</small></div>
-            <div class="mini-row"><span><code>GET /api/devapi/config</code> · <code>POST /api/devapi/ips</code></span><small>Xem token hiện tại / lưu IP whitelist</small></div>
+            <div class="mini-row"><a href="#devapi-auth">Xác thực &amp; /api/me</a></div>
+            <div class="mini-row"><a href="#devapi-bypass">Bypass</a></div>
+            <div class="mini-row"><a href="#devapi-tempmail">Tempmail</a></div>
+            <div class="mini-row"><a href="#devapi-device">Device</a></div>
+            <div class="mini-row"><a href="#devapi-shop">Shop &amp; Purchases</a></div>
+            <div class="mini-row"><a href="#devapi-giftcode">Giftcode</a></div>
+            <div class="mini-row"><a href="#devapi-transfer">Transfers</a></div>
+            <div class="mini-row"><a href="#devapi-topup">Topup</a></div>
+            <div class="mini-row"><a href="#devapi-lb">Leaderboard</a></div>
+            <div class="mini-row"><a href="#devapi-ip">Devapi IP whitelist</a></div>
           </div>
         </div>
 
+      <div class="card" id="devapi-auth">
+        <div class="card-head"><h3>1. Xác thực &amp; /api/me</h3></div>
+        <p class="muted">Token đăng nhập web dùng làm Bearer (hoặc x-api-key). Token không hết hạn, đổi khi Reset ở Hồ sơ.</p>
+      </div>
         <div class="card">
-          <div class="card-head"><h3><span class="ico" data-icon="plugin"></span><span>AI docs</span></h3><span class="pill">Cho AI/tool đọc</span></div>
-          <p class="muted">Tóm tắt máy đọc được: dùng khi nhờ AI viết tool gọi API này.</p>
-          <pre class="terminal-output">API_NAME: ASYNCTAS Developer API
-BASE_URL: <span data-api-base>https://asynctas.cc.cd</span>
-AUTH: header "Authorization: Bearer &lt;login_token&gt;" (hoặc "x-api-key")
-TOKEN_SOURCE: web login token, no expiry, changes only on reset
-RATE_LIMIT: 120 requests/minute/token
-IP_WHITELIST: per-user list of IPv4/CIDR; empty = allow all
+          <div class="card-head"><h3><code>GET /api/me</code></h3></div>
+          <p class="muted">Thông tin user, số dư, cấu hình và huy hiệu.</p>
+          <div class="admin-items"></div>
+          
+          <p class="muted">Response thành công</p>
+          <pre class="terminal-output">{
+  &quot;user&quot;: { &quot;id&quot;: &quot;web_abc&quot;, &quot;username&quot;: &quot;alice&quot;, &quot;balance&quot;: 1000, &quot;acoin&quot;: 10, &quot;isAdmin&quot;: false },
+  &quot;language&quot;: &quot;vi&quot;, &quot;exchangeRate&quot;: 1000, &quot;deviceCosts&quot;: { &quot;VM&quot;: 60, &quot;BYPASS&quot;: 10 }
+}</pre>
+          <p class="muted">Response lỗi</p>
+          <pre class="terminal-output">{
+  &quot;error&quot;: &quot;Bạn cần đăng nhập.&quot;
+}</pre>
+        </div>
+      <div class="card" id="devapi-bypass">
+        <div class="card-head"><h3>2. Bypass</h3></div>
+        <p class="muted">Mỗi lần bypass trừ giá buy-device BYPASS (mặc định 10 xu), chỉ trừ khi thành công.</p>
+      </div>
+        <div class="card">
+          <div class="card-head"><h3><code>POST /api/bypass</code></h3></div>
+          <p class="muted">Bypass 1 link qua provider.</p>
+          <div class="admin-items"><div class="kv"><span>provider (body, bắt buộc)</span><span>Provider id, xem /api/bypass/providers</span></div><div class="kv"><span>url (body)</span><span>URL cần bypass (bắt buộc với provider needsUrl)</span></div></div>
+          <p class="muted">Request Body</p><pre class="terminal-output">{
+  &quot;provider&quot;: &quot;delta&quot;,
+  &quot;url&quot;: &quot;https://link-can-bypass&quot;
+}</pre>
+          <p class="muted">Response thành công</p>
+          <pre class="terminal-output">{
+  &quot;ok&quot;: true, &quot;provider&quot;: &quot;delta&quot;, &quot;text&quot;: &quot;Key: ABC&quot;,
+  &quot;url&quot;: &quot;https://dest.example/key&quot;, &quot;cost&quot;: 10, &quot;newBalance&quot;: 990
+}</pre>
+          <p class="muted">Response lỗi</p>
+          <pre class="terminal-output">{
+  &quot;error&quot;: &quot;Provider này cần URL.&quot;
+}</pre>
+        </div>        <div class="card">
+          <div class="card-head"><h3><code>GET /api/bypass/providers</code></h3></div>
+          <p class="muted">Danh sách provider và giá.</p>
+          <div class="admin-items"></div>
+          
+          <p class="muted">Response thành công</p>
+          <pre class="terminal-output">{
+  &quot;providers&quot;: [{ &quot;id&quot;: &quot;delta&quot;, &quot;label&quot;: &quot;Delta Key&quot;, &quot;needsUrl&quot;: true }],
+  &quot;cost&quot;: 10
+}</pre>
+          <p class="muted">Response lỗi</p>
+          <pre class="terminal-output">{
+  &quot;error&quot;: &quot;Bạn cần đăng nhập.&quot;
+}</pre>
+        </div>
+      <div class="card" id="devapi-tempmail">
+        <div class="card-head"><h3>3. Tempmail</h3></div>
+        <p class="muted">Địa chỉ tạm và đọc mail. Cloudflare trừ 10 xu khi tạo, inboxkitten miễn phí. Server giữ token/secret.</p>
+      </div>
+        <div class="card">
+          <div class="card-head"><h3><code>GET /api/tempmail/providers</code></h3></div>
+          <p class="muted">Provider và giá.</p>
+          <div class="admin-items"></div>
+          
+          <p class="muted">Response thành công</p>
+          <pre class="terminal-output">{
+  &quot;providers&quot;: [{ &quot;id&quot;: &quot;cloudflare&quot;, &quot;label&quot;: &quot;Cloudflare (tự host)&quot;, &quot;domain&quot;: &quot;hquaml.de5.net&quot;, &quot;cost&quot;: 10 }, { &quot;id&quot;: &quot;inboxkitten&quot;, &quot;label&quot;: &quot;InboxKitten (free)&quot;, &quot;domain&quot;: &quot;inboxkitten.com&quot;, &quot;cost&quot;: 0 }]
+}</pre>
+          <p class="muted">Response lỗi</p>
+          <pre class="terminal-output">{
+  &quot;error&quot;: &quot;Bạn cần đăng nhập.&quot;
+}</pre>
+        </div>        <div class="card">
+          <div class="card-head"><h3><code>POST /api/tempmail/create</code></h3><span class="pill">Cloudflare: 10 xu</span></div>
+          <p class="muted">Tạo địa chỉ mới (ghi đè địa chỉ cũ của user).</p>
+          <div class="admin-items"><div class="kv"><span>provider (body)</span><span>cloudflare | inboxkitten (mặc định inboxkitten)</span></div></div>
+          <p class="muted">Request Body</p><pre class="terminal-output">{
+  &quot;provider&quot;: &quot;inboxkitten&quot;
+}</pre>
+          <p class="muted">Response thành công</p>
+          <pre class="terminal-output">{
+  &quot;ok&quot;: true, &quot;provider&quot;: &quot;inboxkitten&quot;, &quot;address&quot;: &quot;uabc123@inboxkitten.com&quot;, &quot;cost&quot;: 0, &quot;newBalance&quot;: 1000
+}</pre>
+          <p class="muted">Response lỗi</p>
+          <pre class="terminal-output">{
+  &quot;error&quot;: &quot;Bạn không đủ xu (cần 10). Số dư: 5.&quot;
+}</pre>
+        </div>        <div class="card">
+          <div class="card-head"><h3><code>GET /api/tempmail/messages</code></h3></div>
+          <p class="muted">Danh sách mail của địa chỉ hiện tại.</p>
+          <div class="admin-items"></div>
+          
+          <p class="muted">Response thành công</p>
+          <pre class="terminal-output">{
+  &quot;provider&quot;: &quot;inboxkitten&quot;, &quot;address&quot;: &quot;uabc123@inboxkitten.com&quot;,
+  &quot;mails&quot;: [{ &quot;id&quot;: &quot;m1&quot;, &quot;subject&quot;: &quot;OTP&quot;, &quot;from&quot;: &quot;no-reply@example.com&quot;, &quot;receivedAt&quot;: 1766000000 }]
+}</pre>
+          <p class="muted">Response lỗi</p>
+          <pre class="terminal-output">{
+  &quot;error&quot;: &quot;Chưa tạo địa chỉ tempmail.&quot;
+}</pre>
+        </div>        <div class="card">
+          <div class="card-head"><h3><code>GET /api/tempmail/message/:id</code></h3></div>
+          <p class="muted">Đọc 1 mail (text đã bỏ HTML).</p>
+          <div class="admin-items"><div class="kv"><span>id (path, bắt buộc)</span><span>Mail id từ danh sách</span></div></div>
+          
+          <p class="muted">Response thành công</p>
+          <pre class="terminal-output">{
+  &quot;ok&quot;: true, &quot;subject&quot;: &quot;OTP&quot;, &quot;from&quot;: &quot;no-reply@example.com&quot;, &quot;text&quot;: &quot;Ma cua ban la 123456&quot;
+}</pre>
+          <p class="muted">Response lỗi</p>
+          <pre class="terminal-output">{
+  &quot;error&quot;: &quot;Không đọc được mail: Dịch vụ mail lỗi HTTP 502.&quot;
+}</pre>
+        </div>
+      <div class="card" id="devapi-device">
+        <div class="card-head"><h3>4. Device</h3></div>
+        <p class="muted">Mua tài khoản/claim cloud. Lưu ý: POST /api/device/buycloud bị CHẶN với Developer API token.</p>
+      </div>
+        <div class="card">
+          <div class="card-head"><h3><code>POST /api/device/reg</code></h3></div>
+          <p class="muted">Tạo/claim VMOS (CTVM hoặc AutoBuy).</p>
+          <div class="admin-items"><div class="kv"><span>service (body, bắt buộc)</span><span>vmos</span></div><div class="kv"><span>backend (body)</span><span>ctvm | autobuy (trống = luân phiên)</span></div></div>
+          <p class="muted">Request Body</p><pre class="terminal-output">{
+  &quot;service&quot;: &quot;vmos&quot;,
+  &quot;backend&quot;: &quot;ctvm&quot;
+}</pre>
+          <p class="muted">Response thành công</p>
+          <pre class="terminal-output">{
+  &quot;ok&quot;: true, &quot;service&quot;: &quot;vmos&quot;, &quot;account&quot;: &quot;user@example.com&quot;, &quot;password&quot;: &quot;secret&quot;, &quot;copyText&quot;: &quot;user@example.com|secret&quot;, &quot;newBalance&quot;: 940
+}</pre>
+          <p class="muted">Response lỗi</p>
+          <pre class="terminal-output">{
+  &quot;error&quot;: &quot;Bạn không đủ coin (cần 60). Số dư: 10.&quot;
+}</pre>
+        </div>        <div class="card">
+          <div class="card-head"><h3><code>POST /api/device/meows</code></h3></div>
+          <p class="muted">Mua account dịch vụ (UG/VS/VSVIP/VS11H).</p>
+          <div class="admin-items"><div class="kv"><span>provider (body, bắt buộc)</span><span>UG | VS | VSVIP | VS11H</span></div></div>
+          <p class="muted">Request Body</p><pre class="terminal-output">{
+  &quot;provider&quot;: &quot;UG&quot;
+}</pre>
+          <p class="muted">Response thành công</p>
+          <pre class="terminal-output">{
+  &quot;ok&quot;: true, &quot;provider&quot;: &quot;UGPhone&quot;, &quot;cost&quot;: 490, &quot;account&quot;: &quot;a@b.com&quot;, &quot;password&quot;: &quot;p&quot;, &quot;newBalance&quot;: 510
+}</pre>
+          <p class="muted">Response lỗi</p>
+          <pre class="terminal-output">{
+  &quot;error&quot;: &quot;Dịch vụ không hợp lệ.&quot;
+}</pre>
+        </div>        <div class="card">
+          <div class="card-head"><h3><code>POST /api/device/vsphone/getss</code></h3></div>
+          <p class="muted">Tạo link chia sẻ VSPhone từ response Fast-buy (không trừ coin).</p>
+          <div class="admin-items"><div class="kv"><span>inputData (body, bắt buộc)</span><span>Full response VSPhone Fast</span></div></div>
+          <p class="muted">Request Body</p><pre class="terminal-output">{
+  &quot;inputData&quot;: &quot;{\&quot;email\&quot;:\&quot;a@b.com\&quot;,...}&quot;
+}</pre>
+          <p class="muted">Response thành công</p>
+          <pre class="terminal-output">{
+  &quot;ok&quot;: true, &quot;account&quot;: &quot;a@b.com&quot;, &quot;shareUrl&quot;: &quot;https://...&quot;, &quot;message&quot;: &quot;OK&quot;
+}</pre>
+          <p class="muted">Response lỗi</p>
+          <pre class="terminal-output">{
+  &quot;error&quot;: &quot;Dán full response VSPhone Fast vào ô dữ liệu.&quot;
+}</pre>
+        </div>
+      <div class="card" id="devapi-shop">
+        <div class="card-head"><h3>5. Shop &amp; Purchases</h3></div>
+        <p class="muted">Mua hàng hệ thống và xem lịch sử mua.</p>
+      </div>
+        <div class="card">
+          <div class="card-head"><h3><code>GET /api/shop</code></h3></div>
+          <p class="muted">Danh sách sản phẩm hệ thống.</p>
+          <div class="admin-items"></div>
+          
+          <p class="muted">Response thành công</p>
+          <pre class="terminal-output">{
+  &quot;items&quot;: [{ &quot;id&quot;: &quot;item-1&quot;, &quot;name&quot;: &quot;VMOS 1 tháng&quot;, &quot;price&quot;: 100, &quot;stock&quot;: 5, &quot;currency&quot;: &quot;coin&quot; }]
+}</pre>
+          <p class="muted">Response lỗi</p>
+          <pre class="terminal-output">{
+  &quot;error&quot;: &quot;Bạn cần đăng nhập.&quot;
+}</pre>
+        </div>        <div class="card">
+          <div class="card-head"><h3><code>POST /api/shop/buy</code></h3></div>
+          <p class="muted">Mua sản phẩm hệ thống.</p>
+          <div class="admin-items"><div class="kv"><span>itemId (body, bắt buộc)</span><span>ID sản phẩm</span></div><div class="kv"><span>quantity (body)</span><span>Số lượng, mặc định 1</span></div></div>
+          <p class="muted">Request Body</p><pre class="terminal-output">{
+  &quot;itemId&quot;: &quot;item-1&quot;,
+  &quot;quantity&quot;: 1
+}</pre>
+          <p class="muted">Response thành công</p>
+          <pre class="terminal-output">{
+  &quot;ok&quot;: true, &quot;purchaseId&quot;: &quot;p1&quot;, &quot;accounts&quot;: [&quot;a@b.com|pass&quot;], &quot;total&quot;: 100, &quot;newBalance&quot;: 900
+}</pre>
+          <p class="muted">Response lỗi</p>
+          <pre class="terminal-output">{
+  &quot;error&quot;: &quot;Kho chỉ còn 0 sản phẩm.&quot;
+}</pre>
+        </div>        <div class="card">
+          <div class="card-head"><h3><code>GET /api/purchases</code></h3></div>
+          <p class="muted">Lịch sử mua (gồm đơn marketplace).</p>
+          <div class="admin-items"></div>
+          
+          <p class="muted">Response thành công</p>
+          <pre class="terminal-output">{
+  &quot;purchases&quot;: [{ &quot;id&quot;: &quot;p1&quot;, &quot;itemName&quot;: &quot;VMOS 1 tháng&quot;, &quot;accounts&quot;: [&quot;a@b.com|pass&quot;], &quot;createdAt&quot;: &quot;2026-12-19T00:00:00.000Z&quot; }]
+}</pre>
+          <p class="muted">Response lỗi</p>
+          <pre class="terminal-output">{
+  &quot;error&quot;: &quot;Bạn cần đăng nhập.&quot;
+}</pre>
+        </div>
+      <div class="card" id="devapi-giftcode">
+        <div class="card-head"><h3>6. Giftcode</h3></div>
+        <p class="muted">Nhập mã và tạo mã từ ví.</p>
+      </div>
+        <div class="card">
+          <div class="card-head"><h3><code>POST /api/giftcode</code></h3></div>
+          <p class="muted">Nhập giftcode.</p>
+          <div class="admin-items"><div class="kv"><span>code (body, bắt buộc)</span><span>Mã quà</span></div></div>
+          <p class="muted">Request Body</p><pre class="terminal-output">{
+  &quot;code&quot;: &quot;GIFT-ABC123&quot;
+}</pre>
+          <p class="muted">Response thành công</p>
+          <pre class="terminal-output">{
+  &quot;ok&quot;: true, &quot;amount&quot;: 50, &quot;newBalance&quot;: 950, &quot;kind&quot;: &quot;single&quot;
+}</pre>
+          <p class="muted">Response lỗi</p>
+          <pre class="terminal-output">{
+  &quot;error&quot;: &quot;Gift code không hợp lệ hoặc đã được dùng.&quot;
+}</pre>
+        </div>        <div class="card">
+          <div class="card-head"><h3><code>POST /api/giftcode/create</code></h3></div>
+          <p class="muted">Tạo mã USER-XXXXX từ ví (phí 3%).</p>
+          <div class="admin-items"><div class="kv"><span>amount (body, bắt buộc)</span><span>Số xu tặng (10 - 1.000.000)</span></div></div>
+          <p class="muted">Request Body</p><pre class="terminal-output">{
+  &quot;amount&quot;: 100
+}</pre>
+          <p class="muted">Response thành công</p>
+          <pre class="terminal-output">{
+  &quot;ok&quot;: true, &quot;code&quot;: &quot;USER-ABCDE&quot;, &quot;amount&quot;: 100, &quot;fee&quot;: 3, &quot;newBalance&quot;: 897
+}</pre>
+          <p class="muted">Response lỗi</p>
+          <pre class="terminal-output">{
+  &quot;error&quot;: &quot;Số xu tối thiểu 10.&quot;
+}</pre>
+        </div>
+      <div class="card" id="devapi-transfer">
+        <div class="card-head"><h3>7. Transfers</h3></div>
+        <p class="muted">Chuyển coin cho user khác (phí 5%).</p>
+      </div>
+        <div class="card">
+          <div class="card-head"><h3><code>POST /api/transfers</code></h3></div>
+          <p class="muted">Chuyển coin.</p>
+          <div class="admin-items"><div class="kv"><span>to (body, bắt buộc)</span><span>Username web hoặc Discord ID</span></div><div class="kv"><span>amount (body, bắt buộc)</span><span>Số coin, tối thiểu 10</span></div></div>
+          <p class="muted">Request Body</p><pre class="terminal-output">{
+  &quot;to&quot;: &quot;bob&quot;,
+  &quot;amount&quot;: 100
+}</pre>
+          <p class="muted">Response thành công</p>
+          <pre class="terminal-output">{
+  &quot;ok&quot;: true, &quot;newBalance&quot;: 900, &quot;fee&quot;: 5, &quot;received&quot;: 95, &quot;to&quot;: &quot;bob&quot;
+}</pre>
+          <p class="muted">Response lỗi</p>
+          <pre class="terminal-output">{
+  &quot;error&quot;: &quot;Bạn không đủ coin (cần 100). Số dư: 50.&quot;
+}</pre>
+        </div>        <div class="card">
+          <div class="card-head"><h3><code>GET /api/transfers</code></h3></div>
+          <p class="muted">Lịch sử chuyển coin.</p>
+          <div class="admin-items"></div>
+          
+          <p class="muted">Response thành công</p>
+          <pre class="terminal-output">{
+  &quot;transfers&quot;: [{ &quot;id&quot;: &quot;t1&quot;, &quot;amount&quot;: 100, &quot;fee&quot;: 5, &quot;to_label&quot;: &quot;bob&quot;, &quot;created_at&quot;: &quot;2026-12-19T00:00:00.000Z&quot; }]
+}</pre>
+          <p class="muted">Response lỗi</p>
+          <pre class="terminal-output">{
+  &quot;error&quot;: &quot;Bạn cần đăng nhập.&quot;
+}</pre>
+        </div>
+      <div class="card" id="devapi-topup">
+        <div class="card-head"><h3>8. Topup</h3></div>
+        <p class="muted">Nạp coin bằng thẻ hoặc ngân hàng.</p>
+      </div>
+        <div class="card">
+          <div class="card-head"><h3><code>GET /api/topup/config</code></h3></div>
+          <p class="muted">Cấu hình nạp và mệnh giá.</p>
+          <div class="admin-items"></div>
+          
+          <p class="muted">Response thành công</p>
+          <pre class="terminal-output">{
+  &quot;configured&quot;: true, &quot;topupFees&quot;: { &quot;bank&quot;: 10, &quot;card&quot;: 20 }, &quot;amounts&quot;: [{ &quot;amount&quot;: 10000, &quot;coins&quot;: 8000 }]
+}</pre>
+          <p class="muted">Response lỗi</p>
+          <pre class="terminal-output">{
+  &quot;error&quot;: &quot;Bạn cần đăng nhập.&quot;
+}</pre>
+        </div>        <div class="card">
+          <div class="card-head"><h3><code>POST /api/topup/cards</code></h3></div>
+          <p class="muted">Gửi thẻ cào.</p>
+          <div class="admin-items"><div class="kv"><span>code, serial, telco, amount (body, bắt buộc)</span><span>Thông tin thẻ</span></div></div>
+          <p class="muted">Request Body</p><pre class="terminal-output">{
+  &quot;code&quot;: &quot;123&quot;, &quot;serial&quot;: &quot;456&quot;, &quot;telco&quot;: &quot;VIETTEL&quot;, &quot;amount&quot;: 10000
+}</pre>
+          <p class="muted">Response thành công</p>
+          <pre class="terminal-output">{
+  &quot;ok&quot;: true, &quot;order&quot;: { &quot;id&quot;: &quot;o1&quot;, &quot;status&quot;: &quot;pending&quot; }
+}</pre>
+          <p class="muted">Response lỗi</p>
+          <pre class="terminal-output">{
+  &quot;error&quot;: &quot;Mệnh giá không hợp lệ.&quot;
+}</pre>
+        </div>        <div class="card">
+          <div class="card-head"><h3><code>POST /api/topup/bank/request</code></h3></div>
+          <p class="muted">Lấy mã nạp ngân hàng.</p>
+          <div class="admin-items"><div class="kv"><span>amount (body, bắt buộc)</span><span>Số tiền VND (&gt;= 10000)</span></div></div>
+          <p class="muted">Request Body</p><pre class="terminal-output">{
+  &quot;amount&quot;: 10000
+}</pre>
+          <p class="muted">Response thành công</p>
+          <pre class="terminal-output">{
+  &quot;ok&quot;: true, &quot;deposit&quot;: { &quot;code&quot;: &quot;NAP123&quot;, &quot;transferContent&quot;: &quot;NAP123&quot;, &quot;accounts&quot;: [] }
+}</pre>
+          <p class="muted">Response lỗi</p>
+          <pre class="terminal-output">{
+  &quot;error&quot;: &quot;Số tiền tối thiểu 10.000đ.&quot;
+}</pre>
+        </div>        <div class="card">
+          <div class="card-head"><h3><code>GET /api/topup/history</code></h3></div>
+          <p class="muted">Lịch sử nạp thẻ và ngân hàng.</p>
+          <div class="admin-items"></div>
+          
+          <p class="muted">Response thành công</p>
+          <pre class="terminal-output">{
+  &quot;orders&quot;: [{ &quot;id&quot;: &quot;o1&quot;, &quot;amount&quot;: 10000, &quot;status&quot;: &quot;success&quot;, &quot;coins&quot;: 8000 }],
+  &quot;deposits&quot;: []
+}</pre>
+          <p class="muted">Response lỗi</p>
+          <pre class="terminal-output">{
+  &quot;error&quot;: &quot;Bạn cần đăng nhập.&quot;
+}</pre>
+        </div>
+      <div class="card" id="devapi-lb">
+        <div class="card-head"><h3>9. Leaderboard</h3></div>
+        <p class="muted">Bảng xếp hạng hiện có.</p>
+      </div>
+        <div class="card">
+          <div class="card-head"><h3><code>GET /api/leaderboard/:type</code></h3></div>
+          <p class="muted">type: coins | acoin | links | links/week | links/all | gmail | topup | invite.</p>
+          <div class="admin-items"><div class="kv"><span>type (path, bắt buộc)</span><span>Loại bảng xếp hạng</span></div></div>
+          
+          <p class="muted">Response thành công</p>
+          <pre class="terminal-output">{
+  &quot;leaderboard&quot;: [{ &quot;rank&quot;: 1, &quot;userId&quot;: &quot;123&quot;, &quot;display&quot;: &quot;alice&quot;, &quot;value&quot;: 10000 }]
+}</pre>
+          <p class="muted">Response lỗi</p>
+          <pre class="terminal-output">{
+  &quot;error&quot;: &quot;Bạn cần đăng nhập.&quot;
+}</pre>
+        </div>
+      <div class="card" id="devapi-ip">
+        <div class="card-head"><h3>10. Devapi IP whitelist</h3></div>
+        <p class="muted">IP được phép dùng token Developer API (trống = mọi IP).</p>
+      </div>
+        <div class="card">
+          <div class="card-head"><h3><code>GET /api/devapi/config</code></h3></div>
+          <p class="muted">Token hiện tại + IP whitelist.</p>
+          <div class="admin-items"></div>
+          
+          <p class="muted">Response thành công</p>
+          <pre class="terminal-output">{
+  &quot;token&quot;: &quot;abcd...&quot;, &quot;ips&quot;: [&quot;1.2.3.4&quot;], &quot;rateLimitPerMinute&quot;: 120, &quot;blocked&quot;: [&quot;/api/device/buycloud&quot;]
+}</pre>
+          <p class="muted">Response lỗi</p>
+          <pre class="terminal-output">{
+  &quot;error&quot;: &quot;Bạn cần đăng nhập.&quot;
+}</pre>
+        </div>        <div class="card">
+          <div class="card-head"><h3><code>POST /api/devapi/ips</code></h3></div>
+          <p class="muted">Đặt IP whitelist.</p>
+          <div class="admin-items"><div class="kv"><span>ips (body, bắt buộc)</span><span>Mảng hoặc chuỗi IPv4/CIDR</span></div></div>
+          <p class="muted">Request Body</p><pre class="terminal-output">{
+  &quot;ips&quot;: [&quot;1.2.3.4&quot;, &quot;203.0.113.0/24&quot;]
+}</pre>
+          <p class="muted">Response thành công</p>
+          <pre class="terminal-output">{
+  &quot;ok&quot;: true, &quot;ips&quot;: [&quot;1.2.3.4&quot;, &quot;203.0.113.0/24&quot;]
+}</pre>
+          <p class="muted">Response lỗi</p>
+          <pre class="terminal-output">{
+  &quot;error&quot;: &quot;IP không hợp lệ: xyz&quot;
+}</pre>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>AI docs</h3><span class="pill">Máy đọc</span></div>
+          <pre class="terminal-output">TOKEN=your_login_token
+BASE=<span data-api-base>https://asynctas.cc.cd</span>
+AUTH: Authorization: Bearer <token> (hoặc x-api-key)
+RATE_LIMIT: 120 request/phút/token
 BLOCKED: POST /api/device/buycloud
-RESPONSE: JSON; errors are {"error":"..."} with HTTP 4xx/5xx
-MAIN_FLOWS:
-  read_profile: GET /api/me
-  buy_shop_item: POST /api/shop/buy {"itemId","quantity"}
-  buy_account: POST /api/device/reg {"service":"vmos","backend":"ctvm"|"autobuy"} | POST /api/device/autobuy {"provider":"vm"|"vs"|"bb"} | POST /api/device/meows {"provider":"UG"|"VS"}
-  redeem_gift: POST /api/giftcode {"code"}
-  transfer: POST /api/transfers {"to","amount"}
-  list_history: GET /api/purchases
-  cloud_status: GET /api/status/cloud
-ADMIN_API: present only if token owner is a bot admin; do not assume.</pre>
+ENDPOINTS:
+  me: GET /api/me
+  bypass: POST /api/bypass {"provider","url"} | GET /api/bypass/providers
+  tempmail: GET /api/tempmail/providers | POST /api/tempmail/create {"provider"} | GET /api/tempmail/messages | GET /api/tempmail/message/:id
+  device_reg: POST /api/device/reg {"service":"vmos","backend":"ctvm"|"autobuy"}
+  device_meows: POST /api/device/meows {"provider":"UG"|"VS"|"VSVIP"|"VS11H"}
+  shop: GET /api/shop | POST /api/shop/buy {"itemId","quantity"}
+  purchases: GET /api/purchases
+  giftcode: POST /api/giftcode {"code"} | POST /api/giftcode/create {"amount"}
+  transfer: POST /api/transfers {"to","amount"} | GET /api/transfers
+  topup: GET /api/topup/config | POST /api/topup/cards | POST /api/topup/bank/request | GET /api/topup/history
+  leaderboard: GET /api/leaderboard/:type
+  devapi: GET /api/devapi/config | POST /api/devapi/ips {"ips"}
+ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
         </div>
       </section>
 

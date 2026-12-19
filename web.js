@@ -39,6 +39,7 @@ const discordOAuth = require('./discord-oauth');
 const giftcodeLimits = require('./giftcode-limits');
 const accountBans = require('./account-bans');
 const bypass = require('./bypass');
+const tempmail = require('./tempmail');
 const hostIp = require('./host-ip');
 const ads = require('./ads');
 const { getTodayString, nextVnMidnightIso, generateUniqueLinkToken, sha256, randomId, hashPassword, verifyPassword } = require('./utils');
@@ -1532,6 +1533,92 @@ router.post('/api/transfers', requireAuth, ah(async (req, res) => {
 router.get('/api/transfers', requireAuth, ah(async (req, res) => {
     const list = await db.getTransfersByUser(req.webUser.id, 50);
     res.json({ transfers: list });
+}));
+
+// ==================== TEMPMAIL ====================
+const TEMPMAIL_KV_PREFIX = 'tempmail:';
+
+/** Giá 1 lần tạo địa chỉ: Cloudflare theo deviceCosts.TEMPMAIL_CF (mặc định 10), inboxkitten free. */
+function tempmailCost(provider) {
+    const entry = tempmail.PROVIDERS[provider];
+    if (!entry || entry.free) return 0;
+    return Number(economy.snapshot().deviceCosts[entry.costKey]) || 10;
+}
+
+async function readTempmail(userId) {
+    try {
+        const raw = await db.getKv(TEMPMAIL_KV_PREFIX + String(userId));
+        return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+}
+
+router.get('/api/tempmail/providers', requireAuth, ah(async (req, res) => {
+    res.json({
+        providers: tempmail.PROVIDER_IDS.map(id => ({
+            id, label: tempmail.PROVIDERS[id].label, domain: tempmail.PROVIDERS[id].domain, cost: tempmailCost(id),
+        })),
+    });
+}));
+
+/** Tạo địa chỉ mới; Cloudflare trừ xu (hoàn nếu lưu lỗi). */
+router.post('/api/tempmail/create', requireAuth, ah(async (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!rateLimit(`tempmail:ip:${ip}`, 20, 60 * 1000)) {
+        return res.status(429).json({ error: 'Quá nhiều lần tạo tempmail, vui lòng đợi.' });
+    }
+    const provider = tempmail.parseProvider(req.body.provider) || 'inboxkitten';
+    const address = tempmail.randomAddress(tempmail.PROVIDERS[provider].domain);
+    const cost = tempmailCost(provider);
+    const key = balanceKey(req.webUser);
+    let newBalance = await db.getCoins(key);
+    if (cost > 0) {
+        const debit = await db.tryDebitCoins(key, cost);
+        if (!debit.ok) return res.status(400).json({ error: `Bạn không đủ xu (cần ${cost}). Số dư: ${debit.balance}.` });
+        newBalance = debit.balance;
+    }
+    try {
+        await db.setKv(TEMPMAIL_KV_PREFIX + req.webUser.id, JSON.stringify({ provider, address, createdAt: new Date().toISOString() }));
+    } catch (e) {
+        // Tạo thất bại: hoàn xu đã trừ.
+        if (cost > 0) await db.updateCoins(key, cost).catch(() => {});
+        throw e;
+    }
+    hook('web:tempmail:create', { userId: req.webUser.id, provider, cost });
+    res.json({ ok: true, provider, address, cost, newBalance });
+}));
+
+router.get('/api/tempmail/messages', requireAuth, ah(async (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!rateLimit(`tempmail:read:${ip}`, 120, 60 * 1000)) return res.status(429).json({ error: 'Quá nhiều lần đọc tempmail.' });
+    const saved = await readTempmail(req.webUser.id);
+    if (!saved) return res.status(400).json({ error: 'Chưa tạo địa chỉ tempmail.' });
+    try {
+        const mails = saved.provider === 'cloudflare'
+            ? tempmail.listCloudflare(saved.address)
+            : await tempmail.listInboxKitten(saved.address);
+        res.json({
+            provider: saved.provider,
+            address: saved.address,
+            mails: mails.map(m => ({ id: m.id, subject: m.subject, from: m.from, receivedAt: m.receivedAt })),
+        });
+    } catch (e) {
+        // Dịch vụ ngoài lỗi: báo rõ, không vỡ app.
+        res.status(502).json({ error: `Không đọc được tempmail: ${e.message}` });
+    }
+}));
+
+router.get('/api/tempmail/message/:id', requireAuth, ah(async (req, res) => {
+    const saved = await readTempmail(req.webUser.id);
+    if (!saved) return res.status(400).json({ error: 'Chưa tạo địa chỉ tempmail.' });
+    try {
+        const mail = saved.provider === 'cloudflare'
+            ? tempmail.readCloudflare(req.params.id)
+            : await tempmail.readInboxKitten(req.params.id);
+        // Chỉ trả text đã bỏ HTML - client tự escape.
+        res.json({ ok: true, ...mail });
+    } catch (e) {
+        res.status(502).json({ error: `Không đọc được mail: ${e.message}` });
+    }
 }));
 
 // ==================== BYPASS LINK ====================

@@ -1361,14 +1361,18 @@ function syncSidebar(view) {
   setText('#sidebar-brand-label', t(seller ? 'seller.brandName' : admin ? 'admin.brandName' : 'nav.brand'));
   const sub = $('#sidebar-brand-sub');
   if (sub) { setText(sub, seller ? t('seller.brandSub') : admin ? t('admin.brandSub') : ''); sub.classList.toggle('hidden', !seller && !admin); }
-  const inLeaderboard = LEADERBOARD_VIEWS.includes(view);
-  const inTasks = TASK_VIEWS.includes(view);
-  setLeaderboardGroupOpen(inLeaderboard);
-  setTaskGroupOpen(inTasks);
+  // Nhóm nav dạng ngăn kéo: mở nhóm chứa view hiện tại, giữ highlight như tasks.
+  const NAV_GROUPS = {
+    tasks: TASK_VIEWS,
+    leaderboard: LEADERBOARD_VIEWS,
+    tools: ['bypass', 'tempmail', 'transfer'],
+    clouds: ['buydevice', 'cloud-manager', 'cloudstatus'],
+    wallet: ['topup', 'withdraw'],
+  };
+  const openGroups = Object.keys(NAV_GROUPS).filter(group => NAV_GROUPS[group].includes(view));
+  Object.keys(NAV_GROUPS).forEach(group => setNavGroupOpen(group, openGroups.includes(group)));
   $$('#nav .nav-item').forEach(n => n.classList.toggle('active',
-    n.dataset.view === view ||
-    (n.dataset.navGroup === 'leaderboard' && inLeaderboard) ||
-    (n.dataset.navGroup === 'tasks' && inTasks)));
+    n.dataset.view === view || (n.dataset.navGroup && openGroups.includes(n.dataset.navGroup))));
   $$('#nav .nav-subitem').forEach(n => n.classList.toggle('active', n.dataset.view === view));
   if (seller) showSellerPanel('overview');
   if (admin) showAdminPanel('overview');
@@ -1493,7 +1497,7 @@ const VIEW_TITLE_KEYS = {
   buydevice: 'nav.buydevice', cloudstatus: 'nav.cloudstatus', 'cloud-manager': 'nav.cloudManager', tasks: 'nav.tasks',
   'dev_api': 'nav.devApi',
   google: 'nav.google',
-  giftcode: 'nav.giftcode', invite: 'nav.invite', topup: 'nav.topup', withdraw: 'nav.withdraw', bypass: 'nav.bypass',
+  giftcode: 'nav.giftcode', invite: 'nav.invite', topup: 'nav.topup', withdraw: 'nav.withdraw', bypass: 'nav.bypass', tempmail: 'tempmail.title',
   leaderboard: 'lb.coins', 'topup-leaderboard': 'nav.topupLeaderboard',
   'invite-leaderboard': 'nav.inviteLeaderboard', 'gmail-leaderboard': 'nav.gmailLeaderboard',
   transfer: 'nav.transfer',
@@ -1560,6 +1564,7 @@ function switchView(view) {
   closeAvatarMenu();
   if (location.hash !== `#${view}`) history.replaceState(null, '', `#${view}`);
   if (view === 'cloudstatus' || view === 'buydevice') startCloudStatusPolling(); else stopCloudStatusPolling();
+  if (view === 'tempmail') startTempmailPolling(); else stopTempmailPolling();
   loadView(view);
 }
 
@@ -1678,6 +1683,7 @@ function loadView(view) {
   else if (view === 'topup') loadTopup();
   else if (view === 'withdraw') loadWithdraw();
   else if (view === 'bypass') loadBypass();
+  else if (view === 'tempmail') loadTempmail();
   else if (LEADERBOARD_VIEWS.includes(view)) loadLeaderboard(view);
   else if (view === 'transfer') { loadTransfers(); loadDonate(); }
   // Admin được nạp trong syncSidebar -> showAdminPanel (tránh fetch trùng).
@@ -3760,6 +3766,87 @@ function bankStatusLabel(status) {
     expired: 'topup.bankStatusExpired', needs_review: 'topup.bankStatusReview',
   };
   return map[status] ? t(map[status]) : status;
+}
+
+// ==================== TEMPMAIL ====================
+const tempmailState = { providers: [], provider: 'inboxkitten', address: '', mails: [], timer: null };
+
+function renderTempmailProviders() {
+  const root = $('#tempmail-providers');
+  if (!root) return;
+  root.innerHTML = tempmailState.providers.map(p => `
+    <button type="button" class="cloud-provider-tab${p.id === tempmailState.provider ? ' active' : ''}" data-tempmail-provider="${esc(p.id)}">${esc(p.label)} · ${p.cost ? `${num(p.cost)} xu` : 'free'}</button>`).join('');
+  $$('[data-tempmail-provider]', root).forEach(btn => btn.addEventListener('click', () => {
+    tempmailState.provider = btn.dataset.tempmailProvider;
+    renderTempmailProviders();
+  }));
+}
+
+function renderTempmailInbox() {
+  const root = $('#tempmail-inbox');
+  if (!root) return;
+  root.innerHTML = tempmailState.mails.length ? tempmailState.mails.map(m => `
+    <div class="mini-row"><span><b>${esc(m.subject || '(không tiêu đề)')}</b><br /><small class="muted">${esc(m.from || '')} · ${m.receivedAt ? esc(new Date(m.receivedAt).toLocaleString('vi-VN')) : ''}</small></span>
+    <button class="btn btn-soft btn-sm" data-tempmail-open="${esc(m.id)}">${esc(t('tempmail.read'))}</button></div>`).join('') : `<div class="empty">${esc(t('tempmail.empty'))}</div>`;
+  $$('[data-tempmail-open]', root).forEach(btn => btn.addEventListener('click', () => openTempmail(btn.dataset.tempmailOpen)));
+}
+
+async function loadTempmail() {
+  try {
+    const data = await api('/api/tempmail/providers');
+    tempmailState.providers = data.providers || [];
+    if (!tempmailState.providers.some(p => p.id === tempmailState.provider)) tempmailState.provider = (tempmailState.providers[0] || {}).id || 'inboxkitten';
+    renderTempmailProviders();
+    await refreshTempmailInbox();
+  } catch (err) { setText('#tempmail-status', err.message); }
+}
+
+async function refreshTempmailInbox() {
+  try {
+    const data = await api('/api/tempmail/messages');
+    tempmailState.address = data.address || '';
+    tempmailState.mails = data.mails || [];
+    setText('#tempmail-address', data.address || '—');
+    setText('#tempmail-status', `${data.provider || ''} · ${tempmailState.mails.length} mail`);
+    renderTempmailInbox();
+  } catch (err) {
+    // 400 = chưa tạo địa chỉ: chỉ là trạng thái, không phải lỗi dịch vụ.
+    setText('#tempmail-status', err.message);
+    tempmailState.mails = [];
+    renderTempmailInbox();
+  }
+}
+
+async function openTempmail(id) {
+  const reader = $('#tempmail-reader');
+  try {
+    const mail = await api(`/api/tempmail/message/${encodeURIComponent(id)}`);
+    reader.className = '';
+    reader.innerHTML = `<h4>${esc(mail.subject || '(không tiêu đề)')}</h4><p class="muted">${esc(mail.from || '')}</p><pre class="terminal-output">${esc(mail.text || '')}</pre>`;
+  } catch (err) { reader.className = 'result-box error'; setText(reader, err.message); }
+}
+
+$('#tempmail-create')?.addEventListener('click', async () => {
+  try {
+    const data = await api('/api/tempmail/create', { method: 'POST', body: JSON.stringify({ provider: tempmailState.provider }) });
+    setText('#tempmail-address', data.address);
+    setText('#tempmail-status', data.cost ? t('tempmail.createdPaid', { cost: num(data.cost) }) : t('tempmail.created'));
+    await refreshUser();
+    await refreshTempmailInbox();
+  } catch (err) { setText('#tempmail-status', err.message); }
+});
+$('#tempmail-copy')?.addEventListener('click', e => copyText(tempmailState.address || '', e.currentTarget));
+$('#tempmail-refresh')?.addEventListener('click', () => refreshTempmailInbox());
+
+function startTempmailPolling() {
+  if (tempmailState.timer) return;
+  // Tự làm mới inbox mỗi ~10 giây khi view đang mở.
+  tempmailState.timer = setInterval(() => {
+    if ($('#view-tempmail')?.classList.contains('active')) refreshTempmailInbox();
+  }, 10000);
+}
+function stopTempmailPolling() {
+  if (tempmailState.timer) { clearInterval(tempmailState.timer); tempmailState.timer = null; }
 }
 
 // ==================== BYPASS LINK ====================
