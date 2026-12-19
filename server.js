@@ -1181,7 +1181,6 @@ client.once('clientReady', async () => {
         new SlashCommandBuilder().setName('connect').setDescription('Liên kết tài khoản web với Discord để đồng bộ coin')
             .addStringOption(o => o.setName('token').setDescription('Token 64 ký tự lấy trong mục Hồ sơ trên web').setRequired(true)),
         new SlashCommandBuilder().setName('disconnect').setDescription('Huỷ liên kết Discord với tài khoản web')
-            .addStringOption(o => o.setName('matkhau').setDescription('Mật khẩu tài khoản web').setRequired(true))
             .addStringOption(o => o.setName('giu_coin').setDescription('Nơi giữ/gộp coin sau khi huỷ (mặc định Discord)').setRequired(false)
                 .addChoices(
                     { name: 'Discord (mặc định)', value: 'discord' },
@@ -1991,11 +1990,11 @@ async function handleInteractionInner(interaction) {
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         try {
             const webUser = await ensureWebUserForDiscord(userId, interaction.user);
-            const password = String(interaction.options.getString('matkhau') || '');
             // Mặc định gộp coin về Discord; 'web' thì gộp về ví web.
             const target = String(interaction.options.getString('giu_coin') || 'discord') === 'web' ? 'web' : 'discord';
+            // internal: true = bot gọi nội bộ nên route bỏ qua mật khẩu web (client HTTP không set được).
             const data = await web.invokeApi('post', '/api/profile/unlink-discord', {
-                webUser, body: { password, target },
+                webUser, body: { target }, internal: true,
             });
             const moved = (data && data.moved) || { coins: 0, acoin: 0 };
             hook('bot:user:disconnected', { discordId: userId, webUserId: webUser.id, target });

@@ -1126,10 +1126,14 @@ router.post('/api/profile/unlink-discord', requireAuth, ah(async (req, res) => {
     if (!rateLimit(`unlink:${user.id}`, 5, 15 * 60 * 1000)) {
         return res.status(429).json({ error: 'Hủy liên kết quá nhiều lần, vui lòng đợi 15 phút.' });
     }
-    const password = String(req.body.password || '');
-    if (!password) return res.status(400).json({ error: 'Nhập mật khẩu hiện tại để hủy liên kết.' });
-    if (!verifyPassword(password, user.password_hash)) {
-        return res.status(400).json({ error: 'Mật khẩu hiện tại không đúng.' });
+    // Gọi từ bot qua invokeApi (req.internal) thì không cần mật khẩu web;
+    // request HTTP thật từ trình duyệt vẫn bắt buộc mật khẩu.
+    if (req.internal !== true) {
+        const password = String(req.body.password || '');
+        if (!password) return res.status(400).json({ error: 'Nhập mật khẩu hiện tại để hủy liên kết.' });
+        if (!verifyPassword(password, user.password_hash)) {
+            return res.status(400).json({ error: 'Mật khẩu hiện tại không đúng.' });
+        }
     }
 
     const oldKey = String(user.discord_id);
@@ -3912,7 +3916,7 @@ router.use((err, req, res, next) => {
 async function invokeApi(method, routePath, options = {}) {
     const methodKey = String(method || 'get').toLowerCase();
     const {
-        webUser = null, body = {}, query = {}, params = {}, ip = 'bot',
+        webUser = null, body = {}, query = {}, params = {}, ip = 'bot', internal = false,
     } = options || {};
     const layer = router.stack.find(item => item.route
         && item.route.path === routePath
@@ -3935,6 +3939,8 @@ async function invokeApi(method, routePath, options = {}) {
     };
     const req = {
         webUser, body, query, params, ip,
+        // Cờ nội bộ CHỈ do invokeApi (bot gọi thẳng handler) set - request HTTP thật không có.
+        internal: internal === true,
         protocol: 'https',
         headers: {},
         get(name) {

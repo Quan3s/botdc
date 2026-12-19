@@ -110,3 +110,27 @@ test('sai mật khẩu: không huỷ liên kết, không đổi coin', async () 
     const stillLinked = await db.getWebUserById(user.id);
     assert.equal(String(stillLinked.discord_id), user.discordId);
 });
+
+test('invokeApi nội bộ (/disconnect): không cần mật khẩu vẫn huỷ + gộp coin đúng đích', async () => {
+    await startServer();
+    const user = await makeLinkedUser({ discordCoins: 10, webCoins: 20, discordAcoin: 1 });
+    const webUser = await db.getWebUserById(user.id);
+    const data = await web.invokeApi('post', '/api/profile/unlink-discord', {
+        webUser, body: { target: 'web' }, internal: true,
+    });
+    assert.equal(data.ok, true);
+    assert.equal(data.target, 'web');
+    assert.equal(await db.getCoins(user.webKey), 30);
+    assert.equal(await db.getAcoin(user.webKey), 1);
+    assert.equal(await db.getCoins(user.discordId), 0);
+    assert.equal((await db.getWebUserById(user.id)).discord_id, null);
+});
+
+test('HTTP trực tiếp thiếu mật khẩu vẫn bị chặn', async () => {
+    await startServer();
+    const user = await makeLinkedUser({ discordCoins: 10 });
+    const res = await unlink(user, {});
+    assert.equal(res.status, 400);
+    assert.match(res.data.error, /mật khẩu/i);
+    assert.equal(await db.getCoins(user.discordId), 10);
+});
